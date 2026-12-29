@@ -5,9 +5,6 @@
 package issue
 
 import (
-	"context"
-	"errors"
-
 	"github.com/agentrq/agentrq-pro/internal/people"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmapper"
@@ -63,15 +60,4 @@ func activityPeople(rows []projectrepo.IssueActivityRow) []people.Person {
 		}
 	}
 	return out
-}
-
-// withOwner is err naming the owner of the open task it refuses another
-// for, when it does. It is read here, once the change has rolled back, and
-// left out when it cannot be: the refusal stands without it.
-func (c *controller) withOwner(ctx context.Context, err error) error {
-	var open *projectrepo.IssueOpenTask
-	if errors.As(err, &open) {
-		_ = c.users.Name(ctx, []people.Person{{ID: open.OwnerID, Name: &open.OwnerName}})
-	}
-	return err
 }

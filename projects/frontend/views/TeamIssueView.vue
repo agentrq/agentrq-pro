@@ -9,9 +9,9 @@
      phone), what it is blocked by and what it blocks among them, then its
      sub-issues, everyone who worked on it with their agent, the links its
      tasks brought, and what happened to it. While anything it waits on is
-     open, a line under the title says so. While a task is
-     open the status is the task's, and the page says so where the status
-     is. Each property is saved as it is changed, from the version the page
+     open, a line under the title says so. The status
+     follows its tasks, all of them, or stands as a person set it over them,
+     and the page says which where the status is. Each property is saved as it is changed, from the version the page
      read; a teammate's or an agent's change shows as it is made. -->
 <template>
   <div class="@container flex-1 min-w-0 flex flex-col h-full overflow-y-auto custom-scrollbar" data-test="team-issue">
@@ -56,8 +56,6 @@
           <BlockedMark :label="waitingTip" decorative />
           <span class="min-w-0 truncate [text-box:trim-both_cap_alphabetic] py-1 -my-1">Waiting on <router-link :to="issueLink(waitingOn[0])" class="font-medium tabular-nums text-gray-800 dark:text-zinc-200 hover:underline" data-test="issue-waiting-first">{{ waitingOn[0].identifier }}</router-link><template v-if="waitingOn.length > 1"> and <button type="button" class="font-medium text-gray-800 dark:text-zinc-200 hover:underline outline-none focus-visible:underline" data-test="issue-waiting-more" :aria-label="`and ${waitingOn.length - 1} more: ${waitingTip}`" @click="showBlockers">{{ waitingOn.length - 1 }} more</button></template></span>
         </p>
-        <!-- Why "Work on it" is off: one open task at a time. -->
-        <p v-if="openNote" id="issue-open-note" class="col-span-2 @min-[40rem]:col-span-1 mt-1.5 text-xs text-gray-500 dark:text-zinc-400" data-test="open-task-note">{{ openNote }}</p>
         <!-- The edit and delete icons show on hover, keeping their space, so the
              primary action beside them, always shown, never moves. -->
         <div class="col-start-2 row-start-1 @min-[40rem]:row-end-4 flex items-center gap-2">
@@ -70,9 +68,8 @@
               <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="TRASH" /></svg>
             </button>
           </div>
-          <PageActionButton class="disabled:cursor-not-allowed" data-test="work-open" aria-label="Work on it in my workspace" aria-keyshortcuts="S"
-                            :aria-describedby="openNote ? 'issue-open-note' : undefined" :disabled="!!openTask"
-                            @mouseenter="tip($event, openTask ? 'One open task at a time' : 'Work on it in my workspace · S')" @mouseleave="tooltip.hide()" @click="workOnIt">
+          <PageActionButton data-test="work-open" aria-label="Work on it in my workspace" aria-keyshortcuts="S"
+                            @mouseenter="tip($event, 'Work on it in my workspace · S')" @mouseleave="tooltip.hide()" @click="workOnIt">
             <span class="hidden @min-[48rem]:inline">Work on it in my workspace</span>
             <span class="@min-[48rem]:hidden">Work on it</span>
           </PageActionButton>
@@ -97,8 +94,8 @@
 
             <dt :class="PROP">Status</dt>
             <dd class="min-w-0">
-              <PropertyMenu :model-value="issue.status" :options="ISSUE_STATUSES" aria-label="Status" filterable search-label="Search statuses" :disabled="!!openTask" :reason="statusReason"
-                            :locked-tip="openTask ? STATUS_LOCKED_TIP : ''" data-test="issue-status" @update:model-value="save({ status: $event })">
+              <PropertyMenu :model-value="issue.status" :options="ISSUE_STATUSES" aria-label="Status" filterable search-label="Search statuses" :reason="statusReason"
+                            data-test="issue-status" @update:model-value="save({ status: $event })">
                 <template #icon="{ option }"><StatusIcon v-if="option" :status="option.value" /></template>
               </PropertyMenu>
             </dd>
@@ -178,10 +175,16 @@
             </button>
           </section>
 
-          <!-- Every task linked to it, the open one on top, then the newest:
-               everyone who worked on it, with their agent. -->
+          <!-- Every task linked to it, the open ones on top, then the newest:
+               everyone who worked on it, with their agent, and how far they are. -->
           <section data-test="issue-working">
-            <h2 :class="SECTION">Worked on by <span class="font-normal text-gray-400 dark:text-zinc-500 tabular-nums">{{ tasks.length }}</span></h2>
+            <div :class="SECTION_ROW">
+              <h2 :class="SECTION" class="!mb-0">Worked on by <span class="font-normal text-gray-400 dark:text-zinc-500 tabular-nums">{{ tasks.length }}</span></h2>
+              <span v-if="issue.tasks" class="flex items-center gap-2 text-[11px] text-gray-500 dark:text-zinc-400" data-test="task-progress">
+                <ProgressMeter :done="issue.tasks.completed" :total="issue.tasks.total" :rejected="issue.tasks.rejected" noun="tasks" bare class="w-14" />
+                <span class="[text-box:trim-both_cap_alphabetic]">{{ issue.tasks.completed }} of {{ issue.tasks.total }} completed</span>
+              </span>
+            </div>
             <ul class="-mx-2">
               <li v-for="t in tasks" :key="t.taskId" class="group relative flex items-center" data-test="issue-task">
                 <router-link :to="link(`/workspaces/${t.workspace.workspaceId}/tasks/${t.taskId}`)" :title="t.title"
@@ -244,7 +247,7 @@
         </div>
       </div>
 
-      <WorkOnIssueModal :show="working" :team-id="teamId" :issue="issue" :project-name="issue.projectName" :project-workspaces="project.workspaces" :me="me" :blocked-by="blockers.blockedBy"
+      <WorkOnIssueModal :show="working" :team-id="teamId" :issue="issue" :project-name="issue.projectName" :project-workspaces="project.workspaces" :me="me" :blocked-by="blockers.blockedBy" :tasks="tasks"
                         @close="working = false" @started="onStarted" />
       <NewIssueModal :show="creating" :team-id="teamId" :project-id="issue.projectId" :parent-id="creatingParent" :members="members"
                      @close="creating = false" @created="onCreated" />
@@ -283,13 +286,13 @@ import PropertyMenu from '../components/projects/PropertyMenu.vue';
 import StatusIcon from '../components/projects/StatusIcon.vue';
 import WorkOnIssueModal from '../components/projects/WorkOnIssueModal.vue';
 import { CHANGED_ELSEWHERE, linkItems, loadAllProjects, useProjectEvents, youIn } from '../composables/useProjects';
-import { blockersOf, debounced, historyPhrase, historyWho, issueProblem, loadAllIssues, loadHistory, openTaskNote, sortTasks } from '../composables/useIssues';
+import { blockersOf, debounced, historyPhrase, historyWho, issueProblem, loadAllIssues, loadHistory, sortTasks } from '../composables/useIssues';
 import { isTypingTarget, useShortcuts } from '../../../agentrq/frontend/src/composables/useKeyboardShortcuts';
 import { useEscapeKey } from '../../../agentrq/frontend/src/composables/useEscapeKey';
 import { useTeamMode } from '../../../teams/frontend/useTeamMode';
 import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts';
 import { useTooltipStore } from '../../../agentrq/frontend/src/stores/tooltipStore';
-import { ISSUE_STATUSES, PRIORITIES, TITLE_ACTIONS, agentLabel, blockedTip, isOpenBlocker, isOpenTask, issueRowOf, issueStatusLabel, moment } from '../utils/projects';
+import { ISSUE_STATUSES, PRIORITIES, TITLE_ACTIONS, agentLabel, blockedTip, isOpenBlocker, issueRowOf, issueStatusLabel, moment } from '../utils/projects';
 
 const SECTION = 'text-xs font-semibold text-gray-800 dark:text-zinc-200 mb-2';
 const SECTION_ROW = 'flex items-center justify-between gap-3 mb-2 min-h-7';
@@ -304,7 +307,6 @@ const TRASH = 'M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.02
 const UNLINK = 'M13.181 8.68a4.503 4.503 0 011.903 6.405m-9.768-2.782L3.56 14.06a4.5 4.5 0 006.364 6.365l3.129-3.129m5.614-5.615l1.757-1.757a4.5 4.5 0 00-6.364-6.365l-4.5 4.5c-.258.26-.479.541-.661.84m1.903 6.405a4.495 4.495 0 01-1.242-.88 4.483 4.483 0 01-1.062-1.683m6.587 2.345l5.907 5.907m-5.907-5.907L8.898 8.898M2.991 2.99L8.898 8.9';
 // Two short lines: the properties sit at the window's right edge, and a tip
 // centered over one must not run off it.
-const STATUS_LOCKED_TIP = 'Follows the open task: once it closes,\nset it here, or unlink the task.';
 const PARENT_LOCKED_TIP = 'It has sub-issues of its own:\none level only';
 
 const route = useRoute();
@@ -352,13 +354,13 @@ const issue = computed(() => (raw.value ? issueRowOf(raw.value) : null));
 const closed = computed(() => ['completed', 'rejected'].includes(issue.value.status));
 const issueLink = (i) => link(`/issues/${i.identifier}`);
 const projectLink = computed(() => link({ path: `/projects/${issue.value.projectId}`, query: { tab: 'issues' } }));
-const openTask = computed(() => tasks.value.find((t) => isOpenTask(t.status)) || null);
-const openNote = computed(() => openTaskNote(issue.value.identifier, tasks.value));
 const waitingOn = computed(() => blockers.value.blockedBy.filter(isOpenBlocker));
 const waitingTip = computed(() => blockedTip({ openBlockers: waitingOn.value.map((b) => b.identifier) }));
 const statusReason = computed(() => {
-  if (openTask.value) return openTask.value.owner?.name ? `Follows ${openTask.value.owner.name}'s open task` : 'Follows its open task';
-  return tasks.value.length ? 'Its tasks are closed; set it by hand. The next change to a task sets it again.' : '';
+  const n = tasks.value.length;
+  if (!n) return '';
+  if (issue.value.statusByHand) return 'Set by hand, until its tasks change it';
+  return n > 1 ? `Follows its ${n} tasks` : 'Follows its task';
 });
 const assignees = computed(() => [{ value: '', label: 'Unassigned' }, ...members.value.map((m) => ({ value: m.userId, label: m.name || m.email, owner: m }))]);
 const milestoneOptions = computed(() => [{ value: '', label: 'No milestone' }, ...project.value.milestones.map((m) => ({ value: m.id, label: m.name }))]);
@@ -379,8 +381,7 @@ const workspaceNames = computed(() => Object.fromEntries(tasks.value.map((t) => 
 const deleteMessage = computed(() => `Delete ${issue.value.identifier} for the whole team? Its history goes with it. Its tasks stay, and stop working on it${siblings.value.length && !parent.value ? '; its sub-issues become top-level issues' : ''}.`);
 const unlinkMessage = computed(() => (unlinking.value
   ? `${unlinking.value.owner?.name ? `${unlinking.value.owner.name}'s task` : 'The task'} in ${unlinking.value.workspace.name || 'its workspace'} stops working on ${issue.value.identifier}. The task itself stays, and the issue ${
-    // It follows another only when the one leaving is the one it follows, and one is left.
-    tasks.value.length > 1 && unlinking.value.taskId === issue.value.taskId ? 'follows its other tasks again' : 'keeps its status'}.`
+    tasks.value.length > 1 ? 'follows the others' : 'keeps its status'}.`
   : ''));
 
 const shortDate = (at) => (at ? new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '');
@@ -571,10 +572,10 @@ function addSubIssue() {
 // While one is open, a key belongs to it: no shortcut opens a second over it.
 const dialogOpen = computed(() => working.value || creating.value || addingLink.value || editing.value || deleting.value || !!unlinking.value);
 
-// The title row's primary action; refused while a task is open, as its button is.
+// The title row's primary action, whatever is open on it already: the dialog says so.
 function workOnIt() {
   tooltip.hide();
-  if (!openTask.value) working.value = true;
+  working.value = true;
 }
 
 // C: a new issue in this one's project. S: work on this one. Only on a loaded

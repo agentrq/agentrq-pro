@@ -17,8 +17,9 @@ type IssueWorkspace struct {
 }
 
 // Issue is a team's issue. identifier is the team's key and its number,
-// ENG-42, and never changes. status follows its task while one is open;
-// worker and agent are the last to work on it, workspace where its current
+// ENG-42, and never changes. status follows its tasks; statusByHand is one
+// a person set over what they say, until they say another. tasks counts its
+// tasks but the rejected (tasksRejected). worker and agent are the last to work on it, workspace where its current
 // task is. blockedByOpen counts the open issues it waits on. description
 // is left out of a search's rows.
 type Issue struct {
@@ -34,6 +35,7 @@ type Issue struct {
 	Title                string          `json:"title"`
 	Description          string          `json:"description,omitempty"`
 	Status               string          `json:"status"`
+	StatusByHand         bool            `json:"statusByHand"`
 	Priority             string          `json:"priority"`
 	SortOrder            float64         `json:"sortOrder"`
 	CreatedBy            TeamOwner       `json:"createdBy"`
@@ -50,6 +52,9 @@ type Issue struct {
 	CompletedAt          *time.Time      `json:"completedAt"`
 	SubIssues            int64           `json:"subIssues"`
 	SubIssuesCompleted   int64           `json:"subIssuesCompleted"`
+	Tasks                int64           `json:"tasks"`
+	TasksCompleted       int64           `json:"tasksCompleted"`
+	TasksRejected        int64           `json:"tasksRejected"`
 	BlockedByOpen        int64           `json:"blockedByOpen"`
 	OpenBlockers         []string        `json:"openBlockers"`
 	Version              int64           `json:"version"`

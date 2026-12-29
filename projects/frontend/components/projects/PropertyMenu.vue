@@ -18,8 +18,8 @@
      what is typed narrows them by name here, and the value keeps its label.
 
      Disabled, it stays focusable and readable, never opens, and says why:
-     `reason` under it ("Follows its 2 tasks"), `lockedTip` in its tooltip.
-     A status that follows its tasks is shown, not offered.
+     `reason` under it, `lockedTip` in its tooltip. A `reason` alone says how
+     the value is set ("Follows its 2 tasks"), and the choices stay open.
 
      The choices float over the page, kept inside the window (useAnchoredMenu):
      opening them never widens, scrolls or shifts what is under them. -->

@@ -8,7 +8,7 @@ Projects are an AgentRQ add-on, under the [PolyForm Noncommercial License 1.0.0]
 
 A server built with this repository's add-ons (its `agentrq-pro` image, or a build after `scripts/link.sh`) lists **Projects** under **Add-ons** on the admin config page. Turn on **Enabled** and restart the server, or set `AGENTRQ_PROJECTS_ENABLED=true` before the block is first created.
 
-Turning projects off again hides the pages, routes and agent tools, and deletes nothing: turn them back on and every project is where it was. While they're off, projects still follow the rest of the server: a member who leaves, or a workspace or task deleted meanwhile, leaves its projects and issues just as it would with them on, and an issue still follows its task.
+Turning projects off again hides the pages, routes and agent tools, and deletes nothing: turn them back on and every project is where it was. While they're off, projects still follow the rest of the server: a member who leaves, or a workspace or task deleted meanwhile, leaves its projects and issues just as it would with them on, and an issue still follows its tasks.
 
 ### License key
 
@@ -63,7 +63,7 @@ An issue is one piece of a project's work. It is numbered across the team, `ENG-
 
 **Work on it** creates a task in one of your workspaces from the issue: its title, and a body with the identifier, a link back and the description, with the agent, model and effort you pick. A workspace not yet on the project is put on it. If the issue has no assignee, you become it.
 
-While its task runs, **the issue follows it**: started, blocked, completed or rejected, the issue's status changes with the task's, and the issue shows who and which agent worked on it. An issue has one open task at a time, and its status can't be set by hand while that task is open. Take the task off the issue and the issue keeps its status.
+**An issue follows all its tasks.** Several can work on it at once, in anyone's workspaces. As soon as one starts, the issue is ongoing, and it stays so until every task is completed; while any is blocked, the issue is blocked. A rejected task doesn't hold it up, and an issue whose tasks are all rejected is rejected. From two tasks on, the list, the board and the issue show how many are completed, and the issue names who and which agent worked on each. You can set the status by hand at any time: it holds until its tasks, taken together, reach another status. An agent can't set it while a task is open. Take the last task off the issue and the issue keeps its status.
 
 **An issue can be blocked by other issues** of the same team, in any of its projects. It stays blocked by one until that one is completed or rejected; its own status never changes by itself. Blockers never go round in a loop: the refusal names the chain. Starting work on a blocked issue is allowed; you're told which issues it still waits on.
 

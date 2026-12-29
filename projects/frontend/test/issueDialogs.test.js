@@ -794,6 +794,16 @@ describe('WorkOnIssueModal', () => {
     expect($('[data-test=work-submit]').disabled).toBe(false);
   });
 
+  it('says whose task is open on it already, and still lets you start', async () => {
+    const tasks = [{ taskId: 'k1', status: 'ongoing', owner: { userId: 'u9', name: 'Bob' }, workspace: { name: 'api' } }];
+    const { state } = await mount(WorkOnIssueModal, props({ tasks }));
+    expect(text($('[data-test=work-open-tasks]'))).toBe('Bob has an open task on it in api. The issue completes once every task does.');
+    expect($('[data-test=work-submit]').disabled).toBe(false);
+    state.tasks = [{ ...tasks[0], status: 'completed' }];
+    await flush();
+    expect($('[data-test=work-open-tasks]')).toBeNull();
+  });
+
   it('says nothing of blockers when none is open', async () => {
     await mount(WorkOnIssueModal, props({ blockedBy: [{ identifier: 'PLT-4', status: 'rejected' }] }));
     expect($('[data-test=work-waits]')).toBeNull();

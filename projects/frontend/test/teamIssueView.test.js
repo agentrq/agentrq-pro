@@ -71,7 +71,7 @@ const standIn = vi.hoisted(() => async (name, props, { keyOf = () => name, draw 
   };
 });
 
-vi.mock('../components/projects/WorkOnIssueModal.vue', () => standIn('WorkOnIssueModal', ['show', 'teamId', 'issue', 'projectName', 'projectWorkspaces', 'me', 'blockedBy']));
+vi.mock('../components/projects/WorkOnIssueModal.vue', () => standIn('WorkOnIssueModal', ['show', 'teamId', 'issue', 'projectName', 'projectWorkspaces', 'me', 'blockedBy', 'tasks']));
 // Each list draws its rows as links, as the real one does, so focus can land on one.
 vi.mock('../components/projects/IssueBlockers.vue', () => standIn('IssueBlockers', ['teamId', 'issue', 'kind', 'list', 'linkOf'], {
   keyOf: (p) => `blockers:${p.kind}`,
@@ -276,18 +276,12 @@ describe('TeamIssueView', () => {
     expect(stub('WorkOnIssueModal').props.show).toBe(true);
   });
 
-  it('S does nothing while a task is open, as its button is disabled, whose tooltip says why in a few words', async () => {
+  it('S works on it too while tasks are open: several may', async () => {
     api.getIssue.mockResolvedValue(detail());
     await mount();
-    const work = $('[data-test="work-open"]');
-    expect(work.disabled).toBe(true);
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', bubbles: true }));
     await flush();
-    expect(stub('WorkOnIssueModal').props.show).toBe(false);
-
-    work.dispatchEvent(new MouseEvent('mouseenter'));
-    expect(useTooltipStore().text).toBe('One open task at a time');
-    work.dispatchEvent(new MouseEvent('mouseleave'));
+    expect(stub('WorkOnIssueModal').props.show).toBe(true);
   });
 
   it('S and C open nothing over a dialog of the page', async () => {
@@ -361,10 +355,9 @@ describe('TeamIssueView', () => {
     expect(stub('day:Due date').props.modelValue).toBe('2026-12-20');
     expect(stub('day:Due date').props.pastWarning).toBe(true);
 
-    // Status follows the open task.
-    expect(stub('menu:Status').props.disabled).toBe(true);
-    expect(stub('menu:Status').props.reason).toBe("Follows Bob's open task");
-    expect(stub('menu:Status').props.lockedTip).toBe('Follows the open task: once it closes,\nset it here, or unlink the task.');
+    // Status follows its tasks, and is still a person's to set.
+    expect(stub('menu:Status').props.disabled).toBeFalsy();
+    expect(stub('menu:Status').props.reason).toBe('Follows its 2 tasks');
 
     // Sub-issues: the rejected one not counted.
     expect(text($('[data-test="subissue-progress"]'))).toBe('1 of 2 completed');
@@ -380,9 +373,9 @@ describe('TeamIssueView', () => {
     expect($$('[data-test="issue-task-workspace"]').map(text)).toEqual(['api', 'web']);
     expect($$('[data-test="issue-task"]')[0].querySelector('a').getAttribute('href')).toBe('/teams/t1/workspaces/w2/tasks/k1');
     expect(text($$('[data-test="issue-task"]')[0])).toContain('Claude Code');
-    expect($('[data-test="work-open"]').disabled).toBe(true);
-    expect($('[data-test="work-open"]').getAttribute('aria-describedby')).toBe('issue-open-note');
-    expect(text($('[data-test="open-task-note"]'))).toBe("PLT-12 already has an open task in Bob's api");
+    expect($('[data-test="task-progress"]')).toBeNull();
+    expect($('[data-test="work-open"]').disabled).toBe(false);
+    expect(stub('WorkOnIssueModal').props.tasks.map((t) => t.taskId)).toEqual(['k1', DONE_TASK.taskId]);
     expect($('[data-test="issue-no-tasks"]')).toBeNull();
 
     expect(text($('[data-test="issue-links"] h2'))).toBe('Links 1');
@@ -414,9 +407,7 @@ describe('TeamIssueView', () => {
     expect(stub('menu:Assignee').props.options).toEqual([{ value: '', label: 'Unassigned' }]);
     expect(stub('menu:Milestone').props.modelValue).toBe('');
     expect(stub('menu:Milestone').props.options).toEqual([{ value: '', label: 'No milestone' }]);
-    expect(stub('menu:Status').props.disabled).toBe(false);
     expect(stub('menu:Status').props.reason).toBe('');
-    expect(stub('menu:Status').props.lockedTip).toBe('');
     expect(stub('menu:Parent').props.disabled).toBe(false);
     expect(stub('menu:Parent').props.lockedTip).toBe('');
     expect(stub('day:Due date').props.pastWarning).toBe(false);
@@ -429,8 +420,6 @@ describe('TeamIssueView', () => {
     expect($('[data-test="issue-add-link"]')).not.toBeNull();
     expect(text($('[data-test="issue-no-tasks"]'))).toBe("No one yet. Use Work on it above, and your workspace's agent picks it up.");
     expect($('[data-test="work-open"]').disabled).toBe(false);
-    expect($('[data-test="work-open"]').getAttribute('aria-describedby')).toBeNull();
-    expect($('[data-test="open-task-note"]')).toBeNull();
     expect($$('[data-test="history-row"]')).toHaveLength(0);
     expect(stub('WorkOnIssueModal').props.projectWorkspaces).toEqual([]);
     expect(stub('WorkOnIssueModal').props.me).toBe('');
@@ -443,20 +432,27 @@ describe('TeamIssueView', () => {
     expect(stub('EditIssueModal').props.show).toBe(false);
   });
 
-  it('closed tasks leave the status to be set by hand, and say so', async () => {
+  it('tasks whose owner or workspace is gone keep their rows', async () => {
     api.getIssue.mockResolvedValue(detail({ tasks: [DONE_TASK, { ...OPEN_TASK, status: 'rejected', owner: undefined, workspace: { workspaceId: 'w9' }, agent: '' }] }));
     await mount();
-    expect(stub('menu:Status').props.disabled).toBe(false);
-    expect(stub('menu:Status').props.reason).toBe('Its tasks are closed; set it by hand. The next change to a task sets it again.');
     // A task with no owner or workspace still has its row.
     expect($$('[data-test="issue-task-workspace"]').map(text)).toEqual(['', 'web']);
     expect($$('[data-test="issue-task-unlink"]')[0].getAttribute('aria-label')).toBe("Unlink undefined's task");
   });
 
-  it('an open task whose owner has no name is still followed', async () => {
-    api.getIssue.mockResolvedValue(detail({ tasks: [{ ...OPEN_TASK, owner: undefined }] }));
+  it('says how far its tasks are, the rejected left out, and when a person set the status over them', async () => {
+    api.getIssue.mockResolvedValue(detail({ issue: { ...ISSUE, tasks: 5, tasksCompleted: 2, tasksRejected: 1, statusByHand: true } }));
     await mount();
-    expect(stub('menu:Status').props.reason).toBe('Follows its open task');
+    const progress = $('[data-test="issue-working"] [data-test="task-progress"]');
+    expect(text(progress)).toBe('2 of 5 completed');
+    expect(progress.querySelector('[data-test="progress"]').getAttribute('title')).toBe('2 of 5 tasks completed (1 rejected not counted)');
+    expect(stub('menu:Status').props.reason).toBe('Set by hand, until its tasks change it');
+  });
+
+  it('with one task, the status is said to follow it', async () => {
+    api.getIssue.mockResolvedValue(detail({ tasks: [OPEN_TASK] }));
+    await mount();
+    expect(stub('menu:Status').props.reason).toBe('Follows its task');
   });
 
   it("a project the issue is in but the list doesn't hold is offered from the page's own read", async () => {
@@ -632,7 +628,6 @@ describe('TeamIssueView', () => {
     expect(stub('WorkOnIssueModal').props.show).toBe(false);
     expect(toasts()).toEqual(['Task created in web']);
     expect($$('[data-test="issue-task"]')).toHaveLength(2);
-    expect($('[data-test="work-open"]').disabled).toBe(true);
     later.resolve(detail());
     await flush();
   });
@@ -699,8 +694,8 @@ describe('TeamIssueView', () => {
     hover(openUnlink);
     await click(openUnlink);
     expect(stub('delete:Unlink the task').props.show).toBe(true);
-    // Another task stays linked: the issue follows it, not the status it had.
-    expect(stub('delete:Unlink the task').props.message).toBe("Bob's task in api stops working on PLT-12. The task itself stays, and the issue follows its other tasks again.");
+    // Another task stays linked, and the issue follows it.
+    expect(stub('delete:Unlink the task').props.message).toBe("Bob's task in api stops working on PLT-12. The task itself stays, and the issue follows the others.");
     await emit('delete:Unlink the task', 'close');
     expect(stub('delete:Unlink the task').props.show).toBe(false);
     expect(stub('delete:Unlink the task').props.message).toBe('');
@@ -715,15 +710,6 @@ describe('TeamIssueView', () => {
     await click($('[data-test="issue-task-unlink"]'));
     await emit('delete:Unlink the task', 'confirm');
     expect(toasts()).toEqual(['Failed to unlink the task']);
-  });
-
-  it('unlinking a task the issue does not follow says the issue keeps its status', async () => {
-    api.getIssue.mockResolvedValue(detail({ issue: { ...ISSUE, taskId: 'k1', taskStatus: 'ongoing' } }));
-    await mount();
-    const unlinks = $$('[data-test="issue-task-unlink"]');
-    expect(unlinks).toHaveLength(2);
-    await click(unlinks[1]);
-    expect(stub('delete:Unlink the task').props.message).toBe("Alice's task in web stops working on PLT-12. The task itself stays, and the issue keeps its status.");
   });
 
   it("the last task, with no owner or workspace, is unlinked as the task, in its workspace, and the issue keeps its status", async () => {

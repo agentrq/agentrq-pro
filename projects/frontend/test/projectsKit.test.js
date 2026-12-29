@@ -246,6 +246,8 @@ describe('ProgressMeter', () => {
   it('names the rejected it leaves out', () => {
     const { $ } = mount(ProgressMeter, { done: 18, total: 38, rejected: 4 });
     expect($('[data-test=progress]').getAttribute('title')).toBe('18 of 38 completed (4 rejected not counted)');
+    const tasks = mount(ProgressMeter, { done: 2, total: 5, rejected: 1, noun: 'tasks' });
+    expect(tasks.$('[data-test=progress]').getAttribute('title')).toBe('2 of 5 tasks completed (1 rejected not counted)');
   });
 
   it('is empty for nothing, and never overflows', async () => {

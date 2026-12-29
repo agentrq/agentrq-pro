@@ -208,11 +208,21 @@ func updateIssue(tx *gorm.DB, issueID int64, set map[string]any, at time.Time) e
 	return nil
 }
 
-// followTasks works the locked issue out from its tasks: status, current
-// task and worker from the current task, the agent when it is the one that
-// changed (changed is that task's id). With no task left, it keeps its
-// status, worker and agent, and only loses its current task. A status that
-// moves is written to its history.
+// statusOfTasks is the status the tasks give their issue between them.
+func statusOfTasks(ts []issueTask) projectmodel.IssueStatus {
+	statuses := make([]string, len(ts))
+	for i, t := range ts {
+		statuses[i] = t.Status
+	}
+	return projectmodel.IssueStatusOfTasks(statuses)
+}
+
+// followTasks works the locked issue out from its tasks: status from them
+// all, current task and worker from the current one, the agent when it is
+// the one that changed (changed is that task's id). A status set by hand
+// holds until the tasks' own is another. With no task left, the issue keeps
+// its status, worker and agent, and only loses its current task. A status
+// that moves is written to its history.
 func followTasks(tx *gorm.DB, iss projectmodel.Issue, who issueActor, changed int64) error {
 	ts, err := issueTasks(tx, iss.ID)
 	if err != nil {
@@ -225,6 +235,9 @@ func followTasks(tx *gorm.DB, iss projectmodel.Issue, who issueActor, changed in
 		if iss.TaskID != 0 {
 			set["task_id"] = int64(0)
 		}
+		if iss.HeldOverStatus != projectmodel.IssueStatusUnknown {
+			set["held_over_status"] = projectmodel.IssueStatusUnknown
+		}
 	} else {
 		if cur.ID != iss.TaskID {
 			set["task_id"] = cur.ID
@@ -235,7 +248,12 @@ func followTasks(tx *gorm.DB, iss projectmodel.Issue, who issueActor, changed in
 		if who.AgentID != 0 && changed == cur.ID && who.AgentID != iss.AgentID {
 			set["agent_id"] = who.AgentID
 		}
-		moved = setIssueStatus(set, iss, projectmodel.IssueStatusOfTask(cur.Status), who.At)
+		if to := statusOfTasks(ts); iss.HeldOverStatus == projectmodel.IssueStatusUnknown || to != iss.HeldOverStatus {
+			moved = setIssueStatus(set, iss, to, who.At)
+			if iss.HeldOverStatus != projectmodel.IssueStatusUnknown {
+				set["held_over_status"] = projectmodel.IssueStatusUnknown
+			}
+		}
 	}
 	if len(set) == 0 {
 		return nil
@@ -263,10 +281,13 @@ func (h hooks) followTaskChange(tx *gorm.DB, t addon.Task) error {
 	}
 	// Paused, or started again, a task not begun moves nothing. Many are at
 	// once, in their own order: no issue is locked for them, as issues are
-	// locked in id order.
-	if t.Status == "paused" || t.Status == "notstarted" {
+	// locked in id order. Only a task not begun, or a schedule, is paused.
+	if t.Status == "paused" {
+		return nil
+	}
+	if t.Status == "notstarted" {
 		var still int64
-		if err := tx.Model(&projectmodel.Issue{}).Where("id = ? AND task_id = ? AND status = ?", on.IssueID, t.ID, projectmodel.IssueStatusNotStarted).
+		if err := tx.Model(&projectmodel.Issue{}).Where("id = ? AND status = ? AND held_over_status = 0", on.IssueID, projectmodel.IssueStatusNotStarted).
 			Count(&still).Error; err != nil || still != 0 {
 			return err
 		}

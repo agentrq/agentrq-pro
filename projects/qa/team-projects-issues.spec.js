@@ -176,14 +176,23 @@ test('an issue filed by one member is worked on in another\'s workspace and foll
   const taskId = started.task.id
   await expect(work).toBeHidden()
   await expect(ada.getByTestId('issue-task')).toHaveCount(1)
-  await expect(ada.getByTestId('work-open')).toBeDisabled()
-  await expect(ada.getByTestId('open-task-note')).toHaveText(`PLT-1 already has an open task in Ada's ${ws.name}`)
-  // The note says why, under the title, and the button names it.
-  await expect(ada.getByTestId('issue-header').getByTestId('open-task-note')).toBeVisible()
-  await expect(ada.getByTestId('work-open')).toHaveAttribute('aria-describedby', 'issue-open-note')
+  await expect(ada.getByTestId('task-progress')).toHaveCount(0)
   await shots(ada, 'issue-open-task')
   await expect(bea.getByTestId('issue-status')).toContainText('Not started')
-  await expect(bea.getByTestId('issue-status').locator('..').getByTestId('property-reason')).toHaveText("Follows Ada's open task")
+  await expect(bea.getByTestId('issue-status').locator('..').getByTestId('property-reason')).toHaveText('Follows its task')
+
+  // A second task works on it beside the first, and the dialog says one is open.
+  await ada.getByTestId('issue-header').getByTestId('work-open').click()
+  await expect(work.getByTestId('work-open-tasks')).toHaveText(`You have an open task on it in ${ws.name}. The issue completes once every task does.`)
+  await work.getByTestId('work-title').fill('PLT-1 Check it on a phone')
+  await shots(ada, 'work-on-it-again')
+  const again = nextResponse(ada, 'POST', `/teams/${team.id}/issues/${issue.id}/work`)
+  await work.getByTestId('work-submit').click()
+  const secondId = (await (await again).json()).task.id
+  await expect(work).toBeHidden()
+  await expect(ada.getByTestId('issue-task')).toHaveCount(2)
+  await expect(ada.getByTestId('task-progress')).toHaveText('0 of 2 completed')
+  await expect(ada.getByTestId('issue-status').locator('..').getByTestId('property-reason')).toHaveText('Follows its 2 tasks')
 
   // Bea watches the board.
   await bea.goto(`/teams/${team.id}/projects/${projectId}?tab=issues`)
@@ -249,14 +258,39 @@ test('an issue filed by one member is worked on in another\'s workspace and foll
   await expect(links.getByTestId('links-pr')).toHaveCount(0)
   await shots(bea, 'issues-board')
 
-  // Its status follows the task: the board will not move it.
-  await expect(card).toHaveAttribute('data-locked', 'true')
-  let patched = false
-  bea.on('request', (r) => { if (r.method() === 'PATCH' && r.url().includes(`/issues/${issue.id}`)) patched = true })
-  await card.dragTo(bea.getByTestId('board-col-backlog'))
-  await bea.waitForTimeout(600)
-  expect(patched).toBe(false)
-  await expect(bea.getByTestId('board-col-ongoing').getByTestId('board-card').filter({ hasText: PLT1 })).toBeVisible()
+  // Bea moves it by hand: it stays there, and its page says so.
+  const byHand = nextResponse(bea, 'PATCH', `/issues/${issue.id}`)
+  await card.dragTo(bea.getByTestId('board-col-blocked'))
+  expect((await byHand).status()).toBe(200)
+  await expect(bea.getByTestId('board-col-blocked').getByTestId('board-card').filter({ hasText: PLT1 })).toBeVisible()
+  await expect(ada.getByTestId('issue-status').locator('..').getByTestId('property-reason')).toHaveText('Set by hand, until its tasks change it')
+  await shots(ada, 'issue-by-hand')
+
+  // One of its two tasks completed: they are still under way, so her status holds, and the card counts it.
+  await agent('task', { action: 'updateStatus', payload: { taskId, status: 'completed' } })
+  await expect(card.getByTestId('card-tasks')).toContainText('1 of 2 tasks')
+  await expect(bea.getByTestId('board-col-blocked').getByTestId('board-card').filter({ hasText: PLT1 })).toBeVisible()
+  // Moved back to what its tasks say, it follows them again.
+  const back = nextResponse(bea, 'PATCH', `/issues/${issue.id}`)
+  await card.dragTo(bea.getByTestId('board-col-ongoing'))
+  expect((await back).status()).toBe(200)
+  await expect(ada.getByTestId('issue-status').locator('..').getByTestId('property-reason')).toHaveText('Follows its 2 tasks')
+  await shots(bea, 'issues-board-tasks')
+  await bea.getByTestId('view-list').click()
+  await expect(bea.getByTestId('issue-row').filter({ hasText: PLT1 }).getByTestId('progress-count')).toHaveText('1 / 2')
+  await shots(bea, 'issues-list-tasks')
+  // On a phone the row has a line under its title, and the card the line and the count.
+  await bea.setViewportSize({ width: 390, height: 844 })
+  const phoneRow = bea.getByTestId('issue-row').filter({ hasText: PLT1 })
+  await expect(phoneRow.getByTestId('issue-tasks-line')).toBeVisible()
+  await expect(phoneRow.getByTestId('issue-tasks')).toBeHidden()
+  await shots(bea, 'issues-list-tasks-phone')
+  await bea.getByTestId('view-board').click()
+  await card.scrollIntoViewIfNeeded()
+  await expect(card.getByTestId('card-tasks')).toBeVisible()
+  await shots(bea, 'issues-board-tasks-phone')
+  await bea.setViewportSize({ width: 1400, height: 900 })
+
   // Another issue, with no task, drags freely.
   const free = bea.getByTestId('board-card').filter({ hasText: 'Projects in the command palette' })
   const moving = nextResponse(bea, 'PATCH', '/issues/' + (await ok(await bea.request.get(`${API}/teams/${team.id}/issues/PLT-6`), 'reading PLT-6')).issue.id)
@@ -264,18 +298,17 @@ test('an issue filed by one member is worked on in another\'s workspace and foll
   expect((await moving).status()).toBe(200)
   await expect(bea.getByTestId('board-col-blocked').getByTestId('board-card').filter({ hasText: 'Projects in the command palette' })).toBeVisible()
 
-  // The agent completes the task, and the issue completes with it.
-  await agent('task', { action: 'updateStatus', payload: { taskId, status: 'completed' } })
+  // The agent completes the other task, and the issue completes with it.
+  await agent('task', { action: 'updateStatus', payload: { taskId: secondId, status: 'completed' } })
   await expect(bea.getByTestId('board-col-completed').getByTestId('board-card').filter({ hasText: PLT1 })).toBeVisible()
   await expect(ada.getByTestId('issue-status')).toContainText('Completed')
-  await expect(ada.getByTestId('work-open')).toBeEnabled()
-  await expect(ada.getByTestId('issue-status').locator('..').getByTestId('property-reason')).toHaveText('Its tasks are closed; set it by hand. The next change to a task sets it again.')
+  await expect(ada.getByTestId('task-progress')).toHaveText('2 of 2 completed')
 
   // Its history tells it step by step, the agent's in its workspace.
   const history = ada.getByTestId('history-row')
   await expect(history.filter({ hasText: 'Ada created the issue' })).toHaveCount(1)
   await expect(history.filter({ hasText: 'set the assignee to Bea' })).toHaveCount(1)
-  await expect(history.filter({ hasText: `Ada started a task on it in ${ws.name}` })).toHaveCount(1)
+  await expect(history.filter({ hasText: `Ada started a task on it in ${ws.name}` })).toHaveCount(2)
   await expect(history.filter({ hasText: `Claude Code in ${ws.name} moved it to Ongoing` })).toHaveCount(1)
   await expect(history.filter({ hasText: `Claude Code in ${ws.name} moved it to Completed` })).toHaveCount(1)
   await shots(ada, 'issue')

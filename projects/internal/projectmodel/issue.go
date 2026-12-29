@@ -38,9 +38,9 @@ func (s IssueStatus) String() string {
 	return "unknown"
 }
 
-// IssueStatusOfTask is the status an issue takes from its current task's;
-// unknown for one an issue never follows (cron). One paused as somebody left
-// is still to be begun.
+// IssueStatusOfTask is what one task's status says of its issue; unknown
+// for one an issue never follows (cron). One paused as somebody left is
+// still to be begun.
 func IssueStatusOfTask(status string) IssueStatus {
 	switch status {
 	case "notstarted", "paused":
@@ -57,8 +57,39 @@ func IssueStatusOfTask(status string) IssueStatus {
 	return IssueStatusUnknown
 }
 
-// OpenTaskStatuses are the statuses of a task still being worked on: an
-// issue has at most one task in them. A paused schedule has one of them too:
+// IssueStatusOfTasks is the status an issue takes from all its tasks',
+// whatever their order: blocked while one is, and completed once all are;
+// between the two, ongoing as soon as one is or has been completed, else not
+// started. Rejected ones count only when all are. Unknown with none it
+// follows.
+func IssueStatusOfTasks(statuses []string) IssueStatus {
+	n := map[IssueStatus]int{}
+	for _, s := range statuses {
+		n[IssueStatusOfTask(s)]++
+	}
+	switch {
+	case n[IssueStatusBlocked] > 0:
+		return IssueStatusBlocked
+	case n[IssueStatusOngoing] > 0, n[IssueStatusCompleted] > 0 && n[IssueStatusNotStarted] > 0:
+		return IssueStatusOngoing
+	case n[IssueStatusNotStarted] > 0:
+		return IssueStatusNotStarted
+	case n[IssueStatusCompleted] > 0:
+		return IssueStatusCompleted
+	case n[IssueStatusRejected] > 0:
+		return IssueStatusRejected
+	}
+	return IssueStatusUnknown
+}
+
+// CompletedTaskStatuses are the statuses of a task whose work is done.
+var CompletedTaskStatuses = []string{"completed", "done"}
+
+// RejectedTaskStatus is the status of a task turned down, which an issue's
+// progress leaves out.
+const RejectedTaskStatus = "rejected"
+
+// OpenTaskStatuses are the statuses of a task still being worked on. A paused schedule has one of them too:
 // the repository reads that as the cron it is.
 var OpenTaskStatuses = []string{"notstarted", "paused", "ongoing", "blocked"}
 
@@ -155,18 +186,22 @@ var OpenIssueStatuses = []IssueStatus{IssueStatusBacklog, IssueStatusNotStarted,
 // AssigneeUserID is the member any member picks. The workspace is read from
 // the current task, never stored: a task can change workspace.
 type Issue struct {
-	ID          int64         `gorm:"primaryKey;autoIncrement:false"`
-	TeamID      int64         `gorm:"not null;uniqueIndex:uk_addon_projects_issues_team_id_number,priority:1;index:idx_addon_projects_issues_team_id_assignee_user_id,priority:1,where:assignee_user_id <> 0"`
-	Number      int64         `gorm:"not null;uniqueIndex:uk_addon_projects_issues_team_id_number,priority:2"`
-	ProjectID   int64         `gorm:"not null;index:idx_addon_projects_issues_project_id_status_sort_order,priority:1"`
-	MilestoneID int64         `gorm:"not null;default:0;index:idx_addon_projects_issues_milestone_id,where:milestone_id <> 0"`
-	ParentID    int64         `gorm:"not null;default:0;index:idx_addon_projects_issues_parent_id,where:parent_id <> 0"`
-	Title       string        `gorm:"type:varchar(255);not null"`
-	TitleKey    string        `gorm:"type:varchar(255);not null"`
-	Description string        `gorm:"type:text"`
-	Status      IssueStatus   `gorm:"type:smallint;not null;default:0;index:idx_addon_projects_issues_project_id_status_sort_order,priority:2"`
-	Priority    IssuePriority `gorm:"type:smallint;not null;default:0"`
-	SortOrder   float64       `gorm:"not null;default:0;index:idx_addon_projects_issues_project_id_status_sort_order,priority:3"`
+	ID          int64       `gorm:"primaryKey;autoIncrement:false"`
+	TeamID      int64       `gorm:"not null;uniqueIndex:uk_addon_projects_issues_team_id_number,priority:1;index:idx_addon_projects_issues_team_id_assignee_user_id,priority:1,where:assignee_user_id <> 0"`
+	Number      int64       `gorm:"not null;uniqueIndex:uk_addon_projects_issues_team_id_number,priority:2"`
+	ProjectID   int64       `gorm:"not null;index:idx_addon_projects_issues_project_id_status_sort_order,priority:1"`
+	MilestoneID int64       `gorm:"not null;default:0;index:idx_addon_projects_issues_milestone_id,where:milestone_id <> 0"`
+	ParentID    int64       `gorm:"not null;default:0;index:idx_addon_projects_issues_parent_id,where:parent_id <> 0"`
+	Title       string      `gorm:"type:varchar(255);not null"`
+	TitleKey    string      `gorm:"type:varchar(255);not null"`
+	Description string      `gorm:"type:text"`
+	Status      IssueStatus `gorm:"type:smallint;not null;default:0;index:idx_addon_projects_issues_project_id_status_sort_order,priority:2"`
+	// HeldOverStatus is the tasks' own status (IssueStatusOfTasks) that a
+	// Status set by hand stands over, until theirs is another; 0 while the
+	// issue follows them.
+	HeldOverStatus IssueStatus   `gorm:"type:smallint;not null;default:0"`
+	Priority       IssuePriority `gorm:"type:smallint;not null;default:0"`
+	SortOrder      float64       `gorm:"not null;default:0;index:idx_addon_projects_issues_project_id_status_sort_order,priority:3"`
 	// CreatorUserID is the member who created it; CreatedByWorkspaceID the
 	// workspace whose agent did, 0 for a person.
 	CreatorUserID        int64 `gorm:"not null;default:0"`

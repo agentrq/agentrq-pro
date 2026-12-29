@@ -116,7 +116,7 @@ func (c *controller) changeBlocker(ctx context.Context, req projectentity.IssueB
 		if errors.As(err, &cycle) {
 			return projectentity.IssueDetail{}, cycleError(r.TeamKey, cycle.Path)
 		}
-		return projectentity.IssueDetail{}, fromRepo(err, "")
+		return projectentity.IssueDetail{}, fromRepo(err)
 	}
 	c.emit(ctx, action, req.Ref.UserID, r.TeamID, r.ID, 0)
 	c.emit(ctx, projectevent.ActionIssueSync, req.Ref.UserID, r.TeamID, blockerID, 0)

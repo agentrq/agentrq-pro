@@ -76,6 +76,7 @@ type Repository interface {
 	GetIssueByNumber(ctx context.Context, userID, teamID, number int64) (IssueRow, error)
 	SearchIssues(ctx context.Context, f IssueFilter) ([]IssueRow, error)
 	CountSubIssues(ctx context.Context, parentIDs []int64) ([]SubIssueCount, error)
+	CountIssueTasks(ctx context.Context, issueIDs []int64) ([]IssueTaskCount, error)
 	ListIssueTasks(ctx context.Context, issueID int64) ([]IssueTaskRow, error)
 	ListIssueActivities(ctx context.Context, issueID, readerID int64, limit int, after int64) ([]IssueActivityRow, error)
 	UpdateIssue(ctx context.Context, ch IssueChange, u IssueUpdate, maxIssues int64) (IssueRow, error)

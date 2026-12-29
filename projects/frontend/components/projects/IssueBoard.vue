@@ -7,9 +7,9 @@
 <!-- Issues as a board, a column a status, frameless like the task board.
      A card is dragged between columns and within one; where it lands sets
      its status and its `sortOrder`, and the board emits `move` with both.
-     An issue with an open task never lifts, since its status follows the
-     task: pointed at, its card shows a small lock that says so. Only on
-     hover, so a column of finished work is not a column of locks.
+     An issue its tasks move is moved by hand like any other: the status
+     holds until what its tasks say between them changes. From two tasks on,
+     its card shows how far they are.
 
      Without a mouse: Tab or the arrow keys reach a card, Enter opens it,
      and its ⋯ menu (or a right-click) moves it to another column. On a
@@ -33,11 +33,10 @@
         <li v-for="(issue, i) in col.shown" :key="issue.id" class="relative"
             @dragover.prevent.stop="onCardOver($event, col, i)">
           <span v-if="over?.status === col.status && over.index === i" class="absolute -top-[5px] inset-x-1 h-0.5 rounded-full bg-gray-400 dark:bg-zinc-500" data-test="drop-line" aria-hidden="true"></span>
-          <div data-test="board-card" :data-focus-key="issue.id" :data-locked="followsTask(issue) || null" draggable="true"
-               class="group relative p-3 rounded-xl bg-gray-100 dark:bg-zinc-800 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-gray-900/20 dark:has-[:focus-visible]:ring-white/25"
-               :class="[followsTask(issue) ? 'hover:bg-gray-200/70 dark:hover:bg-zinc-700/70' : 'cursor-grab active:cursor-grabbing hover:bg-gray-200 dark:hover:bg-zinc-700', dragging?.id === issue.id ? 'opacity-40' : '']"
-               @dragstart="onDragstart($event, issue)" @dragend="endDrag" @contextmenu="onContextmenu($event, issue)"
-               @mouseleave="followsTask(issue) && tooltip.hide()">
+          <div data-test="board-card" :data-focus-key="issue.id" draggable="true"
+               class="group relative p-3 rounded-xl bg-gray-100 dark:bg-zinc-800 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-gray-900/20 dark:has-[:focus-visible]:ring-white/25 cursor-grab active:cursor-grabbing hover:bg-gray-200 dark:hover:bg-zinc-700"
+               :class="dragging?.id === issue.id ? 'opacity-40' : ''"
+               @dragstart="onDragstart($event, issue)" @dragend="endDrag" @contextmenu="onContextmenu($event, issue)">
             <div class="flex items-center gap-2 h-4 pr-5">
               <PriorityIcon :priority="issue.priority" />
               <span class="text-[11px] font-medium tabular-nums text-gray-400 dark:text-zinc-500 [text-box:trim-both_cap_alphabetic]">{{ issue.identifier }}</span>
@@ -48,10 +47,15 @@
                  under the menu and the people, which sit above it. -->
             <!-- Not draggable itself: a drag is the card's, never the link's URL. -->
             <component :is="linkOf ? 'router-link' : 'button'" :to="linkOf ? linkOf(issue) : undefined" :type="linkOf ? undefined : 'button'"
-                       draggable="false" data-card data-test="card-open" :aria-describedby="followsTask(issue) ? `${uid}-lock-${issue.id}` : undefined"
+                       draggable="false" data-card data-test="card-open"
                        class="mt-2 block w-full text-left text-[13px] leading-snug line-clamp-2 outline-none after:absolute after:inset-0 after:rounded-xl after:content-['']"
                        :class="CLOSED.includes(issue.status) ? 'text-gray-500 dark:text-zinc-500' : 'text-gray-800 dark:text-zinc-100'"
                        @click="!linkOf && emit('open', issue)">{{ issue.title }}</component>
+            <!-- In words, not a tooltip: the card's link covers it. -->
+            <div v-if="issue.tasks" class="mt-2.5 flex items-center gap-2 h-4 text-[11px] tabular-nums text-gray-500 dark:text-zinc-400" data-test="card-tasks">
+              <ProgressMeter :done="issue.tasks.completed" :total="issue.tasks.total" :rejected="issue.tasks.rejected" noun="tasks" bare class="flex-1 [&>span]:!bg-gray-300 dark:[&>span]:!bg-zinc-600" />
+              <span class="shrink-0 [text-box:trim-both_cap_alphabetic]" aria-hidden="true">{{ issue.tasks.completed }} of {{ issue.tasks.total }} tasks</span>
+            </div>
             <div class="mt-2.5 flex items-center gap-2 h-4">
               <span v-if="issue.subIssues?.total" class="inline-flex items-center gap-1 text-[11px] tabular-nums text-gray-500 dark:text-zinc-400" data-test="card-subs"
                     :title="`${issue.subIssues.completed} of ${issue.subIssues.total} sub-issues completed`">
@@ -60,13 +64,7 @@
               </span>
               <IssuePerson :last="lastWorker(issue)" :assignee="issue.assignee || null" class="relative ml-auto" />
             </div>
-            <span v-if="followsTask(issue)" :id="`${uid}-lock-${issue.id}`" data-test="card-lock"
-                  class="absolute top-2 right-2 p-1 text-gray-400 dark:text-zinc-500 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100 transition-opacity"
-                  @mouseenter="tooltip.show($event, LOCKED_TIP, 'top')" @mouseleave="tooltip.hide()">
-              <ProjectMark name="lock" :size="12" class="block w-3 h-3" />
-              <span class="sr-only">{{ LOCKED_TIP }}</span>
-            </span>
-            <button v-else type="button" data-test="card-menu" :data-menu-for="issue.id" :aria-label="`Move ${issue.identifier}`" aria-haspopup="menu"
+            <button type="button" data-test="card-menu" :data-menu-for="issue.id" :aria-label="`Move ${issue.identifier}`" aria-haspopup="menu"
                     class="absolute top-1.5 right-1.5 w-6 h-6 pointer-coarse:w-8 pointer-coarse:h-8 pointer-coarse:top-0.5 pointer-coarse:right-0.5 flex items-center justify-center rounded-md text-gray-400 dark:text-zinc-500 hover:text-gray-700 dark:hover:text-zinc-200 hover:bg-gray-300/60 dark:hover:bg-zinc-600/60 outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100 transition-opacity"
                     @click.stop="openMenu($event, issue)">
               <svg class="w-3.5 h-3.5" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="8" r="1.4" /><circle cx="8" cy="8" r="1.4" /><circle cx="13" cy="8" r="1.4" /></svg>
@@ -93,11 +91,10 @@ import BlockedMark from './BlockedMark.vue';
 import IssuePerson from './IssuePerson.vue';
 import LoadMoreButton from '../../../../agentrq/frontend/src/components/LoadMoreButton.vue';
 import PriorityIcon from './PriorityIcon.vue';
-import ProjectMark from './ProjectMark.vue';
+import ProgressMeter from './ProgressMeter.vue';
 import StatusIcon from './StatusIcon.vue';
 import SubIssueRing from './SubIssueRing.vue';
-import { ISSUE_STATUSES, LOCKED_TIP, blockedTip, bySortOrder, followsTask, issueStatusLabel, lastWorker, orderBetween } from '../../utils/projects';
-import { useTooltipStore } from '../../../../agentrq/frontend/src/stores/tooltipStore';
+import { ISSUE_STATUSES, blockedTip, bySortOrder, issueStatusLabel, lastWorker, orderBetween } from '../../utils/projects';
 
 const props = defineProps({
   // IssueRow[] (utils/projects.js), already filtered.
@@ -111,7 +108,6 @@ const emit = defineEmits(['open', 'move']);
 const CLOSED = ['completed', 'rejected'];
 const FOLD_AT = 4;
 const uid = useId();
-const tooltip = useTooltipStore();
 const opened = reactive({});
 const dragging = ref(null);
 // Where a dragged card would land: its column and its place in the shown cards.
@@ -149,13 +145,6 @@ function moveTo(issue, col, index) {
 }
 
 function onDragstart(e, issue) {
-  if (followsTask(issue)) {
-    // Refused, and says why where the lock is, until the pointer leaves.
-    e.preventDefault();
-    const lock = e.currentTarget.querySelector('[data-test=card-lock]');
-    tooltip.show({ currentTarget: lock }, LOCKED_TIP, 'top');
-    return;
-  }
   dragging.value = issue;
   if (e.dataTransfer) {
     e.dataTransfer.effectAllowed = 'move';
@@ -205,7 +194,6 @@ function openMenu(e, issue) {
   placeMenu(issue, r.right - MENU_W, r.bottom + 4, e.detail === 0);
 }
 function onContextmenu(e, issue) {
-  if (followsTask(issue)) return;
   e.preventDefault();
   e.stopPropagation();
   placeMenu(issue, e.clientX, e.clientY, false);
@@ -241,7 +229,6 @@ function onKeydown(e) {
   if (!card || e.altKey || e.ctrlKey || e.metaKey) return;
   if ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu') {
     const button = card.parentElement.querySelector('[data-test=card-menu]');
-    if (!button) return;
     e.preventDefault();
     const r = button.getBoundingClientRect();
     placeMenu(props.issues.find((i) => i.id === button.dataset.menuFor), r.right - MENU_W, r.bottom + 4, true);

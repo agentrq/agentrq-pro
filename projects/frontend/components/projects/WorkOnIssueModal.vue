@@ -58,6 +58,8 @@
         </div>
       </fieldset>
 
+      <!-- Several tasks may work on it at once: who starts one knows of the others. -->
+      <p v-if="openNote" class="text-xs text-gray-600 dark:text-zinc-300" data-test="work-open-tasks">{{ openNote }}</p>
       <!-- Waiting is a warning, never a refusal: who starts decides. -->
       <p v-if="waitsOn" class="flex items-center gap-1.5 text-xs text-gray-600 dark:text-zinc-300" data-test="work-waits">
         <BlockedMark :label="waitsOn" decorative />
@@ -88,7 +90,7 @@ import * as api from '../../api';
 import { HELP, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON, fieldClass } from '../../../../agentrq/frontend/src/utils/formStyles';
 import { teamSettings } from '../../../../teams/frontend/useTeamMode';
 import { WORKSPACE_ICON } from '../../../../agentrq/frontend/src/utils/icons';
-import { issueProblem, workBody, workChoices } from '../../composables/useIssues';
+import { issueProblem, openTaskNote, workBody, workChoices } from '../../composables/useIssues';
 import { useTeamStore } from '../../../../teams/frontend/teamStore';
 import { useWorkspaceStore } from '../../../../agentrq/frontend/src/stores/workspaceStore';
 import { waitsOnNote } from '../../utils/projects';
@@ -106,6 +108,8 @@ const props = defineProps({
   me: { type: String, default: '' },
   // What it is blocked by, [{ identifier, status }]: the open ones are said before it starts.
   blockedBy: { type: Array, default: () => [] },
+  // The tasks on it already, as the issue's detail lists them: the open ones are said too.
+  tasks: { type: Array, default: () => [] },
 });
 // started: what workOnIssue answered.
 const emit = defineEmits(['close', 'started']);
@@ -137,6 +141,7 @@ const assigneeNote = computed(() => {
   if (!a) return 'You\'ll be the assignee';
   return String(a.userId) === String(props.me) ? '' : `Assigned to ${a.name || 'someone else'}; that stays`;
 });
+const openNote = computed(() => openTaskNote(props.tasks, props.me));
 const waitsOn = computed(() => waitsOnNote(props.blockedBy));
 const canSubmit = computed(() => !!picked.value && !!title.value.trim());
 

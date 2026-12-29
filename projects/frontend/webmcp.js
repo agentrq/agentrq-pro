@@ -193,10 +193,10 @@ export function projectTeamTools(kit) {
         name: 'manageTeamIssues',
         description:
           'Change a team\'s issues; any member may. action: create (projectId, title; description, status, priority, milestoneId, ' +
-          'parentId, assigneeUserId, dueDate), update (issueId, version, the fields to change; "" clears an ID or the due date; the ' +
-          'status is refused while a task is open on it), delete (issueId, version), workOn (issueId, workspaceId: one of yours; ' +
-          'assignee, chosenAgent, chosenModel, chosenEffort, allowAllCommands, clearContext, title, body: starts a task on it there, one ' +
-          'open task at a time), unlinkTask (issueId, taskId), addLink (issueId; docId: a Pano doc, or url and an optional title), ' +
+          'parentId, assigneeUserId, dueDate), update (issueId, version, the fields to change; "" clears an ID or the due date; a ' +
+          'status set here holds until its tasks\' own status, between them all, changes), delete (issueId, version), workOn (issueId, workspaceId: one of yours; ' +
+          'assignee, chosenAgent, chosenModel, chosenEffort, allowAllCommands, clearContext, title, body: starts a task on it there, ' +
+          'beside any already open; the issue completes once all have), unlinkTask (issueId, taskId), addLink (issueId; docId: a Pano doc, or url and an optional title), ' +
           'removeLink (issueId, linkId: it stays removed when its tasks mention it again), addBlocker (issueId, blockerId: an ID ' +
           'or PLT-3 it waits on; 422 naming the path if it closes a loop), removeBlocker (issueId, blockerId). An old version is 409, ' +
           'conflict: true: read again. Creating, and an issue\'s links or blockers past a cap, are refused with 429.',

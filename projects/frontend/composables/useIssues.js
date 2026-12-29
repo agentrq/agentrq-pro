@@ -11,7 +11,7 @@ import { CHANGED_ELSEWHERE, workspaceCandidates } from './useProjects';
 import { PEOPLE, agentLabel, isOpenTask, issueRowOf, issueStatusLabel, priorityLabel, sortBlockers } from '../utils/projects';
 
 /** One sentence on what an issue is, for a project that has none yet. */
-export const ISSUE_ABOUT = 'An issue is one piece of the project\'s work: a member files it, and an agent in one of your workspaces works on it, its status following the task. Your supervisor can file issues and dispatch them to your workspaces too.';
+export const ISSUE_ABOUT = 'An issue is one piece of the project\'s work: a member files it, and an agent in one of your workspaces works on it, its status following its tasks. Your supervisor can file issues and dispatch them to your workspaces too.';
 
 /** The filter menu's own choices after its separator: has an open blocker, or not. */
 export const BLOCKED = { yes: 'blocked', no: 'notblocked' };
@@ -81,15 +81,22 @@ export function issueProblem(err) {
   return message.charAt(0).toUpperCase() + message.slice(1);
 }
 
-/** An issue's tasks, the open one on top, then the newest first. */
+/** An issue's tasks, the open ones on top, each group the newest first. */
 export const sortTasks = (tasks = []) => [...tasks].sort((a, b) => (isOpenTask(b.status) - isOpenTask(a.status))
   || (new Date(b.createdAt) - new Date(a.createdAt)));
 
-/** "PLT-6 already has an open task in Ada's agentrq-code"; '' with none open. */
-export function openTaskNote(identifier, tasks = []) {
-  const open = tasks.find((t) => isOpenTask(t.status));
-  if (!open) return '';
-  return `${identifier} already has an open task in ${open.owner?.name || 'someone'}'s ${open.workspace?.name || 'workspace'}`;
+/**
+ * The Work on it dialog's word on tasks already open on the issue: "Ada has an
+ * open task on it in agentrq-code. The issue completes once every task does.",
+ * or how many when there are several; '' with none open. `me` is your userId.
+ */
+export function openTaskNote(tasks = [], me = '') {
+  const open = tasks.filter((t) => isOpenTask(t.status));
+  if (!open.length) return '';
+  const [{ owner, workspace }] = open;
+  const who = owner && String(owner.userId) === String(me) ? 'You have' : `${owner?.name || 'Someone'} has`;
+  const said = open.length > 1 ? `It has ${open.length} open tasks already` : `${who} an open task on it in ${workspace?.name || 'a workspace'}`;
+  return `${said}. The issue completes once every task does.`;
 }
 
 // A task link the server gave no title still has its id for one, the end of

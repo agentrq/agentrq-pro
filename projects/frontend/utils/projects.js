@@ -182,7 +182,8 @@ export const isPast = (d, now = new Date()) => isDay(d) && d < today(now);
  * @property {IssueMember | null} [worker] the last person: the current task's owner, null before any task
  * @property {string} [agent] the agent that last worked in the current task
  * @property {string} [workspaceName] the current task's workspace
- * @property {string} [openTaskId] the open task, while there is one: the status then follows it
+ * @property {{ completed: number, total: number, rejected: number } | null} [tasks] how far its tasks are, once two or more count: with one, its status says it all
+ * @property {boolean} [statusByHand] a person set the status over what its tasks say; it holds until that changes
  * @property {{ completed: number, total: number }} [subIssues] for an issue with sub-issues
  * @property {{ id: string, name: string } | null} [milestone]
  * @property {string} updatedAt ISO time of its last change
@@ -227,7 +228,7 @@ export function issueRowOf(api) {
     worker: api.worker || null,
     agent: agentLabel(api.agent || ''),
     workspaceName: api.workspace?.name || '',
-    openTaskId: api.taskId && isOpenTask(api.taskStatus) ? api.taskId : '',
+    tasks: api.tasks > 1 ? { completed: api.tasksCompleted || 0, total: api.tasks, rejected: api.tasksRejected || 0 } : null,
     subIssues: api.subIssues ? { completed: api.subIssuesCompleted || 0, total: api.subIssues } : null,
     milestone: api.milestoneId ? { id: api.milestoneId, name: api.milestoneName || '' } : null,
     blockedByOpen: api.blockedByOpen || 0,
@@ -267,9 +268,6 @@ export function waitsOnNote(blockers = []) {
   return `Waits on ${list}. You can still start.`;
 }
 
-/** Whether an issue's status follows an open task, so no hand may move it. */
-export const followsTask = (issue) => Boolean(issue.openTaskId);
-
 /** The people filter's own choices; any other value is a member's userId, and '' is anyone. */
 export const PEOPLE = { mine: 'mine', worked: 'worked', unassigned: 'unassigned' };
 
@@ -278,8 +276,6 @@ export const PEOPLE = { mine: 'mine', worked: 'worked', unassigned: 'unassigned'
  * is inside it, and always on touch. Opacity keeps their space, so the title never moves.
  */
 export const TITLE_ACTIONS = 'flex items-center gap-1 opacity-0 group-hover/title:opacity-100 group-focus-within/title:opacity-100 pointer-coarse:opacity-100 transition-opacity duration-150 motion-reduce:transition-none';
-
-export const LOCKED_TIP = 'Its status follows its task, so it moves on its own';
 
 /** Lowest `sortOrder` first; equal ones keep the order they came in. */
 export const bySortOrder = (a, b) => (a.sortOrder || 0) - (b.sortOrder || 0);

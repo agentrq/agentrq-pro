@@ -126,9 +126,9 @@ const (
 		"search {q, projectId, status, assignee, workedBy, parentId, blocked}: issues of projects that are not archived. " +
 		"get {issueId}: an issue with its sub-issues, the tasks that worked on it, links, blockedBy, blocks and version. " +
 		"create {title}: in projectId, else the project of the issue your task is on, else this workspace's only project; parentId makes a sub-issue; at most 10 a minute. " +
-		"update {issueId, version}: changes only the fields sent; status is refused while a task is open on it, since it follows that task. " +
+		"update {issueId, version}: changes only the fields sent; status is refused while a task is open on it, since it follows its tasks. " +
 		"An issue of any other project is not found. Nothing is deleted here. " +
-		"Work on an issue happens through the task on it: report there, and its status follows the task. " +
+		"Work on an issue happens through the task on it: report there, and its status follows all its tasks. " +
 		"create is for a finding outside your task: search for it first, and file one issue per finding."
 )
 
@@ -147,7 +147,7 @@ func (ps *workspaceTools) issueActions() []addon.ToolAction {
 		withAction(addon.NewToolAction("search", "Find issues of this workspace's projects by title words or identifier, and filters.", ps.handleSearchIssues), "Issues of archived projects are never listed; get still reads one. Without projectId it searches every project of the workspace in one team: send projectId when they are in more than one. Rows leave the description out. blockedByOpen counts the open issues (backlog, notstarted, ongoing or blocked) each is blocked by, and openBlockers gives the identifiers of the first three; blocked: true keeps only those with one, false those with none.", `{"q": "login", "status": "backlog,notstarted", "assignee": "unassigned"}`, true),
 		withAction(addon.NewToolAction("get", "Get an issue with its parent, sub-issues, the tasks that worked on it, its links, and the issues it is blocked by and blocks.", ps.handleGetIssue), "", `{"issueId": "ENG-42"}`, true),
 		withAction(addon.NewToolAction("create", "File an issue in one of this workspace's projects; with parentId, a sub-issue.", ps.handleCreateIssue), "For a finding outside your task: search for it first, and file one issue per finding. Without projectId it goes in the project of the issue your task is on, else in the workspace's only project. Limited to 10 a minute per account, as on the page. Sub-issues are one level deep, in their parent's project.", `{"title": "Fix the login redirect", "priority": "high", "parentId": "0nDT2iTEWWq"}`, false),
-		withAction(addon.NewToolAction("update", "Update an issue: only the fields sent change.", ps.handleUpdateIssue), "Send the version you read; it is also refused when its sub-issues changed meanwhile: read it again and retry. The assignee is a team member. The status is set by hand only while no task is open on the issue; while one is, your own included, it follows that task. An issue stays in its project.", `{"issueId": "ENG-42", "version": 3, "assigneeUserId": "0ZzhYQG2qtl"}`, false),
+		withAction(addon.NewToolAction("update", "Update an issue: only the fields sent change.", ps.handleUpdateIssue), "Send the version you read; it is also refused when its sub-issues changed meanwhile: read it again and retry. The assignee is a team member. You set the status only while no task is open on the issue, your own included: it follows its tasks, blocked while one is and completed once all are. An issue stays in its project.", `{"issueId": "ENG-42", "version": 3, "assigneeUserId": "0ZzhYQG2qtl"}`, false),
 	}
 }
 

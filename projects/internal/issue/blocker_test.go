@@ -154,11 +154,11 @@ func TestIssueCycleNamesTheIssuesBetween(t *testing.T) {
 			t.Errorf("%v: %q, want %q", c.numbers, got, c.want)
 		}
 	}
-	if got := fromRepo(&projectrepo.ProjectCapReached{Cap: projectrepo.CapIssueBlockers, Limit: 2}, ""); !teamErr(got, projectentity.TeamThrottled,
+	if got := fromRepo(&projectrepo.ProjectCapReached{Cap: projectrepo.CapIssueBlockers, Limit: 2}); !teamErr(got, projectentity.TeamThrottled,
 		"this issue already waits on its limit of 2 issues: remove one of its blockers first") {
 		t.Errorf("the cap: %v", got)
 	}
-	if got := fromRepo(projectrepo.ErrIssueBlockerTeam, ""); !teamErr(got, projectentity.TeamInvalid, "own team") {
+	if got := fromRepo(projectrepo.ErrIssueBlockerTeam); !teamErr(got, projectentity.TeamInvalid, "own team") {
 		t.Errorf("another team's: %v", got)
 	}
 }
@@ -217,6 +217,7 @@ func TestIssueBlockerRepositoryFailures(t *testing.T) {
 	m.EXPECT().GetTeamMember(any, any, any).Return(teammodel.TeamMember{}, nil)
 	m.EXPECT().SearchIssues(any, any).Return([]projectrepo.IssueRow{row}, nil)
 	m.EXPECT().CountSubIssues(any, any).Return(nil, nil)
+	m.EXPECT().CountIssueTasks(any, any).Return(nil, nil)
 	m.EXPECT().CountOpenBlockers(any, any).Return(nil, errDB)
 	if _, err := New(Params{Repository: m, Caps: caps()}).SearchIssues(context.Background(), projectentity.SearchIssuesRequest{}); !errors.Is(err, errDB) {
 		t.Errorf("search: %v", err)

@@ -290,10 +290,10 @@ func TestIssueWhoseTaskIsPaused(t *testing.T) {
 		defer func() { _ = g.db.Callback().Query().Remove("test:lock") }()
 		open := func(want bool) {
 			t.Helper()
-			_, err := openTaskOf(g.db, iss.ID)
-			workers, listErr := g.r.ProjectWorkers(ctx, []int64{g.p.ID})
-			if want != (err == nil) || want != (len(workers) == 1) || listErr != nil {
-				t.Errorf("open %v, worked on by %+v, %v, want %v", err, workers, listErr, want)
+			workers, err := g.r.ProjectWorkers(ctx, []int64{g.p.ID})
+			counts, countErr := g.r.CountIssueTasks(ctx, []int64{iss.ID})
+			if err != nil || countErr != nil || want != (len(workers) == 1) || want != (len(counts) == 1) {
+				t.Errorf("worked on by %+v, %v, its tasks %+v, %v, want %v", workers, err, counts, countErr, want)
 			}
 		}
 		for i, status := range []string{"paused", "notstarted", "paused"} {
@@ -368,43 +368,55 @@ func TestIssueTaskWithoutAnIssueCostsNoStatement(t *testing.T) {
 	})
 }
 
-// While a task is open on an issue, no other starts on it and its status is
-// not set by hand; once none is, both are allowed again, and earlier tasks
-// stay linked.
-func TestIssueOneOpenTaskAtATime(t *testing.T) {
+// Several tasks work on an issue at once, and it follows them all: its
+// progress counts them but the rejected, and its worker is the one who moved
+// last.
+func TestIssueFollowsAllItsTasks(t *testing.T) {
 	forEachIssueDB(t, func(t *testing.T, g issueRig) {
 		ctx := context.Background()
-		iss := g.issue(t, g.p.ID, "One", func(i *projectmodel.Issue) { i.AssigneeUserID = pjBob })
+		iss := g.issue(t, g.p.ID, "All", func(i *projectmodel.Issue) { i.AssigneeUserID = pjBob })
 		first := g.mustWorkOn(t, ctx, iss.ID, pjBackend, pjAlice)
-		_, err := g.workOn(ctx, iss.ID, pjBobs, pjBob)
-		var open *IssueOpenTask
-		if !errors.As(err, &open) || open.OwnerID != pjAlice || open.WorkspaceName != "Backend" {
-			t.Fatalf("a second task while one is open: %v, want IssueOpenTask naming Alice's Backend", err)
-		}
-		if open.Error() == "" {
-			t.Error("IssueOpenTask says nothing")
-		}
-		done := projectmodel.IssueStatusCompleted
-		if _, err := g.r.UpdateIssue(ctx, issueChange(iss.ID, g.now(t, iss.ID).Version), IssueUpdate{Status: &done}, 0); !errors.Is(err, ErrIssueTaskOpen) {
-			t.Errorf("setting the status by hand while a task is open: %v, want ErrIssueTaskOpen", err)
-		}
-		g.status(t, ctx, first.ID, "completed", 1)
 		second := g.mustWorkOn(t, ctx, iss.ID, pjBobs, pjBob)
-		now := g.now(t, iss.ID)
-		if now.TaskID != second.ID || now.WorkerUserID != pjBob || now.AssigneeUserID != pjBob || now.Status != projectmodel.IssueStatusNotStarted {
-			t.Errorf("after the second task started: %+v", now)
+		third := g.mustWorkOn(t, ctx, iss.ID, pjBackend, pjAlice)
+		for i, step := range []struct {
+			task                       int64
+			status                     string
+			want                       projectmodel.IssueStatus
+			worker                     int64
+			total, completed, rejected int64
+		}{
+			{first.ID, "ongoing", projectmodel.IssueStatusOngoing, pjAlice, 3, 0, 0},
+			{first.ID, "completed", projectmodel.IssueStatusOngoing, pjAlice, 3, 1, 0},
+			{second.ID, "blocked", projectmodel.IssueStatusBlocked, pjBob, 3, 1, 0},
+			{third.ID, "ongoing", projectmodel.IssueStatusBlocked, pjAlice, 3, 1, 0},
+			{second.ID, "notstarted", projectmodel.IssueStatusOngoing, pjBob, 3, 1, 0},
+			{second.ID, "ongoing", projectmodel.IssueStatusOngoing, pjBob, 3, 1, 0},
+			{third.ID, "completed", projectmodel.IssueStatusOngoing, pjBob, 3, 2, 0},
+			{second.ID, "rejected", projectmodel.IssueStatusCompleted, pjBob, 2, 2, 1},
+			{first.ID, "ongoing", projectmodel.IssueStatusOngoing, pjAlice, 2, 1, 1},
+		} {
+			g.status(t, ctx, step.task, step.status, i+1)
+			now := g.now(t, iss.ID)
+			counts, err := g.r.CountIssueTasks(ctx, []int64{iss.ID, 424242})
+			if want := (IssueTaskCount{IssueID: iss.ID, Total: step.total, Completed: step.completed, Rejected: step.rejected}); err != nil || len(counts) != 1 || counts[0] != want {
+				t.Errorf("step %d: tasks counted %+v, %v, want %+v", i, counts, err, want)
+			}
+			if now.Status != step.want || now.WorkerUserID != step.worker || (now.CompletedAt != nil) != (step.want == projectmodel.IssueStatusCompleted) {
+				t.Errorf("step %d: %+v, want %v worked on by %d", i, now, step.want, step.worker)
+			}
 		}
-		if g.taskIssue(first.ID) != iss.ID {
-			t.Error("the first task left the issue")
+		if now := g.now(t, iss.ID); now.AssigneeUserID != pjBob {
+			t.Errorf("a task starting changed the assignee: %+v", now)
 		}
-		g.status(t, ctx, second.ID, "rejected", 2)
-		// The current task is the one changed last of the closed ones.
-		if now = g.now(t, iss.ID); now.TaskID != second.ID || now.Status != projectmodel.IssueStatusRejected {
-			t.Errorf("both closed: %+v", now)
+		if none, err := g.r.CountIssueTasks(ctx, nil); err != nil || len(none) != 0 {
+			t.Errorf("no issue's tasks counted: %v, %v", none, err)
 		}
-		row, err := g.r.UpdateIssue(ctx, issueChange(iss.ID, now.Version), IssueUpdate{Status: &done}, 0)
-		if err != nil || row.Status != projectmodel.IssueStatusCompleted || row.CompletedAt == nil {
-			t.Errorf("setting the status by hand with no task open: %+v, %v", row, err)
+		// The ones left say it once a task goes.
+		if err := g.r.UnlinkIssueTask(ctx, issueChange(iss.ID, 0), first.ID); err != nil {
+			t.Fatal(err)
+		}
+		if now := g.now(t, iss.ID); now.Status != projectmodel.IssueStatusCompleted {
+			t.Errorf("its open task unlinked: %+v", now)
 		}
 		// A workspace Bob's tasks are hidden from the team cannot take one.
 		g.db.Model(&teammodel.WorkspaceShare{}).Where("workspace_id = ?", pjBobs).UpdateColumn("hide_tasks", true)
@@ -421,6 +433,85 @@ func TestIssueOneOpenTaskAtATime(t *testing.T) {
 		if _, err := g.workOn(ctx, iss.ID, 424242, pjAlice); !errors.Is(err, coredb.ErrNotFound) {
 			t.Errorf("in no workspace: %v, want not found", err)
 		}
+	})
+}
+
+// A status a person sets holds, whatever its tasks do, until what they say
+// between them is another; an agent sets none while a task is open.
+func TestIssueStatusSetByHandHolds(t *testing.T) {
+	forEachIssueDB(t, func(t *testing.T, g issueRig) {
+		ctx := context.Background()
+		iss := g.issue(t, g.p.ID, "Hand", nil)
+		set := func(to projectmodel.IssueStatus, byAgent bool) (IssueRow, error) {
+			ch := issueChange(iss.ID, g.now(t, iss.ID).Version)
+			ch.ByAgent = byAgent
+			return g.r.UpdateIssue(ctx, ch, IssueUpdate{Status: &to}, 0)
+		}
+		is := func(what string, status, over projectmodel.IssueStatus) {
+			t.Helper()
+			if now := g.now(t, iss.ID); now.Status != status || now.HeldOverStatus != over {
+				t.Errorf("%s: %v over %v, want %v over %v", what, now.Status, now.HeldOverStatus, status, over)
+			}
+		}
+		const (
+			none       = projectmodel.IssueStatusUnknown
+			backlog    = projectmodel.IssueStatusBacklog
+			notStarted = projectmodel.IssueStatusNotStarted
+			ongoing    = projectmodel.IssueStatusOngoing
+			blocked    = projectmodel.IssueStatusBlocked
+			completed  = projectmodel.IssueStatusCompleted
+		)
+		// With no task there is nothing to stand over.
+		if _, err := set(blocked, false); err != nil {
+			t.Fatal(err)
+		}
+		is("no task yet", blocked, none)
+		first := g.mustWorkOn(t, ctx, iss.ID, pjBackend, pjAlice)
+		is("its first task", notStarted, none)
+		if _, err := set(completed, true); !errors.Is(err, ErrIssueTaskOpen) {
+			t.Errorf("an agent set the status over an open task: %v", err)
+		}
+		if _, err := set(backlog, false); err != nil {
+			t.Fatal(err)
+		}
+		is("back to the backlog", backlog, notStarted)
+		second := g.mustWorkOn(t, ctx, iss.ID, pjBobs, pjBob)
+		is("another task not started", backlog, notStarted)
+		g.status(t, ctx, first.ID, "ongoing", 1)
+		is("a task started", ongoing, none)
+		if _, err := set(blocked, false); err != nil {
+			t.Fatal(err)
+		}
+		g.status(t, ctx, second.ID, "ongoing", 2)
+		g.status(t, ctx, first.ID, "completed", 3)
+		is("the tasks still ongoing between them", blocked, ongoing)
+		if row, err := set(ongoing, false); err != nil || row.Status != ongoing {
+			t.Errorf("set back: %+v, %v", row, err)
+		}
+		is("set to what its tasks say", ongoing, none)
+		g.status(t, ctx, second.ID, "completed", 4)
+		is("all completed", completed, none)
+		// Every task closed, an agent may set it too, and it holds as well.
+		if _, err := set(ongoing, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := g.r.UnlinkIssueTask(ctx, issueChange(iss.ID, 0), first.ID); err != nil {
+			t.Fatal(err)
+		}
+		is("one of its completed tasks unlinked", ongoing, completed)
+		if err := g.r.UnlinkIssueTask(ctx, issueChange(iss.ID, 0), second.ID); err != nil {
+			t.Fatal(err)
+		}
+		is("its last task unlinked", ongoing, none)
+		// Not started by hand over a task under way: the task put back to not
+		// started says the same, and the issue follows it again.
+		third := g.mustWorkOn(t, ctx, iss.ID, pjBackend, pjAlice)
+		g.status(t, ctx, third.ID, "ongoing", 5)
+		if _, err := set(notStarted, false); err != nil {
+			t.Fatal(err)
+		}
+		g.status(t, ctx, third.ID, "notstarted", 6)
+		is("a task put back", notStarted, none)
 	})
 }
 
@@ -1090,6 +1181,7 @@ func TestIssueQueriesUseIndexes(t *testing.T) {
 				return err
 			}},
 			{"sub-issues counted", func() error { _, err := g.r.CountSubIssues(ctx, []int64{iss.ID}); return err }},
+			{"tasks counted", func() error { _, err := g.r.CountIssueTasks(ctx, []int64{iss.ID}); return err }},
 			{"an issue's tasks", func() error { _, err := g.r.ListIssueTasks(ctx, iss.ID); return err }},
 			{"an issue's history", func() error { _, err := g.r.ListIssueActivities(ctx, iss.ID, 0, 20, 0); return err }},
 			{"projects counted", func() error { _, err := g.r.ProjectIssueCounts(ctx, []int64{g.p.ID}); return err }},
@@ -1208,19 +1300,22 @@ func TestIssueChangesWaitForTheirLocks(t *testing.T) {
 		// issue: a second task starting waits for the first's issue row.
 		"work on it, the issue": func(t *testing.T, g issueRig) error {
 			iss := g.issue(t, g.p.ID, "Busy", nil)
-			err := holdIssueLock(t, g.db, "addon_projects_issues", iss.ID, openTask(iss.ID), func() error { _, err := g.workOn(ctx, iss.ID, pjBackend, pjAlice); return err })
-			var open *IssueOpenTask
-			if !errors.As(err, &open) {
-				return fmt.Errorf("got %v, want IssueOpenTask", err)
+			if err := holdIssueLock(t, g.db, "addon_projects_issues", iss.ID, openTask(iss.ID), func() error { _, err := g.workOn(ctx, iss.ID, pjBackend, pjAlice); return err }); err != nil {
+				return err
+			}
+			if now := g.now(t, iss.ID); now.Status != projectmodel.IssueStatusOngoing {
+				return fmt.Errorf("the issue is %v, want ongoing as the other task is", now.Status)
 			}
 			return nil
 		},
-		// issue: a status set by hand waits for a task starting.
+		// issue: a status an agent sets waits for a task starting.
 		"a status by hand, the issue": func(t *testing.T, g issueRig) error {
 			iss := g.issue(t, g.p.ID, "Busy", nil)
 			done := projectmodel.IssueStatusCompleted
 			err := holdIssueLock(t, g.db, "addon_projects_issues", iss.ID, openTask(iss.ID), func() error {
-				_, err := g.r.UpdateIssue(ctx, issueChange(iss.ID, 1), IssueUpdate{Status: &done}, 0)
+				ch := issueChange(iss.ID, 1)
+				ch.ByAgent = true
+				_, err := g.r.UpdateIssue(ctx, ch, IssueUpdate{Status: &done}, 0)
 				return err
 			})
 			if !errors.Is(err, ErrIssueTaskOpen) {
@@ -1397,6 +1492,9 @@ func TestIssueEveryStatementFailure(t *testing.T) {
 			if _, err := g.r.CountSubIssues(ctx, []int64{f.parent.ID}); err != nil {
 				return err
 			}
+			if _, err := g.r.CountIssueTasks(ctx, []int64{f.parent.ID}); err != nil {
+				return err
+			}
 			if _, err := g.r.ListIssueTasks(ctx, f.parent.ID); err != nil {
 				return err
 			}
@@ -1437,9 +1535,6 @@ func TestIssueEveryStatementFailure(t *testing.T) {
 			v := g.now(t, f.sub.ID).Version
 			arm()
 			_, err := g.r.UpdateIssue(ctx, issueChange(f.sub.ID, v), IssueUpdate{Status: &done}, 0)
-			if errors.Is(err, ErrIssueTaskOpen) {
-				return nil
-			}
 			return err
 		},
 		"delete": func(t *testing.T, g issueRig, arm func()) error {
@@ -1465,10 +1560,6 @@ func TestIssueEveryStatementFailure(t *testing.T) {
 			f := newFamily(t, g)
 			arm()
 			_, err := g.workOn(ctx, f.sub.ID, pjBackend, pjAlice)
-			var open *IssueOpenTask
-			if errors.As(err, &open) {
-				return nil
-			}
 			return err
 		},
 		"unlink": func(t *testing.T, g issueRig, arm func()) error {
@@ -1626,6 +1717,9 @@ func TestIssueFollowEdges(t *testing.T) {
 	}
 	if got := (IssueTaskRow{WorkspaceName: "own"}).ShownIn(); got != "own" {
 		t.Errorf("a task in a workspace with no team name is in %q", got)
+	}
+	if got := (IssueTaskRow{WorkspaceName: "own", TeamWorkspaceName: "Backend"}).ShownIn(); got != "Backend" {
+		t.Errorf("a task in a team workspace is in %q", got)
 	}
 }
 
