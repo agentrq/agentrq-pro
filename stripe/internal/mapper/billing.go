@@ -47,7 +47,7 @@ func OrderRequestToEntity(body []byte) (entity.Order, bool) {
 	if v.Terms != nil {
 		terms = entity.Terms{URL: v.Terms.URL, Version: v.Terms.Version}
 	}
-	return entity.Order{PlanID: v.PlanID, Period: keyOf(periodNames, v.Period), Seats: v.Seats, SeatAmount: v.SeatAmount, AgentAmount: v.AgentAmount, TrialDays: v.TrialDays, PlanName: v.PlanName, Refunds: v.Refunds, AddsTax: v.AddsTax, Terms: terms, AgreesToRenew: v.AgreesToRenew, Renewal: v.Renewal, KnowsDeleted: v.KnowsDeleted, Promises: entity.Promises{NewPrice: v.NewPrice, Reminders: v.Reminders}}, true
+	return entity.Order{PlanID: v.PlanID, Period: keyOf(periodNames, v.Period), Seats: v.Seats, SeatAmount: v.SeatAmount, AgentAmount: v.AgentAmount, TrialDays: v.TrialDays, PlanName: v.PlanName, Refunds: v.Refunds, AddsTax: v.AddsTax, Terms: terms, AgreesToRenew: v.AgreesToRenew, Renewal: v.Renewal, KnowsDeleted: v.KnowsDeleted, Promises: entity.Promises{NewPrice: v.NewPrice, Reminders: v.Reminders}, RemindersShown: v.RemindersShown}, true
 }
 
 // BillingToView is what an organization has and can buy, as shown.
@@ -65,6 +65,7 @@ func BillingToView(b entity.Billing) view.Billing {
 	if b.Terms != (entity.Terms{}) {
 		out.Terms, out.Refunds = &view.Terms{URL: b.Terms.URL, Version: b.Terms.Version}, entity.ToldWith(b.Terms)
 	}
+	out.British = b.British
 	if b.ActiveAgents >= 0 {
 		out.ActiveAgents = &b.ActiveAgents
 	}
@@ -81,9 +82,10 @@ func BillingToView(b entity.Billing) view.Billing {
 	}
 	for i, p := range b.Offers {
 		out.Offers[i] = offerToView(p, b.Allowed)
-		out.Offers[i].Promises = map[string]view.Promises{}
+		out.Offers[i].Promises = map[string]view.OfferPromises{}
 		for period, name := range periodNames {
-			out.Offers[i].Promises[name] = view.Promises(entity.PromisesOf(period, b.Trial(p), b.Reminds))
+			ways := entity.RemindersOf(period, b.Trial(p), b.Reminds)
+			out.Offers[i].Promises[name] = view.OfferPromises{Promises: view.Promises(entity.PromisesOf(period, b.Trial(p), b.Reminds)), RemindersBritish: ways.British, RemindersElsewhere: ways.Elsewhere}
 		}
 	}
 	return out

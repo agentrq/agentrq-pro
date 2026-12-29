@@ -60,9 +60,10 @@ type Consent struct {
 	// itself every month, and that I pay for it each time, until I cancel.", or
 	// every year.
 	Renewal string `gorm:"type:varchar(255);not null;default:''"`
-	// NewPrice and Reminders are what they were promised to be told before the
+	// NewPrice and Reminders are what the page said they are told before the
 	// price changes and before they pay; '' for nothing, or from before these
-	// columns were there.
+	// columns were there. The page says of reminders what holds where it takes
+	// them to live.
 	NewPrice  string `gorm:"type:varchar(255);not null;default:''"`
 	Reminders string `gorm:"type:varchar(512);not null;default:''"`
 	PlanID    int16  `gorm:"not null"`

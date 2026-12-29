@@ -65,7 +65,7 @@ func timeToModel(t time.Time) *time.Time {
 // SubscriptionToEntity is a row as it is worked on.
 func SubscriptionToEntity(m model.Subscription) entity.Subscription {
 	out := entity.Subscription{
-		OrganizationID: m.OrganizationID, StripeAccount: m.StripeAccount, SubscriptionID: m.SubscriptionID, Status: StatusToEntity(m.Status),
+		OrganizationID: m.OrganizationID, StripeAccount: m.StripeAccount, SubscriptionID: m.SubscriptionID, Status: StatusToEntity(m.Status), British: m.British,
 		Seats: m.Seats, ExtraAgents: m.ExtraAgents, TrialUsed: m.TrialUsed,
 		PlanID: m.PlanID, PlanSince: timeToEntity(m.PlanSince), PriceID: m.PriceID, AgentPriceID: m.AgentPriceID, UnknownPrice: m.UnknownPrice,
 		BeganAt: timeToEntity(m.BeganAt), EndedAt: timeToEntity(m.EndedAt), PaidUntil: timeToEntity(m.PaidUntil), RenewedAt: timeToEntity(m.RenewedAt), EndsAt: timeToEntity(m.EndsAt),

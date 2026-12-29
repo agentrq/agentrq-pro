@@ -183,6 +183,9 @@ type (
 		// SaveNextSync moves the next reading of s to next, if nobody moved it
 		// since s was read, and is whether it did.
 		SaveNextSync(ctx context.Context, s model.Subscription, next time.Time) (bool, error)
+		// SaveBritish keeps whether the organization's buyer lives in the United
+		// Kingdom.
+		SaveBritish(ctx context.Context, organizationID int64, british bool) error
 		// HoldChange holds the organization's row for a change, for length from
 		// the moment on that it has it, and is whether nobody else holds it, or
 		// keeps it from that for longer than a few seconds. Stripe is read again
@@ -662,6 +665,10 @@ func (r *repository) EndHold(ctx context.Context, organizationID int64, h Hold) 
 		}
 		return tx.Model(&model.Subscription{}).Where("organization_id = ?", organizationID).UpdateColumn("changing_until", h.Unread).Error
 	})
+}
+
+func (r *repository) SaveBritish(ctx context.Context, organizationID int64, british bool) error {
+	return r.conn(ctx).Model(&model.Subscription{}).Where("organization_id = ?", organizationID).UpdateColumn("british", british).Error
 }
 
 func (r *repository) SaveNextSync(ctx context.Context, s model.Subscription, next time.Time) (bool, error) {

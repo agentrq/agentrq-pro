@@ -142,6 +142,12 @@ func (c *controller) tellOfPayment(ctx context.Context, n notice, was entity.Sub
 			return noAnswer(err)
 		}
 		payer := mapper.PayerToEntity(who)
+		if len(payer.Countries) > 0 {
+			// Kept for the page to subscribe on, which else goes by a time zone.
+			if err := c.Repository.SaveBritish(ctx, s.OrganizationID, slices.Contains(payer.Countries, unitedKingdom)); err != nil {
+				zlog.Warn().Err(err).Int64("organization_id", s.OrganizationID).Msg("[stripe] where a buyer lives could not be kept")
+			}
+		}
 		// Whoever lives nobody knows where may live there, and so may whoever moved.
 		l.British = len(payer.Countries) == 0 || slices.Contains(payer.Countries, unitedKingdom)
 		right := n.kind == entity.NoticeCoolingOff || n.kind == entity.NoticeBegun

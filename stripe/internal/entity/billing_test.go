@@ -90,6 +90,34 @@ func TestPromises(t *testing.T) {
 	}
 }
 
+// The page says the reminders by where it takes the buyer to live.
+func TestRemindersByWhereTheyLive(t *testing.T) {
+	const first, every = "By email 3 days before the first payment.", "about every six months, 7 days before a payment."
+	const year = "35 days before each later payment."
+	for name, tc := range map[string]struct {
+		period Period
+		days   int
+		want   Reminders
+	}{
+		"by the month at once": {PeriodMonth, 0, Reminders{"In the United Kingdom by email " + every, "By email " + every, ""}},
+		"by the month":         {PeriodMonth, 14, Reminders{first + " In the United Kingdom also " + every, first + " Also " + every, first}},
+		"by the year at once":  {PeriodYear, 0, Reminders{"By email " + year + " In the United Kingdom also 7 days before each later one.", "By email " + year + " Also 7 days before each later one.", "By email " + year}},
+		"by the year": {PeriodYear, 14, Reminders{
+			"By email 3 days before the first payment, and " + year + " In the United Kingdom also 7 days before each.",
+			"By email 3 days before the first payment, and " + year + " Also 7 days before each.",
+			"By email 3 days before the first payment, and " + year,
+		}},
+		"by no period": {0, 14, Reminders{}},
+	} {
+		if got := RemindersOf(tc.period, tc.days, true); got != tc.want {
+			t.Errorf("%s: %q", name, got)
+		}
+		if got := RemindersOf(tc.period, tc.days, false); got != (Reminders{}) {
+			t.Errorf("%s, without email: %q", name, got)
+		}
+	}
+}
+
 func TestSupport(t *testing.T) {
 	for address, good := range map[string]bool{"": true, "help@example.com": true, "help": false, "Help <help@example.com>": false, "https://example.com": false} {
 		if err := CheckSupport(address); (err == nil) != good {

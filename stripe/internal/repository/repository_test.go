@@ -304,8 +304,23 @@ func TestReadings(t *testing.T) {
 		read.PendingUntil, read.AgentPriceID, read.PlanSince = &now, "price_a", &now
 		older := rows[1]
 		older.Status = model.StatusActive
+		// Where the buyer lives is written by itself, and no reading undoes it.
+		if before, err := r.GetByOrganization(ctx, 1); err != nil || before.British != nil {
+			t.Errorf("before anybody said: %v, %v", before.British, err)
+		}
+		for _, british := range []bool{true, false} {
+			if err := r.SaveBritish(ctx, 1, british); err != nil {
+				t.Fatal(err)
+			}
+			if kept, err := r.GetByOrganization(ctx, 1); err != nil || kept.British == nil || *kept.British != british {
+				t.Errorf("kept %v, %v", kept.British, err)
+			}
+		}
 		if ok, err := r.SaveReading(ctx, read); err != nil || !ok {
 			t.Errorf("saved %v, %v", ok, err)
+		}
+		if after, err := r.GetByOrganization(ctx, 1); err != nil || after.British == nil || *after.British {
+			t.Errorf("after a reading: %v, %v", after.British, err)
 		}
 		if ok, err := r.SaveReading(ctx, older); err != nil || ok {
 			t.Errorf("the older one saved %v, %v", ok, err)
@@ -508,6 +523,7 @@ func TestAway(t *testing.T) {
 		_, _, calls["HoldChange"] = r.HoldChange(ctx, 1, time.Now, time.Minute)
 		calls["EndHold"] = r.EndHold(ctx, 1, Hold{})
 		_, calls["SaveNextSync"] = r.SaveNextSync(ctx, model.Subscription{}, now)
+		calls["SaveBritish"] = r.SaveBritish(ctx, 1, true)
 		for name, err := range calls {
 			if err == nil || errors.Is(err, ErrNotFound) {
 				t.Errorf("%s: %v", name, err)

@@ -268,6 +268,33 @@ func TestAnotherAmount(t *testing.T) {
 	}
 }
 
+// The page says the reminders by where it takes the buyer to live: what stood
+// there is what is kept, and no other words are.
+func TestRemindersShown(t *testing.T) {
+	for _, days := range []int{0, 14} {
+		w := selling(t)
+		must(t, w.change(t, entity.PlanPro, func(p *entity.Plan) { p.TrialDays = days }))
+		o := w.shown(t, monthly)
+		other := "Never."
+		o.RemindersShown = &other
+		if _, err := w.Checkout(ctx, ada, o); !errors.Is(err, entity.ErrAmount) {
+			t.Errorf("%d days, other words: %v", days, err)
+		}
+		ways := entity.RemindersOf(o.Period, o.TrialDays, true)
+		for _, said := range []string{ways.All, ways.British, ways.Elsewhere} {
+			o.RemindersShown = &said
+			_, err := w.Checkout(ctx, ada, o)
+			must(t, err)
+			pages := w.stripe.Checkouts()
+			var kept string
+			must(t, w.db.Raw("SELECT reminders FROM addon_stripe_consents WHERE checkout_id = ?", pages[len(pages)-1].ID).Scan(&kept).Error)
+			if kept != said {
+				t.Errorf("%d days: kept %q, shown %q", days, kept, said)
+			}
+		}
+	}
+}
+
 // One whose first payment did not go through can still be paid, for a day: it
 // is ended before a second one can be bought.
 func TestAnUnfinishedOne(t *testing.T) {

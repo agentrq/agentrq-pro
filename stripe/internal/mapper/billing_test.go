@@ -31,6 +31,13 @@ func TestIdentityAndOrder(t *testing.T) {
 			t.Errorf("%s: %+v, %v", body, got, ok)
 		}
 	}
+	// How the page said the reminders, also when it said none of them.
+	for body, want := range map[string]*string{`{}`: nil, `{"remindersShown":""}`: new(string)} {
+		got, _ := OrderRequestToEntity([]byte(body))
+		if said := got.RemindersShown; (said == nil) != (want == nil) || said != nil && *said != *want {
+			t.Errorf("%s: %v", body, said)
+		}
+	}
 	if _, ok := OrderRequestToEntity([]byte("{")); ok {
 		t.Error("no JSON was read")
 	}
@@ -41,16 +48,16 @@ func TestBilling(t *testing.T) {
 	pro := entity.Plan{ID: 2, Name: "Pro", Description: "For work.", TrialDays: 7, AgentsIncluded: 10, AgentsMost: 500, SeatMonth: 2000, SeatYear: 20000, AgentMonth: 100, AgentYear: 1000, State: entity.PlanOnSale}
 	const offer = `{"id":2,"name":"Pro","description":"For work.","trialDays":7,"agentsIncluded":10,"agentsMost":500,"seatMonth":2000,"seatYear":20000,"agentMonth":100,"agentYear":1000,"limits":{"data":"365","machines":"unlimited"}}`
 	const offered = `{"id":2,"name":"Pro","description":"For work.","trialDays":7,"agentsIncluded":10,"agentsMost":500,"seatMonth":2000,"seatYear":20000,"agentMonth":100,"agentYear":1000,"limits":{"data":"365","machines":"unlimited"},"promises":{` +
-		`"month":{"newPrice":"You are told 30 days before it changes.","reminders":"In the United Kingdom by email about every six months, 7 days before a payment."},` +
-		`"year":{"newPrice":"You are told 30 days before it changes.","reminders":"By email 35 days before each later payment. In the United Kingdom also 7 days before each later one."}}}`
+		`"month":{"newPrice":"You are told 30 days before it changes.","reminders":"In the United Kingdom by email about every six months, 7 days before a payment.","remindersBritish":"By email about every six months, 7 days before a payment.","remindersElsewhere":""},` +
+		`"year":{"newPrice":"You are told 30 days before it changes.","reminders":"By email 35 days before each later payment. In the United Kingdom also 7 days before each later one.","remindersBritish":"By email 35 days before each later payment. Also 7 days before each later one.","remindersElsewhere":"By email 35 days before each later payment."}}}`
 	for want, b := range map[string]entity.Billing{
 		`{"status":"undecided","organizationId":"00000000000","plan":null,"seats":0,"extraAgents":0,"people":0,"invited":0,"seatsMost":1000,"trialUsed":false,"canSubscribe":false,"hasCustomer":false,"billed":false,"changing":false,"closed":false,"unknownPrice":false,"seatAmount":0,"agentAmount":0,"addsTax":false,"renewals":{"month":"I agree that the subscription starts at once and renews by itself every month, and that I pay for it each time, until I cancel.","year":"I agree that the subscription starts at once and renews by itself every year, and that I pay for it each time, until I cancel."},"offers":[]}`: {ActiveAgents: -1},
 		`{"status":"trial","organizationId":"00000000000","plan":` + offer + `,"period":"year","seats":2,"extraAgents":3,"people":4,"invited":4,"seatsMost":1000,"trialUsed":true,"canSubscribe":false,"hasCustomer":true,"billed":true,` +
-			`"paidUntil":"2026-12-27T00:00:00Z","endsAt":"2026-12-28T00:00:00Z","endedAt":"2026-12-29T00:00:00Z","freeEndsAt":"2026-12-30T00:00:00Z","pendingUntil":"2026-12-27T00:00:00Z","changing":true,"seatsUnknown":true,"ordered":7,"closed":true,"unknownPrice":true,"seatAmount":1500,"agentAmount":90,"addsTax":true,"terms":{"url":"https://a.example/terms","version":"v2"},"refunds":"Payments are not refunded, except where the law gives you that right.","renewals":{"month":"I agree that the subscription starts at once and renews by itself every month, and that I pay for it each time, until I cancel.","year":"I agree that the subscription starts at once and renews by itself every year, and that I pay for it each time, until I cancel."},"next":{"from":"2026-12-27T00:00:00Z","priceId":"price_2","plan":` + offer + `,"period":"month","seats":1,"extraAgents":4},"offers":[` + offered + `],"activeAgents":6}`: {
+			`"paidUntil":"2026-12-27T00:00:00Z","endsAt":"2026-12-28T00:00:00Z","endedAt":"2026-12-29T00:00:00Z","freeEndsAt":"2026-12-30T00:00:00Z","pendingUntil":"2026-12-27T00:00:00Z","changing":true,"seatsUnknown":true,"ordered":7,"closed":true,"unknownPrice":true,"seatAmount":1500,"agentAmount":90,"addsTax":true,"terms":{"url":"https://a.example/terms","version":"v2"},"refunds":"Payments are not refunded, except where the law gives you that right.","renewals":{"month":"I agree that the subscription starts at once and renews by itself every month, and that I pay for it each time, until I cancel.","year":"I agree that the subscription starts at once and renews by itself every year, and that I pay for it each time, until I cancel."},"next":{"from":"2026-12-27T00:00:00Z","priceId":"price_2","plan":` + offer + `,"period":"month","seats":1,"extraAgents":4},"offers":[` + offered + `],"british":false,"activeAgents":6}`: {
 			Subscription: entity.Subscription{
 				Status: entity.StatusTrial, CustomerID: "cus_1", BeganAt: at, Seats: 2, ExtraAgents: 3, TrialUsed: true, UnknownPrice: true,
-				Next:         entity.Next{From: at, PlanID: 2, PriceID: "price_2", Seats: 1, ExtraAgents: 4},
-				PendingUntil: at, PaidUntil: at, EndsAt: at.AddDate(0, 0, 1), EndedAt: at.AddDate(0, 0, 2), FreeEndsAt: at.AddDate(0, 0, 3),
+				Next:    entity.Next{From: at, PlanID: 2, PriceID: "price_2", Seats: 1, ExtraAgents: 4},
+				British: new(bool), PendingUntil: at, PaidUntil: at, EndsAt: at.AddDate(0, 0, 1), EndedAt: at.AddDate(0, 0, 2), FreeEndsAt: at.AddDate(0, 0, 3),
 			},
 			Plan: pro, Period: entity.PeriodYear, People: 4, Invited: 4, Offers: []entity.Plan{pro}, SeatAmount: 1500, AgentAmount: 90, AddsTax: true, Reminds: true, Terms: entity.Terms{URL: "https://a.example/terms", Version: "v2"}, NextPlan: pro, NextPeriod: entity.PeriodMonth, Changing: true, SeatsUnknown: true, Ordered: 7, Closed: true,
 			Allowed: map[int16]map[string]int64{2: {"data": 365, "machines": -1}}, ActiveAgents: 6,

@@ -39,6 +39,9 @@ type Subscription struct {
 	// StripeAccount is the account in Stripe, sandbox or live, that the
 	// customer is of; empty before a checkout.
 	StripeAccount string
+	// British is whether whoever paid lives in the United Kingdom; nil while
+	// Stripe did not say.
+	British *bool
 	// CustomerID and SubscriptionID are Stripe's; empty before a checkout.
 	CustomerID     string
 	SubscriptionID string

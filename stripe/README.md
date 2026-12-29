@@ -94,6 +94,8 @@ The law there asks for more, for contracts with private buyers from January 1, 2
 - **One more reminder, 7 days before**: a payment for a year, the first after a trial too, and of what is paid by the month the last payment in each six months.
 - **When a payment came that they can take back**: the first after a trial, and each for another year. They have 14 days to cancel with money back. If the email goes more than a day late, the 14 days begin with it, and all of the money goes back.
 
+**The page to subscribe on says of reminders what holds where the buyer lives.** Where somebody has paid before and Stripe said a country for an email, that decides. Else the browser's time zone does: on a British one the page says them without naming the United Kingdom, on another it leaves them out, and where the browser says no place it says them for the United Kingdom, naming it. Who gets which email never goes by the time zone, and the email after subscribing has all of them.
+
 **Set supportEmail** in the add-on's block to the address where they can write to. Without it those emails name the support of Link where Stripe is the seller. **The server pays nothing back by itself**: when somebody asks in time, refund the payment in Stripe within 14 days, less the share for the days used unless the email was late, and cancel the subscription there at once.
 
 ### What Stripe sends

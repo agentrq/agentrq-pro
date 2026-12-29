@@ -66,6 +66,9 @@ type Order struct {
 	KnowsDeleted bool
 	// Promises are what they were told that they are told before they pay.
 	Promises
+	// RemindersShown is how the page said their reminders, by where it took them
+	// to live; nil from a page that says them one way only.
+	RemindersShown *string
 }
 
 // Promises are what whoever subscribes is told of what the server tells them
@@ -101,35 +104,47 @@ func RemindsBeforeFirst(p Period, days int) (all, byLaw int) {
 // PromisesOf are those to whoever subscribes for p with a trial of days, from a
 // server that sends email or not.
 func PromisesOf(p Period, days int, mail bool) Promises {
-	out := Promises{NewPrice: newPrice}
+	return Promises{NewPrice: newPrice, Reminders: RemindersOf(p, days, mail).All}
+}
+
+// Reminders are the promise of emails about payments, as the page says it by
+// where the buyer may live, "" for none: All where nobody knows, British in the
+// United Kingdom, whose law asks for more of them, and Elsewhere outside it.
+type Reminders struct{ All, British, Elsewhere string }
+
+// RemindersOf are those of a subscription for p with a trial of days, from a
+// server that sends email or not.
+func RemindersOf(p Period, days int, mail bool) Reminders {
 	if !mail || p != PeriodMonth && p != PeriodYear {
-		return out
+		return Reminders{}
 	}
 	all, byLaw := RemindsBeforeFirst(p, days)
 	first := fmt.Sprintf("%d days before the first payment", all)
 	if days <= RemindsFirst {
 		first = "as soon as the trial begins"
 	}
+	to, law := "By email ", ""
 	if p == PeriodMonth {
-		often := fmt.Sprintf("about every six months, %d days before a payment.", RemindsByLaw)
-		if out.Reminders = "In the United Kingdom by email " + often; days > 0 {
-			out.Reminders = "By email " + first + ". In the United Kingdom also " + often
+		law = fmt.Sprintf("about every six months, %d days before a payment.", RemindsByLaw)
+		if days == 0 {
+			return Reminders{All: "In the United Kingdom by email " + law, British: to + law}
 		}
-		return out
+		to += first + "."
+	} else {
+		if days > 0 {
+			to += first + ", and "
+		}
+		to += fmt.Sprintf("%d days before each later payment.", RemindsRenewal)
+		switch byLaw {
+		case RemindsByLaw:
+			law = fmt.Sprintf("%d days before each.", RemindsByLaw)
+		case 0:
+			law = fmt.Sprintf("%d days before each later one.", RemindsByLaw)
+		default:
+			law = fmt.Sprintf("%d days before the first, and %d days before each later one.", byLaw, RemindsByLaw)
+		}
 	}
-	if out.Reminders = "By email "; days > 0 {
-		out.Reminders += first + ", and "
-	}
-	out.Reminders += fmt.Sprintf("%d days before each later payment. In the United Kingdom also ", RemindsRenewal)
-	switch byLaw {
-	case RemindsByLaw:
-		out.Reminders += fmt.Sprintf("%d days before each.", RemindsByLaw)
-	case 0:
-		out.Reminders += fmt.Sprintf("%d days before each later one.", RemindsByLaw)
-	default:
-		out.Reminders += fmt.Sprintf("%d days before the first, and %d days before each later one.", byLaw, RemindsByLaw)
-	}
-	return out
+	return Reminders{All: to + " In the United Kingdom also " + law, British: to + " Also " + law, Elsewhere: to}
 }
 
 // Refunds is what whoever accepts terms is told of getting money back. It is
