@@ -60,7 +60,7 @@ func (f *fake) IsAdmin(_ context.Context, userID, organizationID int64) (bool, e
 	return f.admin, f.adminErr
 }
 
-func (f *fake) GetMembership(_ context.Context, userID int64, t model.ObjectType, id int64) (bool, error) {
+func (f *fake) GetMembership(_ context.Context, userID, _ int64, t model.ObjectType, id int64) (bool, error) {
 	f.asked = append(f.asked, "member")
 	if userID != 7 || t != model.ObjectPano || id != 100 && !f.any {
 		return false, errors.New("asked about another")
@@ -68,7 +68,7 @@ func (f *fake) GetMembership(_ context.Context, userID int64, t model.ObjectType
 	return f.member, f.memberErr
 }
 
-func (f *fake) CountOwned(_ context.Context, userID int64, t model.ObjectType, id int64) (int64, error) {
+func (f *fake) CountOwned(_ context.Context, userID, _ int64, t model.ObjectType, id int64) (int64, error) {
 	f.asked = append(f.asked, "owners")
 	if userID != 7 || t != model.ObjectPano || id != 100 && !f.any {
 		return 0, errors.New("asked about another")
@@ -87,7 +87,7 @@ func (f *fake) CountNobodys(context.Context, model.ObjectType, int64) (int64, er
 	return 0, f.nobodysErr
 }
 
-func (f *fake) CountSessions(context.Context, int64, int64) (int64, error) {
+func (f *fake) CountSessions(context.Context, int64, int64, int64) (int64, error) {
 	f.asked = append(f.asked, "sessions")
 	if f.sessions {
 		return 1, f.sessionsErr
@@ -211,7 +211,7 @@ func (s *slow) CreateRelation(ctx context.Context, _ model.ObjectType, _ int64, 
 	return 0, ctx.Err()
 }
 
-func (s *slow) CountOwned(ctx context.Context, _ int64, _ model.ObjectType, _ int64) (int64, error) {
+func (s *slow) CountOwned(ctx context.Context, _, _ int64, _ model.ObjectType, _ int64) (int64, error) {
 	return 1, ctx.Err()
 }
 
@@ -254,7 +254,7 @@ func TestCheckOfAWorkspaceThatIsGone(t *testing.T) {
 // workspaces is fake asked about workspaces.
 type workspaces struct{ *fake }
 
-func (w *workspaces) GetMembership(context.Context, int64, model.ObjectType, int64) (bool, error) {
+func (w *workspaces) GetMembership(context.Context, int64, int64, model.ObjectType, int64) (bool, error) {
 	return false, w.memberErr
 }
 

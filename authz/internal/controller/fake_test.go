@@ -111,11 +111,11 @@ func (m *memory) IsAdmin(context.Context, int64, int64) (bool, error) {
 	return false, nil
 }
 
-func (m *memory) GetMembership(context.Context, int64, model.ObjectType, int64) (bool, error) {
+func (m *memory) GetMembership(context.Context, int64, int64, model.ObjectType, int64) (bool, error) {
 	return false, repository.ErrNotFound
 }
 
-func (m *memory) CountOwned(context.Context, int64, model.ObjectType, int64) (int64, error) {
+func (m *memory) CountOwned(context.Context, int64, int64, model.ObjectType, int64) (int64, error) {
 	return 0, nil
 }
 
@@ -136,7 +136,7 @@ func (m *memory) CountNobodys(_ context.Context, t model.ObjectType, id int64) (
 	return 0, nil
 }
 
-func (m *memory) CountSessions(context.Context, int64, int64) (int64, error) {
+func (m *memory) CountSessions(context.Context, int64, int64, int64) (int64, error) {
 	return 0, nil
 }
 

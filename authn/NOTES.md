@@ -87,11 +87,15 @@
 ## Organizations
 
 - **A membership's id is that person's account in that organization**: all
-  they make there is under it. Their own organization's is their user id; any
-  other is from the server's generator. The primary key then keeps it to one
+  they make there is under it. Their Personal organization's is their user id;
+  any other is from the server's generator. The primary key then keeps it to one
   own each, so two sign-ins or two
   starts at once can't make two, and a later membership is never taken for it.
   Never ask for the default by `user_id`.
+- **The founder's membership is `id = user_id` or `founded`** (`founders`).
+  Never take a founder's account for the person's id: asked that way, another
+  organization of theirs has no founder, and its admin can be removed, its
+  subscription is never cancelled and nobody is told its data is deleted.
 - **That id moves with the account.** When root becomes id 1, the membership's
   `id` moves as well as its `user_id`; with `user_id` alone, root would get a
   second organization. An organization's own id is not an account's, and stays.
@@ -170,6 +174,12 @@
   (`HoldWait`), as everybody who joins or goes waits for them.
 - **Invitations end, and where no plan has seats their number is limited**: each
   keeps an account of the license, and everybody has an organization to invite to.
+- **Whoever makes somebody another organization holds their Personal one**, so
+  does the deletion of their account: the cap of 10 and the list of what goes
+  with them would miss one otherwise.
+- **A founded organization of a deleted account is marked, never removed**, and
+  `Accounts.Get` still answers its account: the server empties only an account
+  it can read.
 - **Who has no organization of their own has a row in `addon_authn_guests`.**
   With neither, it is made: at a sign-in, a request or a start, so that an
   account from before and a write that failed get theirs. Whatever ends

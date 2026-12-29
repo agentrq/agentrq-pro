@@ -157,11 +157,11 @@ func (o objects) RelateOwners(ctx context.Context, t model.ObjectType, id int64)
 }
 
 func (o objects) IsMember(ctx context.Context, userID int64, t model.ObjectType, id int64) (bool, error) {
-	return o.GetMembership(ctx, userID, t, id)
+	return o.GetMembership(ctx, userID, userID, t, id)
 }
 
 func (o objects) IsOwners(ctx context.Context, userID int64, t model.ObjectType, id int64) (bool, error) {
-	n, err := o.CountOwned(ctx, userID, t, id)
+	n, err := o.CountOwned(ctx, userID, userID, t, id)
 	return n > 0, err
 }
 
@@ -233,7 +233,7 @@ func TestIsMember(t *testing.T) {
 		// No account in it until she joins: that she is in another is nothing.
 		for _, k := range kinds {
 			for _, user := range []int64{ada, bob, stranger} {
-				if got, err := repo(db).IsMember(ctx, user, k.stored, 100); got || !errors.Is(err, repository.ErrNotFound) {
+				if got, err := repo(db).GetMembership(ctx, user, atBobs, k.stored, 100); got || !errors.Is(err, repository.ErrNotFound) {
 					t.Errorf("%s, of an account in no organization, for %d: %v, %v", k.of, user, got, err)
 				}
 			}
@@ -241,18 +241,24 @@ func TestIsMember(t *testing.T) {
 		must(t, join(db, atBobs, bobs, ada))
 		for _, k := range kinds {
 			for user, want := range map[int64]bool{ada: true, bob: false, stranger: false, 1234: false} {
-				if got, err := repo(db).IsMember(ctx, user, k.stored, 100); got != want || err != nil {
+				if got, err := repo(db).GetMembership(ctx, user, atBobs, k.stored, 100); got != want || err != nil {
 					t.Errorf("%s, account %d: %v, %v", k.of, user, got, err)
 				}
 			}
-			if _, err := repo(db).IsMember(ctx, ada, k.stored, 101); !errors.Is(err, repository.ErrNotFound) {
+			if _, err := repo(db).GetMembership(ctx, ada, atBobs, k.stored, 101); !errors.Is(err, repository.ErrNotFound) {
 				t.Errorf("%s with no relation: %v", k.of, err)
+			}
+		}
+		// From her own account it is not to be had.
+		for _, k := range kinds {
+			if got, err := repo(db).GetMembership(ctx, ada, ada, k.stored, 100); got || err != nil {
+				t.Errorf("%s, from another account of hers: %v, %v", k.of, got, err)
 			}
 		}
 		// The same id is another object under another type.
 		must(t, db.Model(&model.Relation{}).Where("object_type = ?", model.ObjectMachine).Update("organization_id", adas).Error)
 		for of, want := range map[model.ObjectType]bool{model.ObjectWorkspace: true, model.ObjectMachine: false, model.ObjectPano: true} {
-			got, err := repo(db).IsMember(ctx, ada, of, 100)
+			got, err := repo(db).GetMembership(ctx, ada, atBobs, of, 100)
 			if got != want || (err != nil) == want {
 				t.Errorf("Ada and the %d with the machine's id: %v, %v", of, got, err)
 			}
