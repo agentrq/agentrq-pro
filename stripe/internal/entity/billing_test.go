@@ -52,8 +52,8 @@ func TestSeatsToFill(t *testing.T) {
 
 func TestNotAdminError(t *testing.T) {
 	for want, e := range map[string]NotAdminError{
-		"Only an admin of the organization can see and change its plan. Ask an admin of your organization.":                   {},
-		"Nothing runs until this organization has a plan, which only an admin can choose. Ask an admin of your organization.": {Closed: true},
+		"Only an admin of the organization can see and change its plan. Ask an admin of your organization.": {},
+		"Your organization has no active plan. An admin can change that.":                                   {Closed: true},
 	} {
 		if e.Error() != want || !errors.Is(e, ErrNotAdmin) || errors.Is(e, ErrUndecided) {
 			t.Errorf("%+v says %q, want %q", e, e, want)

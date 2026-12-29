@@ -221,7 +221,7 @@ func (d *Data) once(ctx context.Context) error {
 		return err
 	}
 	if total > 0 {
-		zlog.Info().Int64("tasks", total).Int("organizations", len(todo)).Msg("[limits] deleting the finished tasks that nobody touched for longer than they are kept")
+		zlog.Info().Int64("tasks", total).Int("accounts", len(todo)).Msg("[limits] deleting the finished tasks that nobody touched for longer than they are kept")
 	}
 	deleted := 0
 	for _, a := range todo {
@@ -291,7 +291,7 @@ func (r *run) hold(ctx context.Context) (bool, error) {
 func (r *run) delete(ctx context.Context, a account) (deleted int, _ bool, _ error) {
 	defer func() {
 		if deleted > 0 {
-			zlog.Info().Int64("user_id", a.id).Int("tasks", deleted).Int64("days", a.days).Msg("[limits] deleted an organization's old finished tasks")
+			zlog.Info().Int64("user_id", a.id).Int("tasks", deleted).Int64("days", a.days).Msg("[limits] deleted an account's old finished tasks")
 		}
 	}()
 	last := int64(0)

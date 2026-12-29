@@ -1007,11 +1007,11 @@ describe('the invitation link', () => {
   it('says that the organization has no place left, and that the invitation can still be accepted', async () => {
     api.fetchUser.mockResolvedValue(ME);
     teamApi.previewInvitation.mockResolvedValue(preview());
-    teamApi.acceptInvitation.mockRejectedValue(Object.assign(fail(403, 'Your organization has reached its limit of teams (1).'), { reason: 'organizationLimit' }));
+    teamApi.acceptInvitation.mockRejectedValue(Object.assign(fail(403, 'You have reached your limit of teams (1).'), { reason: 'organizationLimit' }));
     await mount('/invite#t1');
     await click($('[data-test=accept-button]'));
     expect(card().dataset.state).toBe('organizationLimit');
-    expect(text($('[data-test=accept-organization-limit]'))).toBe('Your organization has reached its limit of teams (1). You can accept the invitation once there is a place.');
+    expect(text($('[data-test=accept-organization-limit]'))).toBe('You have reached your limit of teams (1). You can accept the invitation once there is a place.');
     expect($('[data-test=accept-wrong-email]')).toBe(null);
     await click($('[data-test=accept-again]'));
     expect(card().dataset.state).toBe('ready');

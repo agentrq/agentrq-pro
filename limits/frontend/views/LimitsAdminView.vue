@@ -4,7 +4,7 @@
   SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 -->
 
-<!-- The admins' Limits page: how many of each thing an organization may have.
+<!-- The admins' Limits page: how many of each thing a person may have.
      Every limit the server knows is on it, under its category. Built from
      the shared parts of a settings page. -->
 <template>
@@ -14,7 +14,7 @@
         <div class="flex flex-col min-w-0 flex-1">
           <h1 class="text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight">Limits</h1>
           <p class="text-xs text-gray-500 dark:text-zinc-400 mt-0.5">
-            How much an organization may have. Everyone has an organization of their own.
+            How much each person may have.
           </p>
         </div>
       </div>
@@ -74,7 +74,7 @@
         <DeleteModal :show="!!none.length" title="Allow none?" confirm-label="Allow none" @close="keepLimits" @confirm="save(true)">
           <template #icon><svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 5.636A9 9 0 105.636 18.364 9 9 0 0018.364 5.636zm0 0L5.636 18.364" /></svg></template>
           <p ref="question" tabindex="-1" data-test="limits-none" class="outline-none">
-            With 0, every new one is refused, for every organization{{ plans.length ? ' whose plan has no number of its own' : '' }}: <span class="text-black dark:text-white font-semibold">{{ none.map((r) => r.label).join(', ') }}</span>. For no limit, leave the field empty.
+            With 0, every new one is refused, for everyone{{ plans.length ? ' whose plan has no number of its own' : '' }}: <span class="text-black dark:text-white font-semibold">{{ none.map((r) => r.label).join(', ') }}</span>. For no limit, leave the field empty.
           </p>
         </DeleteModal>
 
@@ -86,7 +86,7 @@
               <template v-if="losing.tasks || losing.all">That is <span class="text-black dark:text-white font-semibold">{{ howMany(losing) }}</span> now.</template>
               <template v-else>There are too many tasks to count how many that is now.</template>
             </p>
-            <p v-if="plans.length">This is for organizations without a plan, and those whose plan says Default.</p>
+            <p v-if="plans.length">This is for people without a plan, and those whose plan says Default.</p>
             <p class="mt-3">Change it until then, and nothing is lost. A deleted task cannot be brought back.</p>
           </div>
         </DeleteModal>
@@ -163,7 +163,7 @@ const when = (at) => new Date(at).toLocaleString('en-US', withClock({ month: 'sh
 const howMany = ({ tasks, all }) => `${!all ? 'more than ' : tasks ? 'about ' : ''}${tasks.toLocaleString('en-US')} ${tasks === 1 && all ? 'task' : 'tasks'}`
 const signedOut = () => router.replace('/admin/login')
 
-const help = computed(() => `These hold for every organization${plans.value.length ? ' without a plan, and wherever a plan says Default' : ''}, from the moment you save. An empty field is no limit.`)
+const help = computed(() => `These hold for each person${plans.value.length ? ' without a plan, and wherever a plan says Default' : ''}, from the moment you save. An empty field is no limit.`)
 
 function show({ defaults, kinds, plans: all = [], plansAway = false }) {
   const set = new Map(defaults.map((d) => [d.kind, d.value === UNLIMITED ? '' : d.value]))

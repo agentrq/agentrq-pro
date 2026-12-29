@@ -14,7 +14,8 @@ import (
 )
 
 // Agents is the key of the kind that a plan itself says the number of: so many
-// for each person. The others are the Limits add-on's, under the plan's id.
+// for each person, and those bought on top for the organization to share. The
+// others are the Limits add-on's, under the plan's id.
 const Agents = "agents"
 
 type (
@@ -22,12 +23,16 @@ type (
 	// defaults count.
 	Plan struct {
 		ID int16
-		// Agents are those each of People has with it, 0 for as many as the
-		// system default says, and Extra those bought on top.
-		Agents, People, Extra int64
+		// Agents are those each person has with it, 0 for as many as the system
+		// default says, and Extra those bought on top, which the organization's
+		// accounts share.
+		Agents, Extra int64
+		// Times is how often the plan's number is in Agents: the seats of who is
+		// alone in the organization, 0 where it is there once.
+		Times int64
 		// Seats are how many people may be in the organization, 0 for as many as
-		// they want. They are fewer than People, which are paid for, once some
-		// are to go with the next payment.
+		// they want. They are fewer than are paid for once some are to go with
+		// the next payment.
 		Seats int64
 		// SeatsUnknown is whether nobody can say how many they are now, as while
 		// they are being changed: whoever is in stays, and nobody joins.
@@ -59,6 +64,9 @@ type (
 		// Of is the plan of the organization that what account makes belongs
 		// to, as tx sees it.
 		Of func(tx *gorm.DB, account int64) (Plan, error)
+		// Member is whether whoever's account this is buys nothing for its
+		// organization, being no admin of it; nil is nobody.
+		Member func(tx *gorm.DB, account int64) (bool, error)
 		// All are the plans there are, in their order.
 		All func(ctx context.Context) ([]NamedPlan, error)
 		// Closed are the accounts that cannot work until their organization
@@ -104,6 +112,15 @@ func PlanOf(tx *gorm.DB, account int64) (Plan, error) {
 		return p.Of(tx, account)
 	}
 	return Plan{}, nil
+}
+
+// IsMember is whether whoever's account this is buys nothing for its
+// organization.
+func IsMember(tx *gorm.DB, account int64) (bool, error) {
+	if p := plans.Load(); p != nil && p.Member != nil {
+		return p.Member(tx, account)
+	}
+	return false, nil
 }
 
 // AllPlans are the plans there are.

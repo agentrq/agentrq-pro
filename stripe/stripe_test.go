@@ -23,6 +23,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq-pro/authn/authntest"
+	"github.com/agentrq/agentrq-pro/authz"
 	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
@@ -47,6 +48,9 @@ func must(t testing.TB, errs ...error) {
 // deletes is what the environment of the next server says of deleting.
 var deletes string
 
+// authorizing has the next server ask the permissions add-on too.
+var authorizing bool
+
 // start starts the server on config, which stays the same database for the
 // next, with the add-on on or not, and with key as Stripe's.
 func start(t *testing.T, config map[string]string, on bool, key string, pretend ...*stripetest.Stripe) *servertest.Server {
@@ -67,7 +71,11 @@ func start(t *testing.T, config map[string]string, on bool, key string, pretend 
 	}
 	config = maps.Clone(config)
 	config["stripe"] = fmt.Sprintf("enabled: %v", on)
-	s := servertest.Start(t, servertest.Options{AddOns: accountidtest.SigningIn(authntest.AddOn(t, time.Time{}), tested), Config: config, Hosts: hosts})
+	addOns := accountidtest.SigningIn(authntest.AddOn(t, time.Time{}), tested)
+	if authorizing {
+		addOns, config["authz"] = append(addOns, authz.AddOn), "enabled: true"
+	}
+	s := servertest.Start(t, servertest.Options{AddOns: addOns, Config: config, Hosts: hosts})
 	// The server keeps the first config it is given; the next start has its own.
 	must(t, s.DB().Exec("DELETE FROM _app_configurations WHERE config_key IN ('stripe', 'smtp')").Error)
 	return s
@@ -263,7 +271,7 @@ func TestSubscribing(t *testing.T) {
 		if status, b := call("POST", "/billing/refresh", ""); status != 200 || b["status"] != "trial" || b["period"] != "month" || b["plan"].(map[string]any)["name"] != "Pro" {
 			t.Errorf("%d %v", status, b)
 		}
-		if p, err := limit.PlanOf(s.DB(), ada); err != nil || p.ID != 2 || p.Agents != 10 || p.People != 1 || p.Since.IsZero() || p.KeepsData {
+		if p, err := limit.PlanOf(s.DB(), ada); err != nil || p.ID != 2 || p.Agents != 10 || p.Since.IsZero() || p.KeepsData {
 			t.Errorf("limited as %+v, %v", p, err)
 		}
 		if all, err := limit.AllPlans(t.Context()); err != nil || len(all) != 2 {
@@ -386,8 +394,8 @@ func callOn(t *testing.T, s *servertest.Server, person, account int64, method, p
 }
 
 // Bob is a member of Ada's organization, which is closed, and the admin of his
-// own, which has a plan. On her account he sees who can pay, buys nothing for
-// either of the two, and can leave it for his own.
+// own, which has a plan. On his account there he sees that an admin can change
+// it, buys nothing for either of the two, and can leave it for his own.
 func TestAMemberOfAClosedOrganization(t *testing.T) {
 	pretend := stripetest.New(t)
 	stripeURL = pretend.URL
@@ -400,6 +408,15 @@ func TestAMemberOfAClosedOrganization(t *testing.T) {
 			s.AddUser(id, name)
 			s.Call(id, "GET", "/organization", "")
 		}
+		joins := func(role int) {
+			t.Helper()
+			var hers int64
+			must(t, s.DB().Table("addon_authn_members").Where("id = ?", ada).Select("organization_id").Scan(&hers).Error,
+				s.DB().Exec("DELETE FROM addon_authn_members WHERE id = 3").Error,
+				s.DB().Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (3, ?, ?, ?, ?)", time.Now(), hers, bob, role).Error)
+		}
+		// Before Bob pays, whose plan has the server read who is closed.
+		joins(2)
 		order := order(1, 14)
 		if status, body := s.Call(bob, "POST", "/billing/checkout", order); status != 200 {
 			t.Fatalf("%d %s", status, body)
@@ -408,28 +425,18 @@ func TestAMemberOfAClosedOrganization(t *testing.T) {
 		if status, body := s.Call(bob, "POST", "/billing/refresh", ""); status != 200 || !strings.Contains(body, `"status":"trial"`) {
 			t.Fatalf("%d %s", status, body)
 		}
-		joins := func(role int) {
-			t.Helper()
-			var hers int64
-			must(t, s.DB().Table("addon_authn_members").Where("id = ?", ada).Select("organization_id").Scan(&hers).Error,
-				s.DB().Exec("DELETE FROM addon_authn_members WHERE id = 3").Error,
-				s.DB().Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (3, ?, ?, ?, ?)", time.Now(), hers, bob, role).Error)
-		}
-		joins(2)
+		// Bob's account in her organization has the membership's id.
+		const hers = int64(3)
 
-		if ids, err := limit.ClosedAccounts(t.Context()); err != nil || !slices.Contains(ids, ada) || slices.Contains(ids, bob) {
+		if ids, err := limit.ClosedAccounts(t.Context()); err != nil || !slices.Contains(ids, ada) || !slices.Contains(ids, hers) || slices.Contains(ids, bob) {
 			t.Errorf("closed are %v, %v", ids, err)
 		}
-		if status, body := callOn(t, s, bob, ada, "GET", "/workspaces", ""); status != 403 || !strings.Contains(body, `"account_closed"`) {
-			t.Errorf("her account is open: %d %s", status, body)
+		if status, body := callOn(t, s, bob, hers, "GET", "/workspaces", ""); status != 403 || !strings.Contains(body, `"account_closed"`) {
+			t.Errorf("his account there is open: %d %s", status, body)
 		}
-		for _, c := range [][3]string{
-			{"GET", "/billing"}, {"POST", "/billing/refresh"}, {"GET", "/billing/payment"}, {"POST", "/billing/portal"}, {"POST", "/billing/checkout", order},
-			{"POST", "/billing/quote", `{"planId":2,"period":"month","seats":1}`}, {"POST", "/billing/change", `{"planId":2,"period":"month","seats":1,"quote":{"at":"` + time.Now().UTC().Format(time.RFC3339Nano) + `"}}`},
-			{"POST", "/billing/change/undo", `{}`},
-		} {
-			status, body := callOn(t, s, bob, ada, c[0], c[1], c[2])
-			if status != 403 || !strings.Contains(body, "which only an admin can choose. Ask an admin of your organization.") {
+		for _, c := range everyBillingRoute(order) {
+			status, body := callOn(t, s, bob, hers, c[0], c[1], c[2])
+			if status != 403 || !strings.Contains(body, "Your organization has no active plan. An admin can change that.") {
 				t.Errorf("a member's %s %s: %d %s", c[0], c[1], status, body)
 			}
 		}
@@ -438,16 +445,16 @@ func TestAMemberOfAClosedOrganization(t *testing.T) {
 		}
 
 		// The way out, and where it leads.
-		if status, body := callOn(t, s, bob, ada, "GET", "/organizations", ""); status != 200 || !strings.Contains(body, `"accountId":"`+monoflake.ID(bob).String()+`"`) {
+		if status, body := callOn(t, s, bob, hers, "GET", "/organizations", ""); status != 200 || !strings.Contains(body, `"accountId":"`+monoflake.ID(bob).String()+`"`) {
 			t.Errorf("where he can work: %d %s", status, body)
 		}
 		if status, body := s.Call(bob, "GET", "/billing", ""); status != 200 || !strings.Contains(body, `"status":"trial"`) {
 			t.Errorf("his own: %d %s", status, body)
 		}
 
-		// As an admin he pays for hers, not again for his.
+		// As an admin there he pays for that one, not again for his own.
 		joins(1)
-		if status, body := callOn(t, s, bob, ada, "GET", "/billing", ""); status != 200 || !strings.Contains(body, `"closed":true`) || !strings.Contains(body, `"people":2`) {
+		if status, body := callOn(t, s, bob, hers, "GET", "/billing", ""); status != 200 || !strings.Contains(body, `"closed":true`) || !strings.Contains(body, `"people":2`) {
 			t.Errorf("an admin of hers: %d %s", status, body)
 		}
 
@@ -457,7 +464,7 @@ func TestAMemberOfAClosedOrganization(t *testing.T) {
 			t.Fatalf("%d %s", status, body)
 		}
 		must(t, s.DB().Exec("UPDATE addon_authn_organizations SET deleted_at = ? WHERE deleted_at IS NOT NULL", time.Now().UTC().Add(-time.Hour)).Error)
-		if status, body := callOn(t, s, bob, ada, "POST", "/organization", ""); status != 200 {
+		if status, body := callOn(t, s, bob, hers, "POST", "/organization", ""); status != 200 {
 			t.Errorf("creating one from a closed account: %d %s", status, body)
 		}
 	})

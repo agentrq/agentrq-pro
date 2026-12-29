@@ -159,3 +159,12 @@ func ImpactToView(i entity.Impact) view.ImpactResponse { return view.ImpactRespo
 func PreviewToView(p entity.Preview) view.PreviewResponse {
 	return view.PreviewResponse{Shorter: p.Shorter, Days: p.Days, Tasks: p.Tasks, All: p.All, PlansAway: p.PlansAway}
 }
+
+// MembershipsToEntity are the accounts as stored, each with its organization.
+func MembershipsToEntity(rows []model.Membership) []entity.Membership {
+	out := make([]entity.Membership, len(rows))
+	for i, r := range rows {
+		out[i] = entity.Membership(r)
+	}
+	return out
+}

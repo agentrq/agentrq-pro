@@ -5,6 +5,7 @@
 package stripe
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mustafaturan/monoflake"
+	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
 	"github.com/agentrq/agentrq-pro/stripe/internal/stripetest"
@@ -122,6 +124,15 @@ func TestDataIsDeletedAfterTheDays(t *testing.T) {
 			must(t, s.DB().Raw("SELECT canceled_told FROM addon_stripe_subscriptions WHERE organization_id = ?", of).Scan(&status).Error)
 			return status[0]
 		}
+		// The first server, which deletes nothing and has no email, claims
+		// nothing from here on: a look it has yet to take would put Bob off
+		// for a day.
+		s.FailDB(func(op string, tx *gorm.DB) error {
+			if op == "update" && tx.Statement.Table == "addon_stripe_subscriptions" {
+				return errors.New("this server looks no more")
+			}
+			return nil
+		})
 		due()
 		before, had := rows(t, s, mine...)
 		if had["tasks"] != 1 || had["workspaces"] == 0 || !slices.ContainsFunc(before, func(r string) bool { return strings.HasPrefix(r, "tasks ") && strings.Contains(r, "Eve's task") }) {
@@ -152,8 +163,9 @@ func TestDataIsDeletedAfterTheDays(t *testing.T) {
 		}
 		kept := func(r string) bool {
 			// What each start of a server writes, and what it writes a little
-			// later than it happens.
-			for _, table := range []string{"telemetries ", "_app_configurations ", "addon_stripe_plans ", "cluster_", "addon_migrations "} {
+			// later than it happens: telemetry_aggregations is which of its
+			// jobs a server has claimed, that nobody's data is in.
+			for _, table := range []string{"telemetries ", "telemetry_aggregations ", "_app_configurations ", "addon_stripe_plans ", "cluster_", "addon_migrations "} {
 				if strings.HasPrefix(r, table) {
 					return true
 				}

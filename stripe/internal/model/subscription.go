@@ -170,6 +170,10 @@ type Subscription struct {
 	CanceledDueAt      *time.Time
 	CanceledDeletingAt *time.Time
 	CanceledDeletedAt  *time.Time
+	// CanceledEmptiedAt is when the first of several accounts was emptied, null
+	// once all are. From then on the deletion is finished, whoever reads the
+	// row meanwhile, and no plan is sold.
+	CanceledEmptiedAt *time.Time
 	// CanceledNoticeAt is from when on, in seconds, the next email is due; 0
 	// for never. It is also the claim of whoever sees to it.
 	CanceledNoticeAt int64 `gorm:"not null;default:0;index:idx_addon_stripe_subscriptions_canceled_notice_at"`

@@ -79,11 +79,12 @@ describe('a change', () => {
     expect(less({ limits: { machines: number('4'), data: was.limits.data } })).toEqual([])
   })
 
-  it('takes the agents of the system for less than any number per person, as they are for all people together', () => {
+  it('takes the system default for each person, where a plan says no number of agents', () => {
     const less = (from, to, system) => lowered(was, was, { agentsIncluded: to }, { ...PRO, agentsIncluded: from }, { ...limits, defaults: system ? [{ kind: 'agents', value: system }] : [] }).map((l) => `${l.from} to ${l.to} (${l.value})`)
-    expect(less(10, 0, '50')).toEqual(['10 per person to 50 per organization (0)'])
+    expect(less(10, 0, '5')).toEqual(['10 per person to 5 per person (0)'])
+    expect(less(10, 0, '50')).toEqual([])
     expect(less(10, 0)).toEqual([])
-    expect(less(0, 10, '50')).toEqual(['50 per organization to 10 per person (10)'])
+    expect(less(0, 10, '50')).toEqual(['50 per person to 10 per person (10)'])
     expect(less(0, 10)).toEqual(['unlimited to 10 per person (10)'])
     expect(less(0, 50, '50')).toEqual([])
     expect(less(0, 0, '50')).toEqual([])

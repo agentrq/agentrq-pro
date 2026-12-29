@@ -33,7 +33,7 @@ var (
 // times, as many of a kind as their id.
 var (
 	plans = []limit.NamedPlan{{ID: 1, Name: "Free"}, {ID: 2, Name: "Pro", Agents: 10}}
-	has   = map[int64]limit.Plan{7: {ID: 2, Agents: 10, People: 1}, 8: {ID: 1}, 9: {ID: 2, Agents: 10, People: 2, Extra: 3}}
+	has   = map[int64]limit.Plan{7: {ID: 2, Agents: 10}, 8: {ID: 1}, 9: {ID: 2, Agents: 10, Extra: 3}}
 )
 
 func params(f *fake) Params {
@@ -172,8 +172,9 @@ func TestImpact(t *testing.T) {
 		err    error
 	}{
 		"fewer agents":                     {map[string]entity.Value{"agents": 6}, nil, entity.Impact{Organizations: 2, Over: map[string]int64{"agents": 2}, All: true}, nil},
-		"fewer, but bought on top":         {map[string]entity.Value{"agents": 8}, nil, entity.Impact{Organizations: 2, Over: map[string]int64{"agents": 1}, All: true}, nil},
-		"both, for one who has more":       {map[string]entity.Value{"agents": 10, "machines": 8}, nil, entity.Impact{Organizations: 2, Over: map[string]int64{"agents": 1, "machines": 1}, All: true}, nil},
+		"fewer, but bought on top":         {map[string]entity.Value{"agents": 15}, nil, entity.Impact{Organizations: 2, Over: map[string]int64{}, All: true}, nil},
+		"more than bought on top":          {map[string]entity.Value{"agents": 14}, nil, entity.Impact{Organizations: 2, Over: map[string]int64{"agents": 1}, All: true}, nil},
+		"both, for one who has more":       {map[string]entity.Value{"agents": 14, "machines": 8}, nil, entity.Impact{Organizations: 2, Over: map[string]int64{"agents": 1, "machines": 1}, All: true}, nil},
 		"the system's":                     {map[string]entity.Value{"machines": entity.Default}, nil, entity.Impact{Organizations: 2, Over: map[string]int64{"machines": 1}, All: true}, nil},
 		"unlimited":                        {map[string]entity.Value{"machines": entity.Unlimited}, map[string]error{"count": down}, entity.Impact{Organizations: 2, Over: map[string]int64{}, All: true}, nil},
 		"nothing":                          {nil, nil, entity.Impact{Organizations: 2, Over: map[string]int64{}, All: true}, nil},
@@ -184,6 +185,7 @@ func TestImpact(t *testing.T) {
 		"not counted":                      {map[string]entity.Value{"machines": 3}, map[string]error{"count": down}, entity.Impact{Organizations: 1, Over: map[string]int64{}}, down},
 		"it is not known who has it":       {nil, map[string]error{"plan": down}, entity.Impact{Over: map[string]int64{}}, down},
 		"the organizations cannot be read": {nil, map[string]error{"accounts": down}, entity.Impact{Over: map[string]int64{}}, down},
+		"it is not known whose it is":      {nil, map[string]error{"memberships": down}, entity.Impact{Over: map[string]int64{}}, down},
 		"the plans cannot be read":         {nil, map[string]error{"plans": down}, entity.Impact{Over: map[string]int64{}}, down},
 	} {
 		if got, err := newOn(&fake{rows: rows, organizations: all, fail: c.fail}).Impact(ctx, 2, c.values); !errors.Is(err, c.err) || err == nil != (c.err == nil) || !reflect.DeepEqual(got, c.want) {
@@ -192,6 +194,28 @@ func TestImpact(t *testing.T) {
 	}
 	if _, err := newOn(&fake{err: down}).Impact(ctx, 2, nil); !errors.Is(err, down) {
 		t.Errorf("the limits cannot be read: %v", err)
+	}
+	// One organization of two people: it is one, and they share what was
+	// bought on top. A frozen account runs nothing.
+	bought := params(&fake{rows: rows, organizations: []int64{7, 9}, of: map[int64]int64{9: 7}, frozen: []int64{6}})
+	bought.PlanOf = func(context.Context, int64) (limit.Plan, error) { return limit.Plan{ID: 2, Agents: 10, Extra: 5}, nil }
+	for agents, want := range map[entity.Value]map[string]int64{14: {}, 13: {"agents": 1}} {
+		got, err := New(bought).Impact(ctx, 2, map[string]entity.Value{"agents": agents})
+		if err != nil || got.Organizations != 1 || !reflect.DeepEqual(got.Over, want) {
+			t.Errorf("at %d: %+v, %v", agents, got, err)
+		}
+	}
+	// Who is alone with three seats has the number three times, as it would
+	// be then too.
+	alone := params(&fake{rows: rows, organizations: []int64{7}})
+	alone.PlanOf = func(context.Context, int64) (limit.Plan, error) {
+		return limit.Plan{ID: 2, Agents: 30, Times: 3}, nil
+	}
+	for agents, want := range map[entity.Value]map[string]int64{5: {}, 4: {"agents": 1}} {
+		got, err := New(alone).Impact(ctx, 2, map[string]entity.Value{"agents": agents})
+		if err != nil || !reflect.DeepEqual(got.Over, want) {
+			t.Errorf("14 agents, three times %d: %+v, %v", agents, got, err)
+		}
 	}
 	// Agents where the plan says no number any more are the system's.
 	p := params(&fake{rows: rows, organizations: []int64{7}})

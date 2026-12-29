@@ -162,7 +162,18 @@ func (c *controller) ListClosed(ctx context.Context) ([]int64, error) {
 	if err != nil {
 		return nil, err
 	}
-	return c.Repository.ListAccounts(ctx, mapper.StatusesToModel(closing(c.selling(rows))...), c.Service.Account())
+	ids, err := c.Repository.ListAccounts(ctx, mapper.StatusesToModel(closing(c.selling(rows))...), c.Service.Account())
+	if err != nil {
+		return nil, err
+	}
+	// The others in root's own organization are as open as root, whom AgentRQ
+	// never closes.
+	organization, _, err := c.Repository.OrganizationOf(ctx, addon.RootAccountID)
+	if err != nil || organization == 0 {
+		return ids, err
+	}
+	roots, err := c.Repository.ListAccountsIn(ctx, organization)
+	return slices.DeleteFunc(ids, func(id int64) bool { return id != addon.RootAccountID && slices.Contains(roots, id) }), err
 }
 
 func (c *controller) ClosedAccounts(ctx context.Context) ([]int64, error) {

@@ -8,6 +8,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"gorm.io/gorm"
@@ -131,15 +132,19 @@ type (
 		// SaveCustomer writes whom Stripe knows the organization of s as, if
 		// nobody saved the row since s was read, and is whether it did.
 		SaveCustomer(ctx context.Context, s model.Subscription) (bool, error)
-		// PersonalOrganization is the organization that what the person makes
-		// belongs to, 0 for none, and CountPeople how many are in one.
-		PersonalOrganization(ctx context.Context, userID int64) (int64, error)
+		// OrganizationOf is the organization that account is of, frozen or
+		// not, and whose account it is; 0 for both where it is of none.
+		OrganizationOf(ctx context.Context, account int64) (organization, person int64, err error)
+		// CountPeople is how many are in an organization.
 		CountPeople(ctx context.Context, organizationID int64) (int64, error)
+		// ListAccountsIn are all the accounts of the organization, the frozen
+		// ones too, the founder's last.
+		ListAccountsIn(ctx context.Context, organizationID int64) ([]int64, error)
 		// CountPlaces is how many are in one and how many are invited to it, of
 		// one moment: each has a seat.
 		CountPlaces(ctx context.Context, organizationID int64) (in, invited int64, err error)
-		// ListAccounts are the accounts whose Personal organization stands at
-		// one of statuses, of those that CountClosed counts.
+		// ListAccounts are the accounts of the organizations that stand at one
+		// of statuses, of those that CountClosed counts.
 		// An unpaid one counts only in the account of Stripe's named.
 		ListAccounts(ctx context.Context, statuses []model.Status, account string) ([]int64, error)
 		// CountClosed is how many organizations stand at one of statuses, without
@@ -225,6 +230,9 @@ type (
 		// the organization's a claim says are under way at now.
 		HoldDeletions(ctx context.Context, plan int16) error
 		CountDeletions(ctx context.Context, organizationID int64, since, now time.Time) (model.Deletions, error)
+		// SaveEmptying writes, where SaveDeleted would at the time at, that an
+		// account of several is being emptied.
+		SaveEmptying(ctx context.Context, claim model.Subscription, readings int64, at time.Time) (bool, error)
 		// SaveDeleted writes that the data is deleted, in the transaction that
 		// deletes it, and holds the row until its end. It is false, and nothing
 		// is written, unless it is still due: the claim stands, of this end,
@@ -530,9 +538,19 @@ func (r *repository) SaveCustomer(ctx context.Context, s model.Subscription) (bo
 	return res.RowsAffected == 1, res.Error
 }
 
-func (r *repository) PersonalOrganization(ctx context.Context, userID int64) (id int64, err error) {
-	err = r.conn(ctx).Table("(?) AS m", authn.Memberships(r.conn(ctx))).Where("m.id = ?", userID).Select("m.organization_id").Scan(&id).Error
-	return id, err
+func (r *repository) OrganizationOf(ctx context.Context, account int64) (organization, person int64, err error) {
+	person, organization, err = authn.AccountOf(r.conn(ctx), account)
+	if errors.Is(err, authn.ErrNoMembership) {
+		return 0, 0, nil
+	}
+	return organization, person, err
+}
+
+func (r *repository) ListAccountsIn(ctx context.Context, organizationID int64) (ids []int64, err error) {
+	db := r.conn(ctx)
+	founder := authn.Memberships(db).Select("id").Where("id = user_id AND organization_id = ?", organizationID)
+	err = db.Raw("SELECT id FROM (?) AS a ORDER BY CASE WHEN id IN (?) THEN 1 ELSE 0 END, id", authn.OrganizationAccounts(db, organizationID), founder).Scan(&ids).Error
+	return ids, err
 }
 
 func (r *repository) AccountOf(ctx context.Context, organizationID int64) (id int64, err error) {
@@ -556,7 +574,8 @@ func (r *repository) CountPlaces(ctx context.Context, organizationID int64) (in,
 
 func (r *repository) ListAccounts(ctx context.Context, statuses []model.Status, account string) (ids []int64, err error) {
 	at := closed(r.conn(ctx), statuses).Where("status <> ? OR stripe_account = ?", model.StatusUnpaid, account).Select("organization_id")
-	err = r.conn(ctx).Table("(?) AS m", authn.Memberships(r.conn(ctx))).Where("m.id = m.user_id AND m.organization_id IN (?)", at).Order("m.user_id").Pluck("m.user_id", &ids).Error
+	db := r.conn(ctx)
+	err = db.Raw("SELECT id FROM (?) AS a ORDER BY id", authn.OrganizationAccounts(db, at)).Scan(&ids).Error
 	return ids, err
 }
 

@@ -72,7 +72,7 @@ func TestALimitOnTheServer(t *testing.T) {
 		wantStatus := func(s *servertest.Server, user int64, name string, want int) {
 			t.Helper()
 			status, body := enrol(t, s, user, name)
-			if status != want || want == http.StatusForbidden && !strings.Contains(body, "Your organization has reached its limit of machines (1).") {
+			if status != want || want == http.StatusForbidden && !strings.Contains(body, "You have reached your limit of machines (1).") {
 				t.Errorf("%s: %d %s, want %d", name, status, body, want)
 			}
 		}
@@ -123,7 +123,7 @@ func TestPlansOnTheServer(t *testing.T) {
 	limit.HavePlans(&limit.Plans{
 		Of: func(_ *gorm.DB, account int64) (limit.Plan, error) {
 			if account == ada {
-				return limit.Plan{ID: 2, Agents: 10, People: 1}, nil
+				return limit.Plan{ID: 2, Agents: 10}, nil
 			}
 			return limit.Plan{}, nil
 		},

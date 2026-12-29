@@ -128,3 +128,10 @@ func TestChangeToModel(t *testing.T) {
 		t.Errorf("over whatever there is: %+v", got)
 	}
 }
+
+func TestMembershipsToEntity(t *testing.T) {
+	got := MembershipsToEntity([]model.Membership{{ID: 7, OrganizationID: 1}})
+	if len(got) != 1 || got[0] != (entity.Membership{ID: 7, OrganizationID: 1}) {
+		t.Errorf("%+v", got)
+	}
+}

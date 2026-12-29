@@ -39,8 +39,9 @@ type Canceled struct {
 	WouldWarn                  bool
 	// DueAt is when a server last saw that the data is to be deleted, which can
 	// take days where many are; DeletingAt when one set out to, zero once that
-	// is over, and DeletedAt when it was deleted.
-	DueAt, DeletingAt, DeletedAt time.Time
+	// is over, and DeletedAt when it was deleted. EmptiedAt is when the first
+	// of several accounts was emptied, zero once all are.
+	DueAt, DeletingAt, DeletedAt, EmptiedAt time.Time
 }
 
 // IsCanceled is whether the subscription ended, and nothing else is known to

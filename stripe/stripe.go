@@ -186,7 +186,7 @@ func build(h addon.Host) (addon.Parts, error) {
 	// those of the deleted organizations: ours go through it.
 	authn.AlsoClose(addon.ClosedAccounts{
 		List:  c.ClosedAccounts,
-		Pages: []string{"/billing"},
+		Pages: []string{"/billing", "/no-plan"},
 		// Said of every account on the list, those of deleted organizations too,
 		// so it has to be true of each.
 		Message: "Nothing runs in this account: it has no plan that is paid for.",
@@ -195,7 +195,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		Open: slices.Concat([]string{authn.OrganizationRead, authn.OrganizationList, authn.OrganizationDelete, authn.OrganizationCreate},
 			authn.AnswerRoutes(), authn.RemovalRoutes(), handler.BillingRoutes),
 	})
-	limit.HavePlans(&limit.Plans{Of: planOf(terms), All: c.LimitedPlans, Closed: c.ListClosed})
+	limit.HavePlans(&limit.Plans{Of: planOf(terms), Member: isMember, All: c.LimitedPlans, Closed: c.ListClosed})
 	routes := handler.Params{Controller: c, Request: h.Request, Identity: h.Identity, AccountID: h.AccountID}
 	return addon.Parts{
 		Routes:       handler.Billing(routes),
@@ -267,6 +267,13 @@ func planOf(terms entity.Terms) func(tx *gorm.DB, account int64) (limit.Plan, er
 		ctx, r := repository.In(tx)
 		return controller.PlanOf(ctx, r, terms, account, time.Now())
 	}
+}
+
+// isMember is whether whoever's account this is is a member of its
+// organization and no admin, as tx sees it.
+func isMember(tx *gorm.DB, account int64) (bool, error) {
+	ctx, r := repository.In(tx)
+	return controller.IsMember(ctx, r, account)
 }
 
 // hadPlans is whether any organization's plan is known here, also while the

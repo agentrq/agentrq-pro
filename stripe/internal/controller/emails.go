@@ -66,7 +66,7 @@ const afterwards = `
 After that, your organization can't be used until it has a plan. Choose one here:
 %s
 
-Your data stays for as long as you have no plan. The person who created the organization can export it, or delete it, in the settings of their account. A plan can keep finished tasks for a limited time; the page says so before you choose.
+Your data stays for as long as you have no plan. Each person in it can export their own data in the settings of their account, and the person who created the organization can delete it there. A plan can keep finished tasks for a limited time; the page says so before you choose.
 `
 
 func endsFirst(l letter) (string, string) {
@@ -349,7 +349,7 @@ func staysFree(l letter) (string, string) {
 func whole(t time.Time) string { return t.UTC().Format("January 2, 2006") }
 
 func ended(l letter) (string, string) {
-	what := fmt.Sprintf("To go on working in it, choose a plan:\n%s\n\nYour data is still there. The person who created the organization can export it, or delete it, in the settings of their account.\n", l.Billing)
+	what := fmt.Sprintf("To go on working in it, choose a plan:\n%s\n\nYour data is still there. Each person in it can export their own data in the settings of their account, and the person who created the organization can delete it there.\n", l.Billing)
 	if !l.DeletesAt.IsZero() {
 		what = deleted(l)
 	}
@@ -368,7 +368,7 @@ func deleted(l letter) string {
 To keep it, choose a plan before then. Everything is there again as it was:
 %s
 
-The person who created the organization can also export it before then, in the settings of their account.
+Each person in it can also export their own data before then, in the settings of their account.
 `, date(l.DeletesAt), l.Billing)
 }
 

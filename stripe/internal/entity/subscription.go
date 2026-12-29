@@ -263,6 +263,9 @@ const (
 	// ErrDeleted is an order of somebody who was not shown that the data of
 	// their organization is gone.
 	ErrDeleted err = "The data of this organization was deleted. Load this page again to see it. Nothing was charged."
+	// ErrDeleting is an order while the data of an organization with several
+	// accounts is being deleted, one after the other.
+	ErrDeleting err = "The data of this organization is being deleted. Try again later. Nothing was charged."
 	// ErrNotAgreed is an order without the consent that it needs.
 	ErrNotAgreed err = "Agree to the terms and to the renewal first. If you see no boxes for them, load this page again. Nothing was charged."
 	// ErrElsewhere is one that may have paid in another Stripe account.

@@ -25,8 +25,14 @@ type fake struct {
 	written []model.Limit
 	deleted []string
 	held    []string
-	// organizations are the accounts that have one.
+	// organizations are the accounts that have one, of those of them that are
+	// in another than one of their own id, and each the sessions of the
+	// accounts of one that have some.
 	organizations []int64
+	of            map[int64]int64
+	each          map[int64][]int64
+	// frozen are accounts of people who are out of their organization.
+	frozen []int64
 	// taken is a kind another admin stores just before this one, with that
 	// value.
 	taken map[string]int64
@@ -100,6 +106,23 @@ func (f *fake) DeleteLimit(_ context.Context, plan int16, kind string) error {
 	return f.fail["delete"]
 }
 
+func (f *fake) ListMemberships(_ context.Context, accounts []int64) (out []model.Membership, _ error) {
+	for _, a := range slices.Compact(slices.Sorted(slices.Values(accounts))) {
+		if slices.Contains(f.organizations, a) {
+			out = append(out, model.Membership{ID: a, OrganizationID: cmp.Or(f.of[a], a)})
+		}
+	}
+	slices.SortStableFunc(out, func(a, b model.Membership) int { return cmp.Compare(a.OrganizationID, b.OrganizationID) })
+	return out, f.fail["memberships"]
+}
+
+func (f *fake) CountSessionsOfEach(_ context.Context, organization int64, statuses []string, except string) ([]int64, error) {
+	if !slices.Equal(statuses, []string{"starting", "running"}) || except != "acp-login" {
+		return nil, f.fail["count"]
+	}
+	return f.each[organization], f.fail["each"]
+}
+
 func (f *fake) HoldOrganization(_ context.Context, account int64) (bool, error) {
 	f.held = append(f.held, "organization of "+time.Duration(account).String())
 	return slices.Contains(f.organizations, account), f.fail["organization"]
@@ -117,7 +140,8 @@ func (f *fake) CountMachines(_ context.Context, account int64) (int64, error) {
 }
 
 func (f *fake) ListAccounts(_ context.Context, after int64, _ int) ([]int64, error) {
-	return slices.DeleteFunc(slices.Clone(f.organizations), func(id int64) bool { return id <= after }), f.fail["accounts"]
+	all := slices.Sorted(slices.Values(append(slices.Clone(f.organizations), f.frozen...)))
+	return slices.DeleteFunc(all, func(id int64) bool { return id <= after }), f.fail["accounts"]
 }
 
 func (f *fake) CreateJob(context.Context, string, time.Time) error { return f.fail["job"] }

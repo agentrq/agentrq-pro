@@ -18,13 +18,15 @@ import (
 
 func TestAccounts(t *testing.T) {
 	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
-		// Bob is a member of Ada's organization too, by another id.
-		must(t, db.Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (?, ?, ?, ?, 1)", 99, time.Now(), ada*10, bob).Error)
+		// Bob is a member of Ada's organization too, by another id, and somebody
+		// left it, whose account stays: each of the accounts is one.
+		must(t, db.Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (?, ?, ?, ?, 1)", 99, time.Now(), ada*10, bob).Error,
+			db.Exec("INSERT INTO addon_authn_frozen (id, created_at, organization_id, user_id) VALUES (?, ?, ?, ?)", 98, time.Now(), ada*10, 12).Error)
 		for _, c := range []struct {
 			after int64
 			most  int
 			want  []int64
-		}{{0, 10, []int64{ada, bob}}, {0, 1, []int64{ada}}, {ada, 10, []int64{bob}}, {bob, 10, []int64{}}} {
+		}{{0, 10, []int64{ada, bob, 98, 99}}, {0, 1, []int64{ada}}, {ada, 10, []int64{bob, 98, 99}}, {99, 10, []int64{}}} {
 			if got, err := repo(db).ListAccounts(ctx, c.after, c.most); err != nil || !slices.Equal(got, c.want) {
 				t.Errorf("after %d, %d: %v, %v", c.after, c.most, got, err)
 			}

@@ -39,7 +39,7 @@ describe('where an organization stands', () => {
 
   it('says when the data is deleted, only where it is', () => {
     expect(deletion({ status: 'ended', endedAt: at })).toBe('')
-    expect(deletion({ status: 'ended', endedAt: at, deletesAt: later })).toMatch(/^Your data is deleted from February 10, 2027 at \d.*cannot be brought back.*choose a plan before then.*The person who created the organization can also export it/)
+    expect(deletion({ status: 'ended', endedAt: at, deletesAt: later })).toMatch(/^Your data is deleted from February 10, 2027 at \d.*cannot be brought back.*choose a plan before then.*Each person in your organization can also export their own data/)
     const gone = { status: 'ended', endedAt: at, deletedAt: later }
     expect(deletion(gone)).toMatch(/^Your data was deleted on February 10, 2027 at \d.*you start anew\.$/)
     expect(headline(gone).says).not.toContain('still here')
@@ -67,6 +67,13 @@ describe('what a plan allows', () => {
       { label: 'Active agents', value: '7 of 15 active', under: '10 included, 5 extra agents for $5 a month' },
       { label: 'Finished tasks', value: 'Kept for 365 days' },
     ])
+  })
+  it('says with others in the organization what each has, and what all share', () => {
+    expect(says({ limits: { agents: '3' } }, { people: 2, seats: 3, extraAgents: 0, activeAgents: undefined })).toEqual([{ label: 'Active agents', value: '10 for each person', under: '' }])
+    const many = { people: 2, activeAgents: 7 }
+    expect(says({ limits: { agents: '3' } }, many)).toEqual([{ label: 'Active agents', value: '10 for each person', under: 'You have 7 active. 5 extra agents for $5 a month, shared by everyone.' }])
+    expect(says({ agentsIncluded: 0, limits: { agents: '3' } }, { people: 2, extraAgents: 0 })).toEqual([{ label: 'Active agents', value: '3 for each person', under: '' }])
+    expect(says({ limits: { agents: '3' } }, { people: 2, activeAgents: 0, extraAgents: 0 })).toEqual([{ label: 'Active agents', value: '10 for each person', under: 'You have 0 active.' }])
   })
   it("has the server's number of agents where it says none, whatever the people", () => {
     expect(says({ agentsIncluded: 0, limits: { agents: '3' } }, { activeAgents: 0, seats: 4 })).toEqual([{ label: 'Active agents', value: '0 of 8 active', under: '3 included, 5 extra agents for $5 a month' }])
@@ -281,6 +288,7 @@ describe('a change', () => {
     expect(says({}, { extraAgents: 6 }, { ...later1, seats: 3 })).toEqual(['It is for 3 seats, as many as you are people now. You have paid for 1 so far.'])
     expect(says({}, { seats: 3 }, { ...later1, seats: 3 })).toEqual(['3 seats come with 30 active agents.'])
     expect(says({}, { seats: 1 })).toEqual(['1 seat comes with 10 active agents.'])
+    expect(says({ people: 2 }, { seats: 3 }, { ...later1, seats: 3 })).toEqual(['Each person has 10 active agents of their own, however many seats there are.'])
     expect(says({ plan: { ...pro, agentsIncluded: 0 } }, { seats: 3 }, { ...later1, seats: 3 })).toEqual([])
   })
 })

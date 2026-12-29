@@ -73,11 +73,21 @@ func ordered(s entity.Subscription, now time.Time) int64 {
 // there would be no way back (stuck): nobody pays for one more there, so nobody
 // new joins, until an admin of the server has seen to it.
 func closes(ctx context.Context, r repository.Repository, terms entity.Terms, account int64, s entity.Subscription) (bool, error) {
-	if account == addon.RootAccountID || !stops(s) {
-		return false, nil // the server never closes root's
+	if !stops(s) {
+		return false, nil
+	}
+	if roots, err := isRoots(ctx, r, account, s.OrganizationID); err != nil || roots {
+		return false, err // the server never closes root's
 	}
 	rows, err := r.ListPlans(ctx)
 	return slices.Contains(closing(sellingWith(terms, rows)), s.Status), err
+}
+
+// isRoots is whether account, of the organization, is root's or in root's own
+// organization, whose accounts are never closed.
+func isRoots(ctx context.Context, r repository.Repository, account, organizationID int64) (bool, error) {
+	founder, err := r.AccountOf(ctx, organizationID)
+	return account == addon.RootAccountID || founder == addon.RootAccountID, err
 }
 
 // PlanOf is the plan that the limits of account's organization are of, as r
@@ -88,7 +98,7 @@ func closes(ctx context.Context, r repository.Repository, terms entity.Terms, ac
 // are those that who subscribes accepts: nobody is closed while they lack
 // something, as nobody can subscribe.
 func PlanOf(ctx context.Context, r repository.Repository, terms entity.Terms, account int64, now time.Time) (limit.Plan, error) {
-	organization, err := r.PersonalOrganization(ctx, account)
+	organization, _, err := r.OrganizationOf(ctx, account)
 	if err != nil || organization == 0 {
 		return limit.Plan{}, err
 	}
@@ -114,18 +124,37 @@ func PlanOf(ctx context.Context, r repository.Repository, terms entity.Terms, ac
 	if err != nil {
 		return limit.Plan{}, err
 	}
-	people, seats := s.Seats, s.SeatsToFill()
+	seats := s.SeatsToFill()
 	if s.Status == entity.StatusFree {
-		// Nobody is paid for: it is for everybody there is.
-		seats = 0
-		if people, err = r.CountPeople(ctx, organization); err != nil {
+		seats = 0 // Nobody is paid for: it is for everybody there is.
+	}
+	out := mapper.PlanToLimit(mapper.PlanToEntity(plan), s, seats)
+	// Each person has the plan's agents for themselves. Who is alone in the
+	// organization has those of every seat they pay for.
+	if s.Status != entity.StatusFree {
+		people, err := r.CountPeople(ctx, organization)
+		if err != nil {
 			return limit.Plan{}, err
 		}
+		if people == 1 {
+			out.Times = max(s.Seats, 1)
+			out.Agents *= out.Times
+		}
 	}
-	out := mapper.PlanToLimit(mapper.PlanToEntity(plan), s, people, seats)
 	out.KeepsData = out.KeepsData || unsure(s, now)
 	out.SeatsUnknown, out.Ordered = seatsUnknown(s, now), ordered(s, now)
 	return out, nil
+}
+
+// IsMember is whether whoever's account this is is in an organization and no
+// admin of it, as r sees it.
+func IsMember(ctx context.Context, r repository.Repository, account int64) (bool, error) {
+	organization, person, err := r.OrganizationOf(ctx, account)
+	if err != nil || organization == 0 {
+		return false, err
+	}
+	admins, err := r.ListAdmins(ctx, organization)
+	return err == nil && !slices.Contains(admins, person), err
 }
 
 func (c *controller) LimitedPlans(ctx context.Context) ([]limit.NamedPlan, error) {

@@ -58,10 +58,10 @@ func PlanToEntity(m model.Plan) entity.Plan {
 	}
 }
 
-// PlanToLimit is p as the limits see it, for people of an organization that
-// stands as s says.
-func PlanToLimit(p entity.Plan, s entity.Subscription, people, seats int64) limit.Plan {
-	return limit.Plan{ID: p.ID, Agents: p.AgentsIncluded, People: people, Seats: seats, Extra: s.ExtraAgents, Since: s.PlanSince, KeepsData: s.UnknownPrice}
+// PlanToLimit is p as the limits see it, for an organization that stands as s
+// says, with seats.
+func PlanToLimit(p entity.Plan, s entity.Subscription, seats int64) limit.Plan {
+	return limit.Plan{ID: p.ID, Agents: p.AgentsIncluded, Seats: seats, Extra: s.ExtraAgents, Since: s.PlanSince, KeepsData: s.UnknownPrice}
 }
 
 // PlanToNamed is p as the limits list it.

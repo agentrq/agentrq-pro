@@ -96,10 +96,9 @@ export function lowered(form, was, plan, before, limits) {
     .map((c) => ({ key: c.kind, value: c.value, label: limits.kinds.find((k) => k.key === c.kind).label, from: comesTo(limits, c.kind, c.was), to: comesTo(limits, c.kind, c.value) }))
     .filter((l) => l.to < l.from).map((l) => ({ ...l, from: number(l.from), to: number(l.to) }))
   const old = before.agentsIncluded, now = plan.agentsIncluded, system = systems(limits, 'agents')
-  // The system default is for the whole organization, however many people it
-  // has: with enough of them it is less than any number per person.
-  if (old && now ? now < old : old ? system < Infinity : now && now < system) {
-    const each = (n) => (n ? `${number(n)} per person` : number(system) + (system < Infinity ? ' per organization' : ''))
+  // Without a number of its own it is the system default, for each person too.
+  if (old && now ? now < old : old ? system < old : now && now < system) {
+    const each = (n) => number(n || system) + ((n || system) < Infinity ? ' per person' : '')
     out.unshift({ key: 'agents', value: String(now), label: 'Active agents', from: each(old), to: each(now) })
   }
   return out

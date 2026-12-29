@@ -120,7 +120,7 @@ export function headline(b) {
 }
 
 /** What becomes of the data once the subscription ended; '' where it stays. */
-export const deletion = (b) => (b.deletedAt ? `Your data was deleted on ${time(b.deletedAt)}. With a plan you start anew.` : b.deletesAt ? `Your data is deleted from ${time(b.deletesAt)} on, and cannot be brought back. To keep it, choose a plan before then. The person who created the organization can also export it before then, in the settings of their account.` : '')
+export const deletion = (b) => (b.deletedAt ? `Your data was deleted on ${time(b.deletedAt)}. With a plan you start anew.` : b.deletesAt ? `Your data is deleted from ${time(b.deletesAt)} on, and cannot be brought back. To keep it, choose a plan before then. Each person in your organization can also export their own data before then, in the settings of their account.` : '')
 
 /** The whole number that was typed, from least to most, or null. */
 export function whole(text, least, most) {
@@ -207,6 +207,13 @@ function agentsLine(b, counts, tax) {
     if (b.activeAgents === undefined) return { label, value: 'No limit', under: extra }
     return { label, value: `${b.activeAgents.toLocaleString('en-US')} active`, under: extra ? `No limit, and ${extra}` : 'There is no limit.' }
   }
+  // With others in the organization each has the plan's number for
+  // themselves. What is active is one's own alone, and says nothing of how many
+  // of the extra ones are free.
+  if (b.people > 1) {
+    const own = b.activeAgents !== undefined && `You have ${b.activeAgents.toLocaleString('en-US')} active.`
+    return { label, value: `${(b.plan.agentsIncluded || included).toLocaleString('en-US')} for each person`, under: [own, extra && `${extra}, shared by everyone.`].filter(Boolean).join(' ') }
+  }
   const most = (included + b.extraAgents).toLocaleString('en-US')
   return {
     label,
@@ -275,10 +282,13 @@ const agentPriceSays = (b, { planId, period }, { agentAmount, recurringTaxed }) 
   agentAmount && (planId !== b.plan?.id || period !== b.period) ? [`An extra agent is ${money(agentAmount)} ${each(period)}${recurringTaxed ? ' + tax' : ''} then.`] : []
 
 // The seats that were asked for, or one more for everybody who joined since.
+// With others in the organization a seat's agents are for the person in it.
 function seatsSay(b, change, { seats }) {
   if (!change.seats) return seats > b.seats ? [`It is for ${plural(seats, 'seat')}, as many as you are people now. You have paid for ${b.seats.toLocaleString('en-US')} so far.`] : []
   const agents = b.plan?.agentsIncluded
-  return agents ? [`${plural(seats, 'seat')} ${seats === 1 ? 'comes' : 'come'} with ${plural(agents * seats, 'active agent')}.`] : []
+  if (!agents) return []
+  if (b.people > 1) return [`Each person has ${plural(agents, 'active agent')} of their own, however many seats there are.`]
+  return [`${plural(seats, 'seat')} ${seats === 1 ? 'comes' : 'come'} with ${plural(agents * seats, 'active agent')}.`]
 }
 
 // What becomes of the extra agents with another plan or period.

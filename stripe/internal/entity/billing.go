@@ -31,11 +31,10 @@ type Buyer struct {
 type NotAdminError struct{ Closed bool }
 
 func (e NotAdminError) Error() string {
-	says := string(ErrNotAdmin)
 	if e.Closed {
-		says = "Nothing runs until this organization has a plan, which only an admin can choose."
+		return "Your organization has no active plan. An admin can change that."
 	}
-	return says + " Ask an admin of your organization."
+	return string(ErrNotAdmin) + " Ask an admin of your organization."
 }
 
 func (NotAdminError) Is(target error) bool { return target == ErrNotAdmin }

@@ -102,7 +102,7 @@ type (
 		// PlansAway is whether organizations have plans that nobody can be
 		// asked for now. No finished task is deleted then.
 		PlansAway func(ctx context.Context) (bool, error)
-		// Count is how many of the kind with a key that organization has.
+		// Count is how many of the kind with a key that account has.
 		Count func(ctx context.Context, key string, account int64) (int64, error)
 		// Patience is how long an admin waits for a count.
 		Patience time.Duration
@@ -313,15 +313,25 @@ func (c *controller) Impact(ctx context.Context, plan int16, values map[string]e
 	}
 	waits, cancel := context.WithTimeout(ctx, c.Patience)
 	defer cancel()
+	// The organizations on the plan, those of them with an account that would
+	// have more than allowed, and the agents each runs beyond its accounts' own.
+	on, over, beyond := map[int64]bool{}, map[string]map[int64]bool{}, map[int64]int64{}
 	out.All, err = everybody(waits, c.Repository, func(account int64) (bool, error) {
 		has, err := c.PlanOf(waits, account)
 		if err != nil || has.ID != plan {
 			return true, err
 		}
-		out.Organizations++
+		rowsOf, err := c.Repository.ListMemberships(waits, []int64{account})
+		of := mapper.MembershipsToEntity(rowsOf)
+		if err != nil || len(of) == 0 {
+			return err == nil, err // Nothing runs in a frozen account.
+		}
+		organization := of[0].OrganizationID
+		on[organization] = true
+		out.Organizations = int64(len(on))
 		for key, v := range values {
 			if key == limit.Agents {
-				has.Agents = max(int64(v), 0)
+				has.Agents = max(int64(v), 0) * max(has.Times, 1)
 			}
 			most, _ := allowed(then, has, key)
 			if most == entity.Unlimited {
@@ -331,8 +341,18 @@ func (c *controller) Impact(ctx context.Context, plan int16, values map[string]e
 			if err != nil {
 				return false, err
 			}
-			if n > int64(most) {
-				out.Over[key]++
+			more := n - int64(most)
+			if key == limit.Agents && more > 0 {
+				// What is bought on top is the organization's.
+				beyond[organization] += more
+				more = beyond[organization] - has.Extra
+			}
+			if more > 0 {
+				if over[key] == nil {
+					over[key] = map[int64]bool{}
+				}
+				over[key][organization] = true
+				out.Over[key] = int64(len(over[key]))
 			}
 		}
 		return true, nil
@@ -344,7 +364,7 @@ func (c *controller) Impact(ctx context.Context, plan int16, values map[string]e
 	return out, err
 }
 
-// everybody calls do with each account that has an organization until do says
+// everybody calls do with each account of the organizations until do says
 // no, and is whether it was all.
 func everybody(ctx context.Context, r repository.Repository, do func(account int64) (bool, error)) (bool, error) {
 	for last := int64(0); ; {

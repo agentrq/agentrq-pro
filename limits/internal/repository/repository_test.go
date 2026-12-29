@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -209,6 +210,24 @@ func TestCounts(t *testing.T) {
 		for account, want := range map[int64]bool{ada: true, nobody: false} {
 			if held, err := r.HoldOrganization(ctx, account); err != nil || held != want {
 				t.Errorf("%d: held %v, %v", account, held, err)
+			}
+		}
+		// Bob's second account is in Ada's organization, and Cy left it: what
+		// each of its accounts runs is counted, and nobody else's.
+		must(t, db.Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (99, ?, ?, ?, 2)", time.Now(), ada*10, bob).Error,
+			db.Exec("INSERT INTO addon_authn_frozen (id, created_at, organization_id, user_id) VALUES (98, ?, ?, 12)", time.Now(), ada*10).Error,
+			session(db, 20, 99, "claude-code", "running"), session(db, 21, 99, "acp-login", "running"), session(db, 22, 98, "claude-code", "starting"), session(db, 23, 98, "claude-code", "exited"))
+		each, err := r.CountSessionsOfEach(ctx, ada*10, model.ActiveStatuses, model.SignInKind)
+		if slices.Sort(each); err != nil || !slices.Equal(each, []int64{1, 1, 2}) {
+			t.Errorf("of each account: %v, %v", each, err)
+		}
+		// In the order of the organizations, whatever that of the accounts.
+		for accounts, want := range map[*[]int64][]model.Membership{
+			{bob, 99, nobody, 98}: {{ID: 99, OrganizationID: ada * 10}, {ID: bob, OrganizationID: bob * 10}},
+			{nobody}:              nil,
+		} {
+			if got, err := r.ListMemberships(ctx, *accounts); err != nil || !slices.Equal(got, want) {
+				t.Errorf("of %v: %+v, %v", *accounts, got, err)
 			}
 		}
 	})

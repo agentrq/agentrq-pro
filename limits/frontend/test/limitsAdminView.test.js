@@ -124,17 +124,17 @@ describe('the Limits page', () => {
     expect(all('plan-names').map((n) => n.textContent)).toEqual(Array(3).fill('System defaultFreePro'))
     // A long name of a plan wraps: cut off, only a mouse could read it.
     for (const name of page.querySelectorAll('[data-test=plan-names] span, [data-test=plan-limit] dt')) expect(name.classList.contains('truncate')).toBe(false)
-    expect(all('limits-panel')[0].textContent).toContain('These hold for every organization without a plan, and wherever a plan says Default,')
+    expect(all('limits-panel')[0].textContent).toContain('These hold for each person without a plan, and wherever a plan says Default,')
     expect(page.querySelectorAll('input')).toHaveLength(4)
     await type('machines', '0')
     await save()
-    expect(one('limits-none').textContent).toContain('for every organization whose plan has no number of its own: Machines.')
+    expect(one('limits-none').textContent).toContain('for everyone whose plan has no number of its own: Machines.')
     await click(button('Allow none'))
     expect(cells()[1]).toEqual(['Free 1', 'Pro Unlimited'])
     // Who has a number of their own is not the default's.
     await type('days', '30')
     await save()
-    expect(one('limits-deletes').textContent).toContain('This is for organizations without a plan, and those whose plan says Default.')
+    expect(one('limits-deletes').textContent).toContain('This is for people without a plan, and those whose plan says Default.')
   })
 
   it('says one day of a plan that keeps for one', async () => {
@@ -179,7 +179,7 @@ describe('the Limits page', () => {
     await save()
     expect(calls).toEqual(['GET'])
     expect(document.activeElement).toBe(one('limits-none'))
-    expect(one('limits-none').textContent).toContain('every new one is refused, for every organization: Machines, Others.')
+    expect(one('limits-none').textContent).toContain('every new one is refused, for everyone: Machines, Others.')
     await click(all('limits-panel')[0].parentElement.querySelector('.modal-shell button:not([aria-label])'))
     expect(one('limits-none')).toBeUndefined()
     expect(document.activeElement).toBe(one('limit-machines'))

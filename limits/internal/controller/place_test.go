@@ -35,7 +35,7 @@ func (s state) SQLState() string { return string(s) }
 func TestPlace(t *testing.T) {
 	const ada, bob, nobody = int64(7), int64(8), int64(9)
 	machines := func(value int64) []model.Limit { return []model.Limit{{Kind: "machines", Value: value}} }
-	held := []string{"organization of 7ns", "organization of 8ns", "organization of 9ns"}
+	held := []string{"organization of 7ns", "organization of 8ns"}
 	for name, c := range map[string]struct {
 		f            fake
 		account      int64
@@ -51,11 +51,13 @@ func TestPlace(t *testing.T) {
 		"not read":                         {fake{rows: machines(1), fail: map[string]error{"get": down}}, ada, nil, 5, 0, 0, down, nil},
 		"a place left":                     {fake{rows: machines(2), organizations: []int64{ada}}, ada, nil, 2, 2, 0, nil, held[:1]},
 		"none left":                        {fake{rows: machines(2), organizations: []int64{ada}}, ada, nil, 5, 2, 3, nil, held[:1]},
-		"each held once, in order":         {fake{rows: machines(1), organizations: []int64{bob}}, bob, []int64{nobody, bob, ada}, 2, 1, 1, nil, held},
-		"no organization":                  {fake{rows: machines(0), organizations: []int64{ada, bob}}, nobody, []int64{ada, bob}, 5, 0, 0, nil, held},
-		"not held":                         {fake{rows: machines(1), fail: map[string]error{"organization": down}}, ada, nil, 5, 0, 0, down, held[:1]},
-		"taken meanwhile":                  {fake{rows: machines(1), fail: map[string]error{"organization": state("40001")}}, ada, nil, 5, 0, 0, limit.ErrMeanwhile, held[:1]},
-		"a deadlock with whoever took one": {fake{rows: machines(1), fail: map[string]error{"organization": state("40P01")}}, ada, nil, 5, 0, 0, limit.ErrMeanwhile, held[:1]},
+		"each held once, in order":         {fake{rows: machines(1), organizations: []int64{ada, bob}}, bob, []int64{nobody, bob, ada}, 2, 1, 1, nil, held[:2]},
+		"in order of the organizations":    {fake{rows: machines(1), organizations: []int64{ada, bob}, of: map[int64]int64{ada: 20, bob: 10}}, bob, []int64{ada}, 2, 1, 1, nil, []string{held[1], held[0]}},
+		"no organization":                  {fake{rows: machines(0), organizations: []int64{ada, bob}}, nobody, []int64{ada, bob}, 5, 0, 0, nil, held[:2]},
+		"not told whose":                   {fake{rows: machines(1), organizations: []int64{ada}, fail: map[string]error{"memberships": down}}, ada, nil, 5, 0, 0, down, nil},
+		"not held":                         {fake{rows: machines(1), organizations: []int64{ada}, fail: map[string]error{"organization": down}}, ada, nil, 5, 0, 0, down, held[:1]},
+		"taken meanwhile":                  {fake{rows: machines(1), organizations: []int64{ada}, fail: map[string]error{"organization": state("40001")}}, ada, nil, 5, 0, 0, limit.ErrMeanwhile, held[:1]},
+		"a deadlock with whoever took one": {fake{rows: machines(1), organizations: []int64{ada}, fail: map[string]error{"organization": state("40P01")}}, ada, nil, 5, 0, 0, limit.ErrMeanwhile, held[:1]},
 	} {
 		counted := false
 		places, over, err := Place(ctx, &c.f, c.account, c.others, limit.Plan{}, "machines", func() (int64, error) {
@@ -80,27 +82,56 @@ func TestPlaceWithAPlan(t *testing.T) {
 	row := func(plan int16, kind string, value int64) model.Limit {
 		return model.Limit{Plan: plan, Kind: kind, Value: value}
 	}
-	pro := limit.Plan{ID: 2, Agents: 10, People: 2, Extra: 5}
+	pro := limit.Plan{ID: 2, Agents: 10, Extra: 5}
 	for name, c := range map[string]struct {
 		rows   []model.Limit
 		plan   limit.Plan
 		kind   string
 		places int64
 	}{
-		"its agents":              {[]model.Limit{row(0, "agents", 3), row(2, "agents", 4)}, pro, "agents", 25},
-		"a plan without a number": {[]model.Limit{row(0, "agents", 3)}, limit.Plan{ID: 1, People: 1}, "agents", 3},
-		"and those bought on top": {[]model.Limit{row(0, "agents", 3)}, limit.Plan{ID: 1, People: 1, Extra: 4}, "agents", 7},
-		"on top of no limit":      {nil, limit.Plan{ID: 1, People: 1, Extra: 4}, "agents", 0},
+		"its agents":              {[]model.Limit{row(0, "agents", 3), row(2, "agents", 4)}, pro, "agents", 15},
+		"a plan without a number": {[]model.Limit{row(0, "agents", 3)}, limit.Plan{ID: 1}, "agents", 3},
+		"and those bought on top": {[]model.Limit{row(0, "agents", 3)}, limit.Plan{ID: 1, Extra: 4}, "agents", 7},
+		"on top of no limit":      {nil, limit.Plan{ID: 1, Extra: 4}, "agents", 0},
 		"its own":                 {[]model.Limit{row(0, "machines", 3), row(2, "machines", 9), row(3, "machines", 1)}, pro, "machines", 9},
 		"its own is unlimited":    {[]model.Limit{row(0, "machines", 3), row(2, "machines", model.Unlimited)}, pro, "machines", 0},
 		"it has none":             {[]model.Limit{row(0, "machines", 3), row(1, "machines", 9)}, pro, "machines", 3},
 		"it follows the system":   {[]model.Limit{row(0, "machines", 3), row(2, "machines", model.Default)}, pro, "machines", 3},
 		"nobody has one":          {nil, pro, "machines", 0},
 	} {
-		f := &fake{rows: c.rows, organizations: []int64{7}}
+		f := &fake{rows: c.rows, organizations: []int64{7}, each: map[int64][]int64{7: {30}}}
 		if places, over, err := Place(ctx, f, 7, nil, c.plan, c.kind, func() (int64, error) { return 30, nil }); err != nil || places != c.places || places > 0 && over != 30-places {
 			t.Errorf("%s: %d places, %d over, %v", name, places, over, err)
 		}
+	}
+}
+
+// What a person runs beyond their own comes out of the agents bought on top,
+// which whoever in the organization takes one first has.
+func TestPlaceWithExtraAgents(t *testing.T) {
+	const ada, org = int64(7), int64(1)
+	plan := limit.Plan{ID: 2, Agents: 2, Extra: 3}
+	for name, c := range map[string]struct {
+		have         int64
+		others       []int64
+		places, over int64
+	}{
+		"their own are enough": {2, []int64{2, 9}, 2, 0},
+		"all of them free":     {5, []int64{5}, 5, 0},
+		"one more than there":  {6, []int64{6}, 5, 1},
+		"some taken":           {4, []int64{4, 3, 1}, 4, 0},
+		"none left for them":   {3, []int64{3, 5, 0}, 2, 1},
+		"fewer than are taken": {4, []int64{4, 6}, 2, 2},
+	} {
+		f := &fake{organizations: []int64{ada}, of: map[int64]int64{ada: org}, each: map[int64][]int64{org: c.others}}
+		places, over, err := Place(ctx, f, ada, nil, plan, "agents", func() (int64, error) { return c.have, nil })
+		if err != nil || places != c.places || over != c.over {
+			t.Errorf("%s: %d places, %d over, %v", name, places, over, err)
+		}
+	}
+	f := &fake{organizations: []int64{ada}, fail: map[string]error{"each": down}}
+	if _, _, err := Place(ctx, f, ada, nil, plan, "agents", func() (int64, error) { return 3, nil }); !errors.Is(err, down) {
+		t.Errorf("the others are not counted: %v", err)
 	}
 }
 
