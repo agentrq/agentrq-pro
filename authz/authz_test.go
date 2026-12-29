@@ -660,3 +660,10 @@ func TestALicenseIsAskedForAtItsOwnAddress(t *testing.T) {
 		t.Errorf("LicenseEmail = %q", AddOn.LicenseEmail)
 	}
 }
+
+// What another add-on asks to know whether its route is in the table.
+func TestAdminOnly(t *testing.T) {
+	if !AdminOnly("billing:read") || AdminOnly("organization_membership:delete") {
+		t.Error("billing is an admin's, and leaving is every member's")
+	}
+}
