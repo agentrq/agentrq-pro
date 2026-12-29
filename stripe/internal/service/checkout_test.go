@@ -118,6 +118,35 @@ func TestCheckout(t *testing.T) {
 	}
 }
 
+// One that is refused is cancelled and stays told apart from one somebody
+// cancelled, also when it is asked twice.
+func TestRefuse(t *testing.T) {
+	ctx := context.Background()
+	pretend, s := selling(t)
+	id, err := s.CreateCustomer(ctx, Customer{OrganizationID: 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pretend.Hold(id, stripetest.Subscription{ID: "sub_1", Status: "trialing", Trial: true}, stripetest.Subscription{ID: "sub_2", Status: "trialing", Trial: true})
+	for range 2 { // the second time it is over
+		if err := s.Refuse(ctx, "sub_1"); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := s.Cancel(ctx, "sub_2"); err != nil {
+		t.Error(err)
+	}
+	subs, err := s.Subscriptions(ctx, id)
+	if err != nil || len(subs) != 2 {
+		t.Fatalf("%+v, %v", subs, err)
+	}
+	for _, sub := range subs {
+		if !sub.Over || sub.Refused != (sub.ID == "sub_1") {
+			t.Errorf("%s: over %v, refused %v", sub.ID, sub.Over, sub.Refused)
+		}
+	}
+}
+
 // Of two made in the same second, one alone is the newest, however the list has
 // them: it is never both.
 func TestCheckoutsOfOneSecond(t *testing.T) {
@@ -233,6 +262,7 @@ func TestBuyingWithoutStripe(t *testing.T) {
 		{"/v1/customers", func() error { _, err := s.CreateCustomer(ctx, Customer{}); return err }},
 		{"/v1/checkout/sessions", func() error { _, err := s.CreateCheckout(ctx, Checkout{}); return err }},
 		{"/v1/subscriptions/", func() error { return s.Cancel(ctx, "sub_1") }},
+		{"/v1/subscriptions/", func() error { return s.Refuse(ctx, "sub_1") }},
 		// In this order: the configuration is made once.
 		{"/v1/billing_portal/configurations", portal}, {"/v1/billing_portal/sessions", portal},
 	}

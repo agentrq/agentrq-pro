@@ -162,6 +162,21 @@ func TestAFrozenAccountLeavesItsTeams(t *testing.T) {
 	}
 }
 
+// A server that was set up without Teams has none of its rows, so nothing of
+// them is touched.
+func TestFreezingWithoutTeams(t *testing.T) {
+	all := addon.Registered()
+	addon.Reset()
+	defer func() {
+		for _, a := range all {
+			addon.Register(a)
+		}
+	}()
+	if err := accountFrozen(nil, 10); err != nil {
+		t.Error(err)
+	}
+}
+
 // Teams registers itself from its init, off by default, with its tables,
 // its hooks and its store kept like the server's skills.
 func TestTeamsRegisters(t *testing.T) {

@@ -116,6 +116,15 @@ func TestBought(t *testing.T) {
 	}
 }
 
+// A second free trial that was cancelled reads as never bought: only that it
+// was a trial counts.
+func TestARefusedSubscription(t *testing.T) {
+	got := BoughtToEntity([]service.Subscription{{ID: "sub_1", Status: service.StatusEnded, Trial: true, Refused: true}})
+	if !reflect.DeepEqual(got, []entity.Bought{{ID: "sub_1", Status: entity.StatusNone, Trial: true, Over: true, Items: []entity.Paid{}, Next: []entity.Paid{}}}) {
+		t.Errorf("%+v", got)
+	}
+}
+
 func TestPaidToService(t *testing.T) {
 	if got := PaidToService([]entity.Paid{{ItemID: "si_1", PriceID: "a", Quantity: 2, WasPriceID: "b"}}); !reflect.DeepEqual(got, []service.Item{{ID: "si_1", PriceID: "a", Quantity: 2, WasPriceID: "b"}}) {
 		t.Errorf("%+v", got)

@@ -54,6 +54,18 @@ func TestPersonalToModel(t *testing.T) {
 	}
 }
 
+// The founder of an organization made beside their Personal one has an account
+// of its own in it.
+func TestFoundedToModel(t *testing.T) {
+	want := model.Personal{
+		Organization: model.Organization{ID: 71, CreatedAt: at, UpdatedAt: at, Name: "Personal", Plan: 1},
+		Member:       model.Member{ID: 710, CreatedAt: at, OrganizationID: 71, UserID: 7, Role: 1, Founded: true},
+	}
+	if got := FoundedToModel(entity.NewPersonal(71, 7, at), 710); got != want {
+		t.Errorf("stored as %+v, want %+v", got, want)
+	}
+}
+
 func TestOrganizationToEntity(t *testing.T) {
 	ada := entity.Account{ID: 7, Email: "ada@example.com", Name: "Ada", Picture: "/p"}
 	got := OrganizationToEntity(model.Organization{ID: 70, Name: "Personal", Plan: 1, CreatedAt: at},
