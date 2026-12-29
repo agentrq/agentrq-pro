@@ -29,10 +29,10 @@
         <SettingRow id="plan-agentsIncluded" label="Included" help="Per person. Empty is the system default from the Limits page." :error="errors.agentsIncluded"><template #default="f"><NumberField :id="f.id" v-model="form.agentsIncluded" unit="agents" placeholder="Default" :invalid="f.invalid" :described-by="f.describedBy" @input="edited('agentsIncluded')" /></template></SettingRow>
         <template v-if="sold">
           <SettingRow v-for="p in AGENTS" :id="`plan-${p.field}`" :key="p.field" :label="p.label" :error="errors[p.field]"><template #default="f"><PriceField :id="f.id" v-model="form[p.field]" :each="p.each" :invalid="f.invalid" :described-by="f.describedBy" @input="edited(p.field)" /></template></SettingRow>
-          <SettingRow id="plan-agentsMost" label="Most" help="Per person, with the extra ones." :error="errors.agentsMost"><template #default="f"><NumberField :id="f.id" v-model="form.agentsMost" unit="agents" placeholder="Included" :invalid="f.invalid" :described-by="f.describedBy" @input="edited('agentsMost')" /></template></SettingRow>
+          <SettingRow id="plan-agentsMost" label="Most" help="With the extra ones, for each seat. The organization shares the extra ones." :error="errors.agentsMost"><template #default="f"><NumberField :id="f.id" v-model="form.agentsMost" unit="agents" placeholder="Included" :invalid="f.invalid" :described-by="f.describedBy" @input="edited('agentsMost')" /></template></SettingRow>
         </template>
       </SettingsCategory>
-      <SettingsCategory title="Limits" :help="limits ? 'They count for every organization on this plan as soon as you save.' : 'The Limits add-on is off, so nothing is limited, whatever a plan says. Turn it on to give this plan limits.'">
+      <SettingsCategory title="Limits" :help="limits ? 'They count for each person of the organizations on this plan as soon as you save.' : 'The Limits add-on is off, so nothing is limited, whatever a plan says. Turn it on to give this plan limits.'">
         <SettingRow v-for="k in kinds" :id="`plan-limit-${k.key}`" :key="k.key" data-test="plan-limit-row" :label="k.label" :help="`${k.help} ${defaultSays(limits, k)}`" :error="errors[`limit-${k.key}`]">
           <template #default="f">
             <PlanLimitField :id="f.id" v-model:how="form.limits[k.key].how" v-model:number="form.limits[k.key].number" :limit="k" :invalid="f.invalid" :described-by="f.describedBy" @edited="edited(`limit-${k.key}`)" />

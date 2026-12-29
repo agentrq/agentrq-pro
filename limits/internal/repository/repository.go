@@ -45,6 +45,9 @@ type (
 		SaveLimitTimes(ctx context.Context, kind string, least int64, at time.Time) (bool, error)
 		DeleteLimit(ctx context.Context, plan int16, kind string) error
 
+		// ListMemberships are those of accounts that are in an organization,
+		// in the order of the organizations.
+		ListMemberships(ctx context.Context, accounts []int64) ([]model.Membership, error)
 		// HoldOrganization keeps everyone else who holds the organization that
 		// what account makes belongs to waiting until the transaction ends, and
 		// is whether there is one.
@@ -52,10 +55,13 @@ type (
 		// CountSessions is how many sessions of account's have one of statuses,
 		// leaving out those of the kind except.
 		CountSessions(ctx context.Context, account int64, statuses []string, except string) (int64, error)
+		// CountSessionsOfEach is CountSessions of each account of the
+		// organization that has such a session, in no order.
+		CountSessionsOfEach(ctx context.Context, organizationID int64, statuses []string, except string) ([]int64, error)
 		// CountMachines is how many machines account has.
 		CountMachines(ctx context.Context, account int64) (int64, error)
-		// ListAccounts are the accounts that have an organization, by id, up
-		// to most from after the id after on.
+		// ListAccounts are the accounts of the organizations, the frozen ones
+		// too, by id, up to most from after the id after on.
 		ListAccounts(ctx context.Context, after int64, most int) ([]int64, error)
 
 		// CreateJob stores the job name, unless it is there.
@@ -149,6 +155,11 @@ func (r *repository) DeleteLimit(ctx context.Context, plan int16, kind string) e
 	return one(r.conn(ctx), plan, kind).Delete(&model.Limit{}).Error
 }
 
+func (r *repository) ListMemberships(ctx context.Context, accounts []int64) (out []model.Membership, err error) {
+	err = authn.Memberships(r.conn(ctx)).Where("id IN ?", accounts).Order("organization_id, id").Scan(&out).Error
+	return out, err
+}
+
 func (r *repository) HoldOrganization(ctx context.Context, account int64) (bool, error) {
 	return authn.HoldOrganization(r.conn(ctx), account)
 }
@@ -158,6 +169,13 @@ func (r *repository) CountSessions(ctx context.Context, account int64, statuses 
 	return n, err
 }
 
+func (r *repository) CountSessionsOfEach(ctx context.Context, organizationID int64, statuses []string, except string) (out []int64, err error) {
+	db := r.conn(ctx)
+	err = db.Model(&model.Session{}).Select("COUNT(*)").Where("user_id IN (?) AND status IN ? AND kind <> ?", authn.OrganizationAccounts(db, organizationID), statuses, except).
+		Group("user_id").Scan(&out).Error
+	return out, err
+}
+
 func (r *repository) CountMachines(ctx context.Context, account int64) (n int64, err error) {
 	err = r.conn(ctx).Model(&model.Machine{}).Where("user_id = ?", account).Count(&n).Error
 	return n, err
@@ -165,7 +183,7 @@ func (r *repository) CountMachines(ctx context.Context, account int64) (n int64,
 
 func (r *repository) ListAccounts(ctx context.Context, after int64, most int) ([]int64, error) {
 	var out []int64
-	// What an account makes belongs to the membership with its own id.
-	err := authn.Memberships(r.conn(ctx)).Where("id = user_id AND id > ?", after).Order("id").Limit(most).Pluck("id", &out).Error
+	db := r.conn(ctx)
+	err := db.Raw("SELECT id FROM (?) AS a WHERE id > ? ORDER BY id LIMIT ?", authn.OrganizationAccounts(db, authn.Organizations(db)), after, most).Scan(&out).Error
 	return out, err
 }

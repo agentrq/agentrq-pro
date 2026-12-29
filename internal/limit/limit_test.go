@@ -77,17 +77,17 @@ func TestTake(t *testing.T) {
 	var refusal *addon.Refusal
 	err := Take(tx, 7, things, 8, 9)
 	if !errors.As(err, &refusal) || refusal.Status != http.StatusForbidden ||
-		refusal.Message != "Your organization has reached its limit of active things (3). Drop one first, or ask the admin of this server for more." {
+		refusal.Message != "You have reached your limit of active things (3). Drop one first, or ask the admin of this server for more." {
 		t.Errorf("with no place left: %v", err)
 	}
 	// How many have to go is said as it is, and what else may help.
 	over, things.Note, things.Else = 6, "Those of others count too.", "leave"
-	if err := Take(tx, 7, things, 8, 9); err == nil || err.Error() != "Your organization has reached its limit of active things (3). Those of others count too. Drop 6 first, leave, or ask the admin of this server for more." {
+	if err := Take(tx, 7, things, 8, 9); err == nil || err.Error() != "You have reached your limit of active things (3). Those of others count too. Drop 6 first, leave, or ask the admin of this server for more." {
 		t.Errorf("far over the limit: %v", err)
 	}
 	// Where the limit is zero, nothing else helps.
 	places = 0
-	if err := Take(tx, 7, things, 8, 9); err == nil || err.Error() != "Your organization has reached its limit of active things (0). Those of others count too. Drop 6 first, or ask the admin of this server for more." {
+	if err := Take(tx, 7, things, 8, 9); err == nil || err.Error() != "You have reached your limit of active things (0). Those of others count too. Drop 6 first, or ask the admin of this server for more." {
 		t.Errorf("a limit of zero: %v", err)
 	}
 	places, over = 3, 0
@@ -132,7 +132,7 @@ func TestPlans(t *testing.T) {
 	}
 	HavePlans(&Plans{
 		Of: func(in *gorm.DB, account int64) (Plan, error) {
-			return Plan{ID: 2, Agents: account, People: 2, Extra: 3}, nil
+			return Plan{ID: 2, Agents: account, Extra: 3}, nil
 		},
 		All: func(context.Context) ([]NamedPlan, error) { return []NamedPlan{{ID: 2, Name: "Pro"}}, nil },
 	})
@@ -149,7 +149,7 @@ func TestPlans(t *testing.T) {
 	if away, err := PlansAway(tx); away || err != nil {
 		t.Errorf("while it runs: %v, %v", away, err)
 	}
-	if p, err := PlanOf(tx, 7); err != nil || p != (Plan{ID: 2, Agents: 7, People: 2, Extra: 3}) {
+	if p, err := PlanOf(tx, 7); err != nil || p != (Plan{ID: 2, Agents: 7, Extra: 3}) {
 		t.Errorf("the plan is %+v, %v", p, err)
 	}
 	if all, err := AllPlans(t.Context()); err != nil || len(all) != 1 || all[0].Name != "Pro" {
@@ -176,8 +176,24 @@ func TestTakeWithAPlan(t *testing.T) {
 	}
 	Keep(func(*gorm.DB, int64, []int64, Kind) (int64, int64, error) { return 3, 1, nil })
 	things := Kind{Key: "things", Label: "Things", Free: "Drop"}
-	if err := Take(nil, 7, things); err == nil || err.Error() != "Your organization has reached its limit of things (3). Drop one first, or get more under Settings, Billing." {
+	if err := Take(nil, 7, things); err == nil || err.Error() != "You have reached your limit of things (3). Drop one first, or get more under Settings, Billing." {
 		t.Errorf("refused with %v", err)
+	}
+	// Who is no admin has no Billing to go to.
+	var lost error
+	HavePlans(&Plans{Of: func(*gorm.DB, int64) (Plan, error) { return Plan{ID: 2, Extra: 2}, failing }, Member: func(_ *gorm.DB, account int64) (bool, error) { return account == 7, lost }})
+	if err := Take(nil, 7, things); err == nil || err.Error() != "You have reached your limit of things (3). Drop one first, or ask an admin of your organization for more." {
+		t.Errorf("a member: %v", err)
+	}
+	// Agents that were bought are the organization's, and it is not said who
+	// has them. Another kind has none.
+	agents := Kind{Key: Agents, Label: "Active agents", Free: "Stop"}
+	if err := Take(nil, 8, agents); err == nil || err.Error() != "You have reached your limit of active agents (3). No extra agent is free. Stop one first, or get more under Settings, Billing." {
+		t.Errorf("with agents bought: %v", err)
+	}
+	lost = down
+	if err := Take(nil, 7, things); !errors.Is(err, down) || errors.As(err, new(*addon.Refusal)) {
+		t.Errorf("not known who it is: %v", err)
 	}
 	failing = down
 	var refusal *addon.Refusal

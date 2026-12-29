@@ -93,9 +93,14 @@
   together; two that are far apart are two breaks, not one.
 - **The answer that ends an outage warns too, before it clears `away_since`**: a
   date may have come after the last request that failed.
-- **An export takes the signed-in person's own account**, so of an organization's
-  data only whoever created it gets one: never tell every admin "you can export
-  it".
+- **An export takes the signed-in person's own account**, and each member has
+  one: never tell an admin "you can export it" of the organization's data.
+- **Plan, days kept and deletion go by every account of the organization**, the
+  frozen ones of who left too (`ListAccountsIn`), and never by another one of
+  the same person. Root's organization is open in every account.
+- **The deletion takes the founder's account last, with `SaveDeleted`**: it
+  marks the organization done, and a failure before it is tried again. No plan
+  is sold while it runs where there are several accounts (`beingDeleted`).
 - **`canceled_deleted_at` outlives whatever else is forgotten** (`goneColumns`):
   only a server that saw data again (`hasData`), or a new end, drops it. Without
   it an email says that data is there which was deleted.
@@ -210,6 +215,8 @@
   somebody could pay on it with another admin's address. Who finds a newer page
   after that ends that one too: it has the wrong address now.
 - **A member is told to ask an admin, not whom**: a name can be an address.
+  They have no Billing tab or page, and `/no-plan` in its place when closed.
+  Every `/billing` route refuses them itself, with or without permissions.
 - **The consent is asked for here, not on Stripe's page** (`Consent`): Stripe's
   box is for the terms alone, and it does not keep which version they were. It
   is stored before the page's address is given out, for pages nobody pays too,

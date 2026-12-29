@@ -158,7 +158,7 @@ func TestOldTasksAreDeletedOnceADay(t *testing.T) {
 	if !slices.Equal(o.ops, want) || !o.next.Equal(at.Add(day)) {
 		t.Errorf("did %q, due again %s", o.ops, o.next)
 	}
-	if !strings.Contains(line, `"tasks":4,"organizations":2`) || strings.Index(line, "deleting the finished") > strings.Index(line, "deleted old") {
+	if !strings.Contains(line, `"tasks":4,"accounts":2`) || strings.Index(line, "deleting the finished") > strings.Index(line, "deleted old") {
 		t.Errorf("logged %s", line)
 	}
 	// And how many went for whom.

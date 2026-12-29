@@ -187,7 +187,7 @@ func TestAgents(t *testing.T) {
 		before := count(t, db, "sessions")
 		// The sentence names both ways out: an agent on a machine that does not
 		// answer cannot be stopped, and removing the machine frees its place.
-		const why = "Your organization has reached its limit of active agents (2). Stop one first, remove the machine of one that does not answer, or ask the admin of this server for more."
+		const why = "You have reached your limit of active agents (2). Stop one first, remove the machine of one that does not answer, or ask the admin of this server for more."
 		if err := startAgent(db, 22, ada); !refused(err) || err.Error() != why || count(t, db, "sessions") != before {
 			t.Errorf("a third agent: %v, %d sessions", err, count(t, db, "sessions"))
 		}
@@ -384,7 +384,7 @@ var shared = limit.Kind{Key: "shared", Label: "Shared things", Free: "Drop", Cou
 }}
 
 // Those a thing counts for too are held with whoever makes it, each once and
-// in the order of the accounts, whoever asks: the other way round, two of them
+// in the order of the organizations, whoever asks: the other way round, two of them
 // would wait for each other.
 func TestOthersAreHeldInOneOrder(t *testing.T) {
 	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
@@ -398,8 +398,8 @@ func TestOthersAreHeldInOneOrder(t *testing.T) {
 			if err := limit.Take(db, who, shared, others...); err != nil {
 				t.Errorf("%d: %v", who, err)
 			}
-			if len(held) != 3 || !strings.Contains(held[0], fmt.Sprintf("id = %d", ada)) || !strings.Contains(held[1], fmt.Sprintf("id = %d", bob)) {
-				t.Errorf("%d, with %v, held %q, want Ada's, then Bob's, then nobody's", who, others, held)
+			if len(held) != 2 || !strings.Contains(held[0], fmt.Sprintf("id = %d", ada)) || !strings.Contains(held[1], fmt.Sprintf("id = %d", bob)) {
+				t.Errorf("%d, with %v, held %q, want Ada's, then Bob's", who, others, held)
 			}
 		}
 		// Without a number nobody is held, so nobody waits.
@@ -480,6 +480,81 @@ func TestAPlanThatIsNotKnown(t *testing.T) {
 	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
 		if err := enrol(db, 1, ada); !errors.Is(err, down) || refused(err) || count(t, db, "machines") != 0 {
 			t.Errorf("enrolled: %v", err)
+		}
+	})
+}
+
+// Ada and Cleo are in one organization, which bought extra agents, and Bob in
+// another. Each person has the plan's agents and machines for themselves, and
+// the extra ones go to whoever takes them first, never more than were bought,
+// also when both ask at once.
+func TestTheExtraAgentsOfAnOrganization(t *testing.T) {
+	const cleo, included, extra = int64(10), 2, 3
+	t.Cleanup(func() { limit.HavePlans(nil) })
+	limit.HavePlans(&limit.Plans{Of: func(*gorm.DB, int64) (limit.Plan, error) {
+		return limit.Plan{ID: 2, Agents: included, Extra: extra}, nil
+	}})
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		must(t, db.Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (?, ?, ?, ?, 2)", cleo, time.Now(), ada*10, 70).Error)
+		set(t, db, 1, model.SystemDefault, "machines", 1)
+		for i, who := range []int64{ada, cleo, bob} {
+			if err := enrol(db, int64(i+1), who); err != nil {
+				t.Errorf("the machine of %d: %v", who, err)
+			}
+		}
+		if err := enrol(db, 9, cleo); !refused(err) {
+			t.Errorf("a second machine of Cleo's: %v", err)
+		}
+
+		const asking = 16
+		errs := make([]error, asking)
+		var wg sync.WaitGroup
+		for i := range errs {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				errs[i] = startAgent(db, int64(100+i), []int64{ada, cleo}[i%2])
+			}()
+		}
+		wg.Wait()
+		given := 0
+		for _, err := range errs {
+			if err == nil {
+				given++
+			} else if !refused(err) || !strings.Contains(err.Error(), "No extra agent is free.") {
+				t.Errorf("neither given nor refused for the extra ones: %v", err)
+			}
+		}
+		of := func(who int64) (n int64) {
+			must(t, db.Table("sessions").Where("user_id = ?", who).Count(&n).Error)
+			return n
+		}
+		// Both have their own ones, and between them the extra ones.
+		if want := int64(2*included + extra); int64(given) != want || of(ada)+of(cleo) != want || of(ada) < included || of(cleo) < included {
+			t.Errorf("%d were given a place: Ada has %d and Cleo %d, want %d in all", given, of(ada), of(cleo), want)
+		}
+		// Bob's organization has extra ones of its own.
+		for i := range included + extra {
+			if err := startAgent(db, int64(200+i), bob); err != nil {
+				t.Errorf("Bob's agent %d: %v", i+1, err)
+			}
+		}
+		if err := startAgent(db, 300, bob); !refused(err) {
+			t.Errorf("Bob's one too many: %v", err)
+		}
+		// One that ends leaves its place to whoever asks next, if it was an
+		// extra one: who is below their own has their place in any case.
+		busier, other := ada, cleo
+		if of(cleo) > of(ada) {
+			busier, other = cleo, ada
+		}
+		must(t, db.Exec("DELETE FROM sessions WHERE id = (SELECT MIN(id) FROM sessions WHERE user_id = ?)", busier).Error)
+		if err := startAgent(db, 400, other); err != nil {
+			t.Errorf("the freed extra agent: %v", err)
+		}
+		// The one that had more is above their own still.
+		if err := startAgent(db, 401, busier); !refused(err) {
+			t.Errorf("one more than were bought: %v", err)
 		}
 	})
 }

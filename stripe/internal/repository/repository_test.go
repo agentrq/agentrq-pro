@@ -341,10 +341,11 @@ func TestCustomerAndPeople(t *testing.T) {
 		for i, m := range [][3]int64{{1, 7, 1}, {1, 8, 2}, {2, 8, 1}} {
 			must(t, db.Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (?, ?, ?, ?, ?)", i+1, now, m[0], m[1], m[2]).Error)
 		}
-		// A membership has the account's id for its Personal organization.
-		for user, want := range map[int64]int64{1: 1, 3: 2, 9: 0} {
-			if id, err := r.PersonalOrganization(ctx, user); err != nil || id != want {
-				t.Errorf("of %d: %d, %v", user, id, err)
+		// A membership's id is the account's, and stays it when they are out.
+		must(t, db.Exec("INSERT INTO addon_authn_frozen (id, created_at, organization_id, user_id) VALUES (4, ?, 2, 6)", now).Error)
+		for account, want := range map[int64][2]int64{1: {1, 7}, 3: {2, 8}, 4: {2, 6}, 9: {}} {
+			if organization, person, err := r.OrganizationOf(ctx, account); err != nil || [2]int64{organization, person} != want {
+				t.Errorf("of %d: %d and %d, %v", account, organization, person, err)
 			}
 		}
 		for id, want := range map[int64]int64{1: 2, 2: 1, 3: 0} {
@@ -352,6 +353,12 @@ func TestCustomerAndPeople(t *testing.T) {
 				t.Errorf("people in %d: %d, %v", id, n, err)
 			}
 		}
+		for id, want := range map[int64][]int64{1: {1, 2}, 2: {3, 4}, 3: nil} {
+			if ids, err := r.ListAccountsIn(ctx, id); err != nil || !slices.Equal(ids, want) {
+				t.Errorf("accounts of %d: %v, %v", id, ids, err)
+			}
+		}
+		must(t, db.Exec("DELETE FROM addon_authn_frozen").Error)
 		for i, ends := range []time.Duration{time.Hour, -time.Hour} {
 			must(t, db.Exec("INSERT INTO addon_authn_invitations (id, created_at, expires_at, invited_by, organization_id, email, role) VALUES (?, ?, ?, 7, 1, ?, 2)", i+1, now, time.Now().UTC().Add(ends), fmt.Sprintf("p%d@example.com", i)).Error)
 		}
@@ -361,22 +368,23 @@ func TestCustomerAndPeople(t *testing.T) {
 			}
 		}
 
-		// Only who has a Personal organization there, and not at a price that is
-		// not known here.
+		// Every account of an organization at one, the frozen ones too, but not
+		// at a price that is not known here.
 		for id, of := range map[int64]int64{11: 1, 13: 2} {
 			must(t, db.Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (?, ?, ?, ?, 1)", id, now, of, id).Error)
 		}
-		must(t, db.Create(&model.Subscription{OrganizationID: 2, Status: model.StatusEnded}).Error)
+		must(t, db.Create(&model.Subscription{OrganizationID: 2, Status: model.StatusEnded}).Error,
+			db.Exec("INSERT INTO addon_authn_frozen (id, created_at, organization_id, user_id) VALUES (14, ?, 2, 14)", now).Error)
 		listed := func(want []int64, statuses ...model.Status) {
 			t.Helper()
 			if ids, err := r.ListAccounts(ctx, statuses, ""); err != nil || !slices.Equal(ids, want) {
 				t.Errorf("accounts at %v: %v, %v, want %v", statuses, ids, err, want)
 			}
 		}
-		listed([]int64{11, 13}, model.StatusNone, model.StatusEnded)
-		listed([]int64{13}, model.StatusEnded)
+		listed([]int64{1, 2, 3, 11, 13, 14}, model.StatusNone, model.StatusEnded)
+		listed([]int64{3, 13, 14}, model.StatusEnded)
 		// An unpaid one of the account that is asked about, and no other.
-		for account, want := range map[string][]int64{"acct_1": {13}, "acct_2": nil} {
+		for account, want := range map[string][]int64{"acct_1": {3, 13, 14}, "acct_2": nil} {
 			must(t, db.Exec("UPDATE addon_stripe_subscriptions SET status = ?, stripe_account = 'acct_1' WHERE organization_id = 2", model.StatusUnpaid).Error)
 			if ids, err := r.ListAccounts(ctx, []model.Status{model.StatusUnpaid}, account); err != nil || !slices.Equal(ids, want) {
 				t.Errorf("unpaid in %s: %v, %v", account, ids, err)
@@ -385,7 +393,7 @@ func TestCustomerAndPeople(t *testing.T) {
 		must(t, db.Exec("UPDATE addon_stripe_subscriptions SET status = ? WHERE organization_id = 2", model.StatusEnded).Error)
 		listed(nil, model.StatusFree)
 		must(t, db.Exec("UPDATE addon_stripe_subscriptions SET unknown_price = ? WHERE organization_id = 2", true).Error)
-		listed([]int64{11}, model.StatusNone, model.StatusEnded)
+		listed([]int64{1, 2, 11}, model.StatusNone, model.StatusEnded)
 	})
 }
 

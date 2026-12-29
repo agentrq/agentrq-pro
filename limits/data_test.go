@@ -5,6 +5,7 @@
 package limits
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"slices"
@@ -12,7 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"gorm.io/gorm"
+
 	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
+	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/limits/internal/model"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addon/servertest"
@@ -156,6 +160,78 @@ func TestOnlyOldFinishedTasksGo(t *testing.T) {
 			}
 			if len(after["tasks"]) != len(before["tasks"])-3 {
 				t.Errorf("%d tasks are left of %d", len(after["tasks"]), len(before["tasks"]))
+			}
+		})
+	})
+}
+
+// How long finished tasks are kept goes by the organization's plan in every
+// account of it: each person's, and that of somebody who is out of it.
+func TestEveryAccountIsKeptAsItsOrganizationIs(t *testing.T) {
+	// Ada and Cleo are in one organization, which Dan is out of, and Bob in
+	// another. Cleo's and Dan's accounts have ids of their own.
+	const cleos, dans = int64(9100), int64(9101)
+	since := time.Now().Add(-30 * 24 * time.Hour)
+	t.Cleanup(func() { limit.HavePlans(nil) })
+	limit.HavePlans(&limit.Plans{
+		Of: func(_ *gorm.DB, account int64) (limit.Plan, error) {
+			if account == bob {
+				return limit.Plan{ID: 3, Since: since}, nil
+			}
+			return limit.Plan{ID: 2, Since: since}, nil
+		},
+		All: func(context.Context) ([]limit.NamedPlan, error) { return nil, nil },
+	})
+	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
+		var tasks map[string]int64
+		t.Run("made", func(t *testing.T) {
+			s := start(t, config, true)
+			for id, name := range map[int64]string{ada: "Ada", bob: "Bob"} {
+				s.AddUser(id, name)
+				if status, body := s.Call(id, "POST", "/pano", `{"title":"Notes","markdown":"Kept."}`); status >= 300 {
+					t.Fatalf("no doc: %d %s", status, body)
+				}
+			}
+			var organization int64
+			now := time.Now()
+			must(t, s.DB().Table("addon_authn_members").Where("id = ?", ada).Select("organization_id").Scan(&organization).Error,
+				s.DB().Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (?, ?, ?, ?, 2)", cleos, now, organization, int64(7001)).Error,
+				s.DB().Exec("INSERT INTO addon_authn_frozen (id, created_at, organization_id, user_id) VALUES (?, ?, ?, ?)", dans, now, organization, int64(7002)).Error)
+			tasks = map[string]int64{}
+			for i, of := range []struct {
+				name    string
+				account int64
+			}{{"Ada", ada}, {"Cleo", cleos}, {"Dan", dans}, {"Bob", bob}} {
+				workspace, id, at := int64(9200+i), int64(9300+i), now.Add(-40*24*time.Hour)
+				s.AddWorkspace(workspace, of.account, of.name+"'s")
+				must(t, s.DB().Table("tasks").Create(map[string]any{"id": id, "user_id": of.account, "workspace_id": workspace, "title": of.name, "status": "completed", "created_at": at, "updated_at": at}).Error)
+				tasks[of.name] = id
+			}
+			// The job has been looked at, so its row is there.
+			looked(t, s, 0)
+			week := now.Add(-7 * 24 * time.Hour)
+			must(t, s.DB().Create(&[]model.Limit{
+				{ID: 1, CreatedAt: week, UpdatedAt: week, Plan: 2, Kind: "data", Value: 30},
+				{ID: 2, CreatedAt: week, UpdatedAt: week, Plan: 3, Kind: "data", Value: 365},
+			}).Error, s.DB().Model(&model.Job{}).Where("name = 'data'").Updates(map[string]any{"next_at": 0, "seen_at": now.Unix()}).Error)
+		})
+		t.Run("kept", func(t *testing.T) {
+			s := start(t, config, true)
+			left := func() (names []string) {
+				for name, id := range tasks {
+					var n int64
+					must(t, s.DB().Table("tasks").Where("id = ?", id).Count(&n).Error)
+					if n == 1 {
+						names = append(names, name)
+					}
+				}
+				slices.Sort(names)
+				return names
+			}
+			for end := time.Now().Add(20 * time.Second); !slices.Equal(left(), []string{"Bob"}); time.Sleep(50 * time.Millisecond) {
+				if time.Now().After(end) {
+					t.Fatalf("left are the tasks of %v, want Bob's alone", left())
+				}
 			}
 		})
 	})

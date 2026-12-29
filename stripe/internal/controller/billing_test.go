@@ -1392,7 +1392,7 @@ func TestWhoCanPay(t *testing.T) {
 	says("Only an admin of the organization can see and change its plan. Ask an admin of your organization.")
 	_, err := w.ClosedAccounts(ctx)
 	must(t, err)
-	says("Nothing runs until this organization has a plan, which only an admin can choose. Ask an admin of your organization.")
+	says("Your organization has no active plan. An admin can change that.")
 }
 
 // The customer has the address of whoever the page is for that can be paid, and
@@ -1591,7 +1591,7 @@ func TestRoot(t *testing.T) {
 	if _, err := w.Billing(ctx, entity.Buyer{UserID: 8, AccountID: addon.RootAccountID}); err == nil || !strings.HasPrefix(err.Error(), string(entity.ErrNotAdmin)) {
 		t.Errorf("a member of root's: %v", err)
 	}
-	w.repo.fails = "PersonalOrganization"
+	w.repo.fails = "OrganizationOf"
 	if _, err := w.Billing(ctx, root); !errors.Is(err, down) {
 		t.Error(err)
 	}

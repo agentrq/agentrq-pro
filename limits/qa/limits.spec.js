@@ -11,7 +11,7 @@ import { newServer } from '../../qa/server.js'
 
 let server
 
-const refusal = (what, n, free) => `Your organization has reached its limit of ${what} (${n}). ${free} first, or ask the admin of this server for more.`
+const refusal = (what, n, free) => `You have reached your limit of ${what} (${n}). ${free} first, or ask the admin of this server for more.`
 
 async function signedIn(browser, path) {
   const context = await browser.newContext()

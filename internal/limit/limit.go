@@ -37,7 +37,7 @@ type (
 	// it.
 	Category struct{ Title, Help string }
 
-	// Kind is a thing an organization can have only so many of.
+	// Kind is a thing each account of an organization can have only so many of.
 	Kind struct {
 		// Key is the name the limit is stored under: never renamed.
 		Key string
@@ -78,7 +78,7 @@ type (
 )
 
 // TeamsAndProjects has a kind from each of two add-ons.
-var TeamsAndProjects = Category{"Teams and projects", "The teams an organization may be in, and their projects. Lowering a limit removes nothing."}
+var TeamsAndProjects = Category{"Teams and projects", "The teams each person may be in, and the projects of those. Lowering a limit removes nothing."}
 
 var (
 	mu     sync.RWMutex
@@ -140,16 +140,30 @@ func Take(tx *gorm.DB, account int64, k Kind, others ...int64) error {
 		if err != nil {
 			return fmt.Errorf("limit: %s: %w", k.Key, err)
 		}
-		return &addon.Refusal{Status: http.StatusForbidden, Message: refusal(k, places, over, plan.ID != 0)}
+		way := "ask the admin of this server for more."
+		if plan.ID != 0 {
+			member, err := IsMember(tx, account)
+			if err != nil {
+				return fmt.Errorf("limit: %s: %w", k.Key, err)
+			}
+			if way = "get more under Settings, Billing."; member {
+				way = "ask an admin of your organization for more."
+			}
+		}
+		return &addon.Refusal{Status: http.StatusForbidden, Message: refusal(k, places, over, k.Key == Agents && plan.Extra > 0, way)}
 	}
 	return nil
 }
 
 // refusal is what the person is told: over is how many have to go before one
-// more fits, which is more than one after a limit was lowered, say. Who has a
-// plan can get another.
-func refusal(k Kind, places, over int64, hasPlan bool) string {
-	msg := fmt.Sprintf("Your organization has reached its limit of %s (%d). ", strings.ToLower(k.Label), places)
+// more fits, which is more than one after a limit was lowered, say. extras is
+// whether places were bought that the organization shares, and way how to get
+// another. It names nobody who has one.
+func refusal(k Kind, places, over int64, extras bool, way string) string {
+	msg := fmt.Sprintf("You have reached your limit of %s (%d). ", strings.ToLower(k.Label), places)
+	if extras {
+		msg += "No extra agent is free. "
+	}
 	if k.Note != "" {
 		msg += k.Note + " "
 	}
@@ -161,10 +175,7 @@ func refusal(k Kind, places, over int64, hasPlan bool) string {
 	if k.Else != "" && places > 0 {
 		msg += k.Else + ", "
 	}
-	if hasPlan {
-		return msg + "or get more under Settings, Billing."
-	}
-	return msg + "or ask the admin of this server for more."
+	return msg + "or " + way
 }
 
 type expiring struct{}

@@ -17,12 +17,13 @@ import (
 	"github.com/agentrq/agentrq-pro/limits/internal/repository"
 )
 
-// allowed is how many of kind an organization with plan can have, by rows, or
-// how many days are kept: what the plan brings, else its own limit, else the
-// system's. set is when that was set last.
+// allowed is how many of kind each account of an organization with plan can
+// have, by rows, or how many days are kept: what the plan brings, else its own
+// limit, else the system's. set is when that was set last. The agents bought on
+// top, plan.Extra, are not among them: the organization's accounts share those.
 func allowed(rows []model.Limit, plan limit.Plan, kind string) (v entity.Value, set time.Time) {
 	if kind == limit.Agents && plan.Agents > 0 {
-		return entity.Value(plan.Agents*plan.People + plan.Extra), set
+		return entity.Value(plan.Agents), set
 	}
 	at := func(plan int16) (entity.Value, time.Time) {
 		i := slices.IndexFunc(rows, func(r model.Limit) bool { return r.Plan == plan && r.Kind == kind })
@@ -40,15 +41,11 @@ func allowed(rows []model.Limit, plan limit.Plan, kind string) (v entity.Value, 
 	if of.After(set) {
 		set = of
 	}
-	if kind == limit.Agents && v >= 0 {
-		v += entity.Value(plan.Extra)
-	}
 	return max(v, entity.Unlimited), set
 }
 
-// Place is how many places of kind there are, and by how many the
-// organization of account, which has plan, is over them with what was made
-// last: r is on the
+// Place is how many places of kind account has, whose organization has plan,
+// and by how many it is over them with what was made last: r is on the
 // transaction that made it, and count how many there are in it. Who takes a
 // place in the same organization, or in that of one of others, meanwhile waits
 // until that transaction ends, on every server on the database, and then
@@ -63,13 +60,17 @@ func Place(ctx context.Context, r repository.Repository, account int64, others [
 	if most == entity.Unlimited {
 		return 0, 0, nil
 	}
-	// A limit is an organization's. Everyone gets theirs before their first
-	// request is answered, so only an account being deleted has none. Always
-	// held in the order of the accounts, or two people who share a team would
-	// each wait for the other.
-	asked := false
-	for _, a := range slices.Compact(slices.Sorted(slices.Values(append([]int64{account}, others...)))) {
-		held, err := r.HoldOrganization(ctx, a)
+	// Everyone gets an organization before their first request is answered, so
+	// only an account being deleted has none. Always held in the order of the
+	// organizations, or two people who share a team would each wait for the
+	// other.
+	of, err := r.ListMemberships(ctx, append([]int64{account}, others...))
+	if err != nil {
+		return 0, 0, err
+	}
+	var organization int64
+	for _, m := range of {
+		held, err := r.HoldOrganization(ctx, m.ID)
 		// The transaction is the server's, so it cannot be started over here.
 		if repository.WrittenMeanwhile(err) {
 			return 0, 0, fmt.Errorf("%w: %w", limit.ErrMeanwhile, err)
@@ -77,11 +78,31 @@ func Place(ctx context.Context, r repository.Repository, account int64, others [
 		if err != nil {
 			return 0, 0, err
 		}
-		asked = asked || held && a == account
+		if held && m.ID == account {
+			organization = m.OrganizationID
+		}
 	}
-	if !asked {
+	if organization == 0 {
 		return 0, 0, nil
 	}
 	n, err := count()
-	return int64(most), max(n-int64(most), 0), err
+	if err != nil {
+		return 0, 0, err
+	}
+	places = int64(most)
+	// What is beyond a person's own comes out of the agents bought on top,
+	// which whoever in the organization takes one first has. Nobody takes one
+	// meanwhile: the organization is held.
+	if kind == limit.Agents && plan.Extra > 0 && n > places {
+		each, err := r.CountSessionsOfEach(ctx, organization, model.ActiveStatuses, model.SignInKind)
+		if err != nil {
+			return 0, 0, err
+		}
+		taken := places - n // This account's own are not the others'.
+		for _, running := range each {
+			taken += max(running-int64(most), 0)
+		}
+		places += max(plan.Extra-taken, 0)
+	}
+	return places, max(n-places, 0), nil
 }

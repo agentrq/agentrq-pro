@@ -411,11 +411,18 @@ func (b *broken) SaveCustomer(ctx context.Context, s model.Subscription) (bool, 
 	return b.Repository.SaveCustomer(ctx, s)
 }
 
-func (b *broken) PersonalOrganization(ctx context.Context, userID int64) (int64, error) {
-	if err := b.fail("PersonalOrganization"); err != nil {
-		return 0, err
+func (b *broken) OrganizationOf(ctx context.Context, account int64) (organization, person int64, err error) {
+	if err := b.fail("OrganizationOf"); err != nil {
+		return 0, 0, err
 	}
-	return b.Repository.PersonalOrganization(ctx, userID)
+	return b.Repository.OrganizationOf(ctx, account)
+}
+
+func (b *broken) ListAccountsIn(ctx context.Context, organizationID int64) ([]int64, error) {
+	if err := b.fail("ListAccountsIn"); err != nil {
+		return nil, err
+	}
+	return b.Repository.ListAccountsIn(ctx, organizationID)
 }
 
 func (b *broken) CountPeople(ctx context.Context, organizationID int64) (int64, error) {

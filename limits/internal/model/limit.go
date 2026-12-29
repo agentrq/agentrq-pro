@@ -56,6 +56,10 @@ type Job struct {
 // TableName is the jobs' table.
 func (Job) TableName() string { return "addon_limits_jobs" }
 
+// Membership is what is read of who is in an organization: the account, whose
+// id is the membership's.
+type Membership struct{ ID, OrganizationID int64 }
+
 // Session is what is read of the server's sessions, an agent's on a machine.
 type Session struct {
 	UserID       int64

@@ -17,14 +17,15 @@
   (`authn.HoldOrganization`). It works on SQLite too, and for every instance on
   the database. A lock in memory would not.
 - **A thing that counts for others too holds their organizations as well**
-  (`Take`'s `others`), always in the order of the accounts and after every
-  other lock. Any other order deadlocks.
+  (`Take`'s `others`), always in the order of the organizations and after
+  every other lock. Any other order deadlocks.
 - **With REPEATABLE READ as the database's default, who waited for that row is
   asked to try again** (`limit.ErrMeanwhile`, a 409): Postgres ends their
   transaction, and it is the server's, so it cannot be started over here.
-- **Everything is counted by the account that owns it**, the one whose
-  Personal organization it is. Do not count by the members: a member's own
-  things are in their own organization.
+- **Every limit is counted per account, and each member has one.** Only the
+  extra agents are the organization's: what every account, frozen ones too, runs
+  above the plan's number is taken from them, under the organization's row. A
+  refusal never says who has them.
 - **An agent that is `away` is not counted, and comes back without a hook.**
   It waits to be started again, or its machine has been silent for half an
   hour. No page shows such an agent and nobody can stop it, and it stays for 7 days:

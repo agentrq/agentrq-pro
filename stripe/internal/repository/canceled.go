@@ -103,15 +103,26 @@ func (r *repository) CountDeletions(ctx context.Context, organizationID int64, s
 	return n, err
 }
 
+// stillDue is the row of claim, if the data of its organization is still to be
+// deleted at the time at: nobody has read it since it had readings.
+func stillDue(db *gorm.DB, claim model.Subscription, readings int64, at time.Time) *gorm.DB {
+	return canceled(db).
+		Where("addon_stripe_subscriptions.organization_id = ? AND canceled_notice_at = ? AND canceled_ended_at = ? AND ended_at = canceled_ended_at", claim.OrganizationID, claim.CanceledNoticeAt, claim.CanceledEndedAt).
+		Where("canceled_told = ? AND canceled_deletes_at <= ? AND canceled_deleting_at IS NOT NULL", model.CanceledWarned, at).
+		Where("readings = ? AND checkout_plan_id = 0 AND (payable_until IS NULL OR payable_until < ?)", readings, at)
+}
+
+func (r *repository) IsStillDue(ctx context.Context, claim model.Subscription, readings int64, at time.Time) (bool, error) {
+	var n int64
+	err := stillDue(r.conn(ctx), claim, readings, at).Count(&n).Error
+	return n == 1, err
+}
+
 func (r *repository) SaveDeleted(ctx context.Context, is, claim model.Subscription, readings int64) (bool, error) {
 	set := canceledColumns(is)
 	// A reading that is under way read the row before: it is overtaken.
 	set["readings"] = gorm.Expr("readings + 1")
-	res := canceled(r.conn(ctx)).
-		Where("addon_stripe_subscriptions.organization_id = ? AND canceled_notice_at = ? AND canceled_ended_at = ? AND ended_at = canceled_ended_at", claim.OrganizationID, claim.CanceledNoticeAt, claim.CanceledEndedAt).
-		Where("canceled_told = ? AND canceled_deletes_at <= ? AND canceled_deleting_at IS NOT NULL", model.CanceledWarned, is.UpdatedAt).
-		Where("readings = ? AND checkout_plan_id = 0 AND (payable_until IS NULL OR payable_until < ?)", readings, is.UpdatedAt).
-		UpdateColumns(set)
+	res := stillDue(r.conn(ctx), claim, readings, is.UpdatedAt).UpdateColumns(set)
 	return res.RowsAffected == 1, res.Error
 }
 

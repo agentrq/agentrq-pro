@@ -19,7 +19,6 @@ import (
 	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
 	"github.com/agentrq/agentrq-pro/stripe/internal/repository"
 	"github.com/agentrq/agentrq-pro/stripe/internal/service"
-	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
 )
 
@@ -44,7 +43,7 @@ const (
 // admin refuses whoever is no admin of the organization of the account they
 // work on.
 func (c *controller) admin(ctx context.Context, who *entity.Buyer) error {
-	id, err := c.Repository.PersonalOrganization(ctx, who.AccountID)
+	id, _, err := c.Repository.OrganizationOf(ctx, who.AccountID)
 	if err != nil {
 		return err
 	}
@@ -105,7 +104,11 @@ func (c *controller) billing(ctx context.Context, who entity.Buyer) (entity.Bill
 		// choosing a plan, and it does not count until they can.
 		out.Canceled.DeletesAt = time.Time{}
 	}
-	out.Closed = who.AccountID != addon.RootAccountID && !out.UnknownPrice && !out.Reopened && slices.Contains(closing(c.selling(plans)), out.Status) && !c.stuck(out.Subscription)
+	roots, err := isRoots(ctx, c.Repository, who.AccountID, who.OrganizationID)
+	if err != nil {
+		return entity.Billing{}, err
+	}
+	out.Closed = !roots && !out.UnknownPrice && !out.Reopened && slices.Contains(closing(c.selling(plans)), out.Status) && !c.stuck(out.Subscription)
 	if out.Closed {
 		out.Ordered = 0 // Nobody can join it, whatever is ordered.
 	}
@@ -384,7 +387,21 @@ func (c *controller) canSubscribe(ctx context.Context, organizationID int64, mad
 	case made.planID != entity.PlanNone && s.Unfinished.SubscriptionID != "":
 		return s, fmt.Errorf("%w: an unfinished subscription that stays", entity.ErrNoAnswer)
 	}
-	return s, nil
+	return s, c.beingDeleted(ctx, s)
+}
+
+// beingDeleted is ErrDeleting while a server empties the accounts of the
+// organization of s, where there are several: a plan that is paid for in
+// between would leave some of them emptied. A claim lasts no longer than later.
+func (c *controller) beingDeleted(ctx context.Context, s entity.Subscription) error {
+	if s.Canceled.DeletingAt.IsZero() || c.Now().Sub(s.Canceled.DeletingAt) >= later {
+		return nil
+	}
+	accounts, err := c.Repository.ListAccountsIn(ctx, s.OrganizationID)
+	if err == nil && len(accounts) > 1 {
+		err = entity.ErrDeleting
+	}
+	return err
 }
 
 // offer is the plan that o is for and Stripe's price for a person, which is

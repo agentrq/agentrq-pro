@@ -91,19 +91,42 @@ func (c *controller) contents(ctx context.Context, organizationID int64) (map[st
 	if err != nil {
 		return nil, err
 	}
-	account, err := c.Repository.AccountOf(ctx, organizationID)
+	accounts, err := c.accounts(ctx, organizationID)
 	if err != nil {
 		return nil, err
 	}
-	if account == 0 || account == addon.RootAccountID {
-		return nil, entity.ErrNotFound
+	var counts map[string]int64
+	for _, account := range accounts {
+		of, err := c.Contents(ctx, account)
+		if errors.Is(err, addon.ErrNotFound) {
+			continue // Deleted just now.
+		}
+		if err != nil {
+			return nil, err
+		}
+		if counts == nil {
+			counts = map[string]int64{}
+		}
+		for name, n := range of {
+			counts[name] += n
+		}
 	}
-	counts, err := c.Contents(ctx, account)
-	if errors.Is(err, addon.ErrNotFound) {
+	if counts == nil {
 		// Deleted just now: its organization goes a little later.
 		return nil, entity.ErrNotFound
 	}
-	return counts, err
+	return counts, nil
+}
+
+// accounts are those whose data goes with the organization's: every one of it,
+// the frozen ones too, the founder's last. There are none where the founder's is
+// not there, or is root's, which is never emptied.
+func (c *controller) accounts(ctx context.Context, organizationID int64) ([]int64, error) {
+	founder, err := c.Repository.AccountOf(ctx, organizationID)
+	if err != nil || founder == 0 || founder == addon.RootAccountID {
+		return nil, err
+	}
+	return c.Repository.ListAccountsIn(ctx, organizationID)
 }
 
 // hasData is whether an organization has anything that somebody made. That a
@@ -280,13 +303,14 @@ func (c *controller) tellCanceled(ctx context.Context, s entity.Subscription, cl
 // deleteData deletes the data of s, which is due, for good, if it is its turn
 // and Stripe names this very end again. That it is about to is written down
 // first, so that no other server begins, and that it did in the transaction
-// that deletes it: a server that is stopped in the middle has deleted nothing.
+// that empties the last of its accounts, the founder's: a server that is stopped
+// in the middle has that one as it was, and begins again with what is left.
 func (c *controller) deleteData(ctx context.Context, s entity.Subscription, claim model.Subscription, r *round) error {
-	account, err := c.Repository.AccountOf(ctx, s.OrganizationID)
+	accounts, err := c.accounts(ctx, s.OrganizationID)
 	if err != nil {
 		return err
 	}
-	if account == 0 || account == addon.RootAccountID {
+	if len(accounts) == 0 {
 		return c.keepCanceled(ctx, s, c.Now().Add(day), claim)
 	}
 	mine, err := c.beginDeletion(ctx, s, claim)
@@ -325,18 +349,33 @@ func (c *controller) deleteData(ctx context.Context, s entity.Subscription, clai
 	}
 	done, at := is, now
 	done.Canceled = entity.Canceled{EndedAt: is.EndedAt, Told: entity.CanceledDeleted, DeletedAt: at}
-	err = c.Empty(ctx, account, func(ctx context.Context, r repository.Repository) error {
-		// Asking Stripe took a while. Nothing is held for it: this can take
-		// long, and whoever buys a plan would wait.
-		if t, err := c.terms(ctx, r, s.OrganizationID); err != nil || !t.deletes || !t.selling {
-			return cmp.Or(err, errNotDue)
+	last := len(accounts) - 1
+	for i, account := range accounts {
+		err = c.Empty(ctx, account, func(ctx context.Context, r repository.Repository) error {
+			// Asking Stripe took a while. Nothing is held for it: this can take
+			// long, and whoever buys a plan would wait.
+			if t, err := c.terms(ctx, r, s.OrganizationID); err != nil || !t.deletes || !t.selling {
+				return cmp.Or(err, errNotDue)
+			}
+			var due bool
+			var err error
+			if i < last {
+				due, err = r.IsStillDue(ctx, claim, is.Readings, at)
+			} else {
+				due, err = r.SaveDeleted(ctx, mapper.CanceledToModel(done, time.Time{}, at), claim, is.Readings)
+			}
+			if err == nil && !due {
+				err = errNotDue
+			}
+			return err
+		})
+		if i < last && errors.Is(err, addon.ErrNotFound) {
+			continue // Deleted meanwhile.
 		}
-		saved, err := r.SaveDeleted(ctx, mapper.CanceledToModel(done, time.Time{}, at), claim, is.Readings)
-		if err == nil && !saved {
-			err = errNotDue
+		if err != nil {
+			break
 		}
-		return err
-	})
+	}
 	switch {
 	case errors.Is(err, errNotDue), errors.Is(err, addon.ErrNotFound):
 		// Read or paid just now, or the account was deleted.
@@ -344,7 +383,7 @@ func (c *controller) deleteData(ctx context.Context, s entity.Subscription, clai
 	case err != nil:
 		return errors.Join(err, c.keepCanceled(ctx, is, now.Add(later), claim))
 	}
-	audit.SuccessFromContext(ctx, AuditDelete).Int64("organization_id", s.OrganizationID).Int64("account_id", account).Time("ended_at", s.EndedAt).Msg("the data of an organization whose subscription is over was deleted")
+	audit.SuccessFromContext(ctx, AuditDelete).Int64("organization_id", s.OrganizationID).Int64("account_id", accounts[last]).Int("accounts", len(accounts)).Time("ended_at", s.EndedAt).Msg("the data of an organization whose subscription is over was deleted")
 	return nil
 }
 

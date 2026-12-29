@@ -4,9 +4,11 @@
 
 // The Stripe add-on's part of the web app: the Billing tab of the account's
 // settings, after the organization it is about, the same as a page of its own,
-// and on the admin pages its settings and the plans.
+// and on the admin pages its settings and the plans. A member who is no admin
+// has neither (member.js).
 import { adminConfig } from './adminConfig'
 import BillingPanel from './components/BillingPanel.vue'
+import { forgetMember, isMember, memberLanding } from './member'
 
 const BILLING_ICON = 'M3 10h18M7 15h2M5 6h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z'
 // Layers, one plan over the other.
@@ -27,6 +29,12 @@ export default {
   // made of the add-on's name and this id (billingPath).
   // The website links to the page: signed out, it is gone back to after the
   // sign-in, with ?period=year or month.
-  pages: [{ path: '/billing', component: () => import('./views/BillingView.vue'), meta: { resume: true } }],
-  accountSettingsTabs: [{ id: 'billing', label: 'Billing', icon: BILLING_ICON, after: 'profile', component: BillingPanel }],
+  pages: [{ path: '/billing', component: () => import('./views/BillingView.vue'), meta: { resume: true } },
+    // Where a member of an organization without a plan is sent in its place.
+    { path: '/no-plan', component: () => import('./views/NoPlanView.vue') }],
+  shell: { landing: memberLanding, forgetPerson: forgetMember },
+  // Read when the settings are opened, after the guard.
+  get accountSettingsTabs() {
+    return isMember() ? [] : [{ id: 'billing', label: 'Billing', icon: BILLING_ICON, after: 'profile', component: BillingPanel }]
+  },
 }

@@ -10,8 +10,8 @@ import (
 	"time"
 )
 
-// An export takes the account of whoever is signed in, so only the person who
-// created an organization gets its data that way, and every admin is written.
+// An export takes the account of whoever is signed in, and each person has one
+// of their own: every admin is told that each person exports their own data.
 func TestEmailsSayWhoCanExport(t *testing.T) {
 	l := letter{Organization: "Team"}
 	dated := l
@@ -20,7 +20,7 @@ func TestEmailsSayWhoCanExport(t *testing.T) {
 		"ends first": second(endsFirst(l)), "ends soon": second(endsSoon(l)), "ended": second(ended(l)),
 		"ended, with a date": second(ended(dated)), "deletes soon": second(deletesSoon(dated)),
 	} {
-		if !strings.Contains(body, "The person who created the organization can") || strings.Contains(body, "your account") {
+		if !strings.Contains(body, "Each person in it can") || strings.Contains(body, "your account") {
 			t.Errorf("%s: %s", name, body)
 		}
 	}

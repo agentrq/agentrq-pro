@@ -181,7 +181,13 @@ func TestDeletions(t *testing.T) {
 			change(&row)
 			must(t, db.Where("1 = 1").Delete(&model.Subscription{}).Error, db.Create(&row).Error)
 			claim.OrganizationID = row.OrganizationID
+			// What holds before the data of the last account goes holds before
+			// that of each other one.
+			still, serr := r.IsStillDue(ctx, claim, 5, now)
 			deleted, err := r.SaveDeleted(ctx, is, claim, 5)
+			if serr != nil || still != deleted {
+				t.Errorf("%q: still due %v, %v", why, still, serr)
+			}
 			got, _ := r.GetByOrganization(ctx, row.OrganizationID)
 			if deleted && got.Readings != 6 {
 				t.Errorf("%q: a reading from before is still saved", why)
