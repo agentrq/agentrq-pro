@@ -200,7 +200,8 @@ Somebody who is in no organization gets the page at `/no-organization` instead o
 | `POST /invitations/:id/send` | Sends it again, and answers the same |
 | `DELETE /invitations/:id` | Takes an invitation back |
 | `PUT /members/:userId` | `{role}` |
-| `DELETE /members/:userId` | Removes a member; with one's own id, leaves |
+| `DELETE /members/:userId` | Removes a member |
+| `DELETE /membership` | Leaves the organization |
 
 They work on the account the person is on. A refusal has a `reason`, such as `notAdmin` or `noSeat`, and with `noSeat` the `url` of the page with the plans. A yes that lets nobody in now is refused with `notNow`, and a change while others hold the organization with `busy`: both can be tried again.
 

@@ -400,3 +400,20 @@ func TestAnAccountInAnOrganization(t *testing.T) {
 		}
 	})
 }
+
+// An admin is one of the organization asked about, and no other.
+func TestIsAdmin(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		must(t, join(db, 31, adas, bob),
+			db.Table("addon_authn_members").Where("id = ?", 31).Update("role", 2).Error)
+		r := repo(db)
+		for _, c := range []struct {
+			user, organization int64
+			want               bool
+		}{{ada, adas, true}, {bob, adas, false}, {ada, bobs, false}} {
+			if got, err := r.IsAdmin(ctx, c.user, c.organization); got != c.want || err != nil {
+				t.Errorf("%d in %d: %v, %v", c.user, c.organization, got, err)
+			}
+		}
+	})
+}

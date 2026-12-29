@@ -48,7 +48,11 @@ export function setMemberRole(userId, role) {
   return apiCall(member(userId), 'Failed to change the role', { method: 'PUT', body: { role } })
 }
 
-/** By oneself, that is leaving. */
+/** Leaving: removing oneself, which is every member's to do. */
+export function leaveOrganization() {
+  return apiCall('/organization/membership', 'Failed to leave', { method: 'DELETE' })
+}
+
 export function removeMember(userId) {
   return apiCall(member(userId), 'Failed to remove them', { method: 'DELETE' })
 }

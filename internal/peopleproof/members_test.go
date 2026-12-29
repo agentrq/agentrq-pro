@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/agentrq/agentrq-pro/authz"
 )
 
 // memberTag is in a member's address, and lentTag in the names of what is made
@@ -101,14 +103,24 @@ func TestAColleagueIsAnsweredAsAboutNothing(t *testing.T) {
 }
 
 // What an organization keeps to its admins is refused to a member, and nothing
-// changes. They see who is in it.
+// changes; an admin is let through. They see who is in it. It holds with the
+// authorization add-on, which asks first, and without it.
 func TestAMemberIsRefusedWhatIsTheAdmins(t *testing.T) {
-	s := serve(t)
+	t.Run("with authz", func(t *testing.T) {
+		refusedToAMember(t, serve(t), func(string) string { return "you are not allowed to do this" })
+	})
+	t.Run("without authz", func(t *testing.T) {
+		refusedToAMember(t, serve(t, map[string]string{"authz": "enabled: false"}), func(why string) string { return refusals[why] })
+	})
+}
+
+func refusedToAMember(t *testing.T, s *site, says func(why string) string) {
 	founder := s.signIn(founderTag + "@example.com")
 	member, own := s.member(founder)
 	theirs := s.make(founder, founderTag)
 	s.settled(theirs, founderTag)
 	before := s.lasting(theirs)
+	admins := []request{}
 	for _, key := range s.listed() {
 		r, ok := routes[key]
 		if !ok || r.of != ofOrganization || r.member == "" {
@@ -121,8 +133,14 @@ func TestAMemberIsRefusedWhatIsTheAdmins(t *testing.T) {
 		}
 		rq, err := r.request(key, drawn(kinds, all), theirs)
 		must(t, err)
+		// A change of plan looks at how old its price is before it looks at who
+		// asks.
+		if key == "POST /api/v1/billing/change" {
+			rq.body = `{"quote":{"at":"` + time.Now().UTC().Format(time.RFC3339) + `"}}`
+		}
+		admins = append(admins, rq)
 		got := s.send(member, rq)
-		if got.status != http.StatusForbidden || !strings.Contains(strings.ToLower(got.body), refusals[r.member]) || refusals[r.member] == "" {
+		if want := says(r.member); got.status != http.StatusForbidden || want == "" || !strings.Contains(strings.ToLower(got.body), want) {
 			t.Errorf("%s: 403 expected (%s), answered %d %s", key, r.member, got.status, clip(got.body))
 		}
 	}
@@ -130,6 +148,49 @@ func TestAMemberIsRefusedWhatIsTheAdmins(t *testing.T) {
 	got := s.send(member, request{method: http.MethodGet, path: "/api/v1/organization"})
 	if got.status != http.StatusOK || !strings.Contains(got.body, founder.email) || !strings.Contains(got.body, own.email) {
 		t.Errorf("the people, to a member: %d %s", got.status, clip(got.body))
+	}
+	for _, rq := range admins {
+		if got := s.send(founder, rq); got.status == http.StatusForbidden {
+			t.Errorf("%s %s: an admin is refused, %s", rq.method, rq.path, clip(got.body))
+		}
+	}
+}
+
+// Leaving is every member's, with authz as without.
+func TestAMemberLeaves(t *testing.T) {
+	s := serve(t)
+	founder := s.signIn(founderTag + "@example.com")
+	member, _ := s.member(founder)
+	if got := s.send(member, request{method: http.MethodDelete, path: "/api/v1/organization/membership"}); got.status != http.StatusNoContent {
+		t.Fatalf("a member leaving: %d %s", got.status, clip(got.body))
+	}
+	if got := s.send(member, request{method: http.MethodGet, path: "/api/v1/workspaces"}); got.status != http.StatusForbidden {
+		t.Errorf("after leaving: %d %s", got.status, clip(got.body))
+	}
+}
+
+// The routes a member is refused are those authz keeps to admins, every one of
+// Billing among them.
+func TestTheAdminsRoutesAreInTheTable(t *testing.T) {
+	s := serve(t)
+	seen := 0
+	for _, route := range s.routes {
+		key := route.Method + " " + route.Path
+		r, ok := routes[key]
+		if !ok {
+			continue
+		}
+		if admins := authz.AdminOnly(route.Name); admins != (r.of == ofOrganization && r.member != "") {
+			t.Errorf("%s (%q): in authz's table %v, and a member is refused: %q", key, route.Name, admins, r.member)
+		} else if admins {
+			seen++
+		}
+		if strings.HasPrefix(route.Name, "billing") && !authz.AdminOnly(route.Name) {
+			t.Errorf("%s (%q): a route of Billing that is not in authz's table", key, route.Name)
+		}
+	}
+	if seen == 0 {
+		t.Error("the server has no route of the admins'")
 	}
 }
 

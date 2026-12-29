@@ -107,6 +107,7 @@ var routes = map[string]route{
 	"POST /api/v1/account/paused-tasks/start":           {body: `{"taskIds":["{pausedTask}"]}`},
 	"GET /api/v1/account/paused-work":                   list,
 	"POST /api/v1/account/paused-work/start":            {body: `{"triggerIds":["{pausedTrigger}"]}`},
+	"DELETE /api/v1/organization/membership":            {of: ofOrganization},
 	"GET /api/v1/organization-invitations":              own,
 	"POST /api/v1/organization-invitations/open":        {of: ofPerson, body: `{"token":"not-a-token-of-anybody"}`},
 	"POST /api/v1/organization-invitations/later":       own,
@@ -412,8 +413,8 @@ var routes = map[string]route{
 	"POST /api/v1/billing/portal":      {of: ofOrganization, member: "an admin's"},
 	"GET /api/v1/billing/payment":      {of: ofOrganization, same: "nothing is bought", member: "an admin's"},
 	"POST /api/v1/billing/quote":       {of: ofOrganization, body: `{}`, member: "an admin's"},
-	"POST /api/v1/billing/change":      {of: ofOrganization, body: `{}`},
-	"POST /api/v1/billing/change/undo": {of: ofOrganization},
+	"POST /api/v1/billing/change":      {of: ofOrganization, body: `{}`, member: "an admin's"},
+	"POST /api/v1/billing/change/undo": {of: ofOrganization, body: `{}`, member: "an admin's"},
 
 	// The operator's.
 	"DELETE /admin/v1/addons/limits/defaults/:kind":            {of: ofOperator, ids: "=1"},

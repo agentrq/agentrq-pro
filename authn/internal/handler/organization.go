@@ -49,6 +49,7 @@ const (
 	invitationList   = "organization_invitation:list"
 	invitationDelete = "organization_invitation:delete"
 	memberDelete     = "organization_member:delete"
+	membershipDelete = "organization_membership:delete"
 
 	// Those of the invitations to the person.
 	invitedList    = "invited:list"
@@ -67,7 +68,7 @@ func AnswerRoutes() []string {
 // RemovalRoutes are the names of the routes by which people go: to leave, to
 // be removed, and to see and take back who is invited.
 func RemovalRoutes() []string {
-	return []string{memberDelete, invitationList, invitationDelete}
+	return []string{memberDelete, membershipDelete, invitationList, invitationDelete}
 }
 
 // noOrganizationPage is the web app's page for somebody in no organization.
@@ -99,6 +100,9 @@ func OrganizationRoutes(p OrganizationParams) func(r fiber.Router) {
 		r.Post("/organization/invitations/:id/send", p.sendAgain).Name("organization_invitation:send")
 		r.Put("/organization/members/:userId", p.setRole).Name("organization_member:update")
 		r.Delete("/organization/members/:userId", p.remove).Name(memberDelete)
+		// Leaving has a route of its own: it is every member's, and removing
+		// somebody is an admin's.
+		r.Delete("/organization/membership", p.leave).Name(membershipDelete)
 
 		r.Get("/organization-invitations", p.invitedTo).Name(invitedList)
 		r.Post("/organization-invitations/open", p.openInvitation).Name(invitedOpen)
@@ -242,6 +246,16 @@ func (p OrganizationParams) remove(c fiber.Ctx) error {
 	defer cancel()
 	if err := p.Members.Remove(ctx, p.acting(c), monoflake.IDFromBase62(c.Params("userId")).Int64()); err != nil {
 		return failed(c, err, "a member could not be removed")
+	}
+	return c.SendStatus(fiber.StatusNoContent)
+}
+
+func (p OrganizationParams) leave(c fiber.Ctx) error {
+	ctx, cancel := p.Request(c)
+	defer cancel()
+	by := p.acting(c)
+	if err := p.Members.Remove(ctx, by, by.PersonID); err != nil {
+		return failed(c, err, "a member could not leave")
 	}
 	return c.SendStatus(fiber.StatusNoContent)
 }

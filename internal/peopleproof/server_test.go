@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -136,7 +137,7 @@ oauth2Providers:
 
 // serve starts the server, on SQLite, or with PEOPLEPROOF_POSTGRES set on a
 // database of its own on the Postgres of AGENTRQ_TEST_POSTGRES_DSN.
-func serve(t *testing.T) *site {
+func serve(t *testing.T, blocks ...map[string]string) *site {
 	t.Helper()
 	s := &site{t: t, idp: &provider{}, mates: map[int64]*person{}}
 	nothing := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -144,10 +145,14 @@ func serve(t *testing.T) *site {
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = io.WriteString(w, `{"error":{"type":"invalid_request_error","code":"resource_missing"}}`)
 	})
+	config := map[string]string{"license": "{edition: polyform-noncommercial, key: " + licenseKey(t) + "}", "auth": providers, "authn": "{enabled: true, invitePeople: true}", "projects": "maxCreatesPerMinute: 0",
+		"teams": "{maxInvitesPerDay: 100000, maxInvitesPerUserPerDay: 100000}", "hooks": "allowUserHooks: true"}
+	for _, b := range blocks {
+		maps.Copy(config, b)
+	}
 	s.Server = servertest.Start(t, servertest.Options{
 		AddOns: append(addOns(t), lister(s)),
-		Config: map[string]string{"license": "{edition: polyform-noncommercial, key: " + licenseKey(t) + "}", "auth": providers, "authn": "{enabled: true, invitePeople: true}", "projects": "maxCreatesPerMinute: 0",
-			"teams": "{maxInvitesPerDay: 100000, maxInvitesPerUserPerDay: 100000}", "hooks": "allowUserHooks: true"},
+		Config: config,
 		Hosts: map[string]http.Handler{"idp.example": s.idp, "api.stripe.com": nothing, "hooks.example": nothing,
 			"cdn.agentclientprotocol.com": nothing},
 		Postgres: os.Getenv("PEOPLEPROOF_POSTGRES") != "",

@@ -128,7 +128,7 @@ import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts'
 import { ERROR, HELP, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON, fieldClass } from '../../../agentrq/frontend/src/utils/formStyles'
 import { closedAccount } from '../../../agentrq/frontend/src/utils/closedAccount'
 import { goToAccount } from '../account'
-import { fetchOrganization, inviteMember, removeMember, renameOrganization, sendInvitationAgain, setMemberRole, takeBackInvitation } from '../api'
+import { fetchOrganization, inviteMember, leaveOrganization, removeMember, renameOrganization, sendInvitationAgain, setMemberRole, takeBackInvitation } from '../api'
 import { dayOf, expiresIn, named, orderSays, personName, sentence, waitSays } from '../words'
 
 const props = defineProps({
@@ -284,7 +284,7 @@ async function confirmed() {
   const { kind, member } = asking.value
   asking.value = null
   if (kind === 'demote') await change(() => setMemberRole(member.userId, 'member'))
-  else if (await change(() => removeMember(member.userId), { leaves: kind === 'leave' }) && kind === 'leave') return goToAccount('')
+  else if (await change(() => (kind === 'leave' ? leaveOrganization() : removeMember(member.userId)), { leaves: kind === 'leave' }) && kind === 'leave') return goToAccount('')
   await close()
 }
 

@@ -27,6 +27,12 @@ An object is a workspace, a machine, a Pano doc, a skill of an account, an event
 - **What people share in [Teams](../teams/README.md) goes on working**, by Teams' own rules.
 - **When the check cannot be made**, as when the database does not answer, the request is refused with status 503 and can be tried again.
 
+## What only an admin may do
+
+On these routes the check is whether the person is an admin of the organization: [Billing](../stripe/README.md), inviting and the invitations, changing a role, removing somebody, and renaming or deleting the organization. Anyone else is answered `403`. The list of people and leaving are every member's.
+
+The sign-in and billing add-ons refuse a member there by themselves, so this holds with Authorization off too.
+
 ## At a start
 
 The first start gives every object its owner's organization, all in one transaction, and counts them. After that each new object gets its organization as it is made, also while the add-on is off or not licensed.

@@ -238,6 +238,7 @@ func TestMembersRoutes(t *testing.T) {
 		{http.MethodPut, member, `{"role":"member"}`, http.StatusNoContent, "", "role {8 7} 9 member"},
 		{http.MethodPut, "/organization", `{"name":"Acme"}`, http.StatusNoContent, "", "rename {8 7} Acme"},
 		{http.MethodDelete, member, "", http.StatusNoContent, "", "remove {8 7} 9"},
+		{http.MethodDelete, "/organization/membership", "", http.StatusNoContent, "", "remove {8 7} 8"},
 	}
 	for _, r := range routes {
 		if status, body, asked := answered(t, nil, r.method, r.path, r.payload); status != r.status || body != r.body || !slices.Equal(asked, []string{r.asked}) {
@@ -291,7 +292,7 @@ func TestRemovalRoutes(t *testing.T) {
 		}
 	}
 	slices.Sort(found)
-	want := []string{"DELETE /organization/invitations/:id", "DELETE /organization/members/:userId", "GET /organization/invitations"}
+	want := []string{"DELETE /organization/invitations/:id", "DELETE /organization/members/:userId", "DELETE /organization/membership", "GET /organization/invitations"}
 	if !slices.Equal(found, want) {
 		t.Errorf("%q, want %q", found, want)
 	}

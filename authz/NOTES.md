@@ -8,10 +8,12 @@
   tests of what the add-on does with a database are at the top folder.
 - **`addon_authz_relations` names organizations, never accounts**, so nothing
   moves when an account's id does.
+- **The admins' routes are one table**, `internal/controller/admin.go`. A new
+  `billing…` route goes there, or a test fails.
 - **Being in the object's organization is not enough**: the object is of an
   account of the person's, or it is refused. With a colleague let through, a
   route that reads its body before it looks for the object tells them which
-  ids there are. No role is looked at.
+  ids there are. A role is looked at only on the admins' routes.
 - **The owner of an object is an account, and its organization the membership
   whose id that is** (`authn.Memberships`), never one of the person's: a person
   has an account in each organization they are in. By the person instead, a
