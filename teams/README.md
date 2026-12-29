@@ -60,6 +60,20 @@ were the only member of is deleted, with its skills, projects and activity.
 While Teams is off, the files of such a team's skills stay in storage until
 the server next starts with Teams on.
 
+### Moving an account to another server
+
+The export of an account holds the teams the person is in, their team
+workspaces, and which of the person's own workspaces and Pano docs are shared
+with them. An import makes the teams on the new server with that person as the
+only member. The check before it says what to do again by hand:
+
+- invite the other members (the file has how many they are, and not who),
+- add the skills of the team workspaces, and set up their Git Sync.
+
+If two members of a team both import, there are two teams after it: let one
+bring the team in and invite the others. Teams past a limit of the new server
+are left out and named, the newest first.
+
 ### Upgrading a server that already has teams
 
 Until v0.27.19 Teams were part of AgentRQ itself and always on. The first

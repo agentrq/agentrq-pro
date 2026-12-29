@@ -29,11 +29,13 @@ func TestEveryAccountColumnMoves(t *testing.T) {
 			"addon_teams_management_activities.target_user_id",
 			"addon_teams_memory_exclusions.user_id",
 			"addon_teams_memory_exclusions.excluded_user_id",
+			"addon_teams_imported_teams.user_id",
 		},
 		Unique: []string{
 			"addon_teams_members.user_id",
 			"addon_teams_memory_exclusions.user_id",
 			"addon_teams_memory_exclusions.excluded_user_id",
+			"addon_teams_imported_teams.user_id",
 		},
 		Others: map[string]string{
 			"addon_teams_workspace_git_syncs.id":                    "its own id",
@@ -98,6 +100,8 @@ func TestEveryAccountColumnMoves(t *testing.T) {
 			"addon_teams_memory_exclusions.workspace_id":            "a workspace",
 			"addon_teams_starts.id":                                 "always 1",
 			"addon_teams_deleted_files.storage_id":                  "a key by team workspace and skill",
+			"addon_teams_imported_teams.file_team_id":               "a team of another server's",
+			"addon_teams_imported_teams.team_id":                    "a team",
 		},
 	}) {
 		t.Error(problem)
