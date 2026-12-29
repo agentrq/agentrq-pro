@@ -35,6 +35,8 @@ type Subscription struct {
 	BeganAt, EndedAt time.Time
 	// Over is whether it can never run again.
 	Over bool
+	// Refused is one that was cancelled here as never to have been.
+	Refused bool
 	// PaidUntil is when the next payment is due, or the trial ends, PaidFrom
 	// when that period or the trial began, and EndsAt when it ends because
 	// somebody cancelled it; zero for never.

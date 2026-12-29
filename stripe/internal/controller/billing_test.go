@@ -982,7 +982,8 @@ func TestOneTrialForAPerson(t *testing.T) {
 		t.Errorf("trials of %v", trials)
 	}
 	who := again(t, w)
-	if b, err := w.Billing(ctx, who); err != nil || b.TrialUsed {
+	w.at = now.Add(open + time.Second)
+	if b, err := w.Billing(ctx, who); err != nil || b.TrialUsed || b.TrialElsewhere {
 		t.Errorf("no trial is offered: %+v, %v", b, err)
 	}
 	// It is of who made the page that was paid, not of who made the next one.
