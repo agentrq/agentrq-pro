@@ -255,14 +255,19 @@ func TestUnsubscribed(t *testing.T) {
 	must(t, w.db.Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (7, ?, 1, 7, 1)", now).Error)
 	wants := func(what string, account int64, want bool) {
 		t.Helper()
-		if got, err := Unsubscribed(ctx, w.repo, w.Terms, account); err != nil || got != want {
+		if got, err := Unsubscribed(ctx, w.repo, w.Terms, "acct", account); err != nil || got != want {
 			t.Errorf("%s: %v, %v", what, got, err)
 		}
 	}
 	wants("nothing is for sale", 7, false)
 	must(t, w.change(t, entity.PlanPro, onSale))
 	wants("an account of no organization", 8, false)
-	wants("no row", 7, true)
+	wants("no admin has decided on it", 7, false)
+	stands := func(row model.Subscription) {
+		t.Helper()
+		row.OrganizationID, row.CreatedAt, row.UpdatedAt = 1, now, now
+		must(t, w.db.Where("organization_id = 1").Delete(&model.Subscription{}).Error, w.db.Create(&row).Error)
+	}
 	for what, c := range map[string]struct {
 		status model.Status
 		want   bool
@@ -270,13 +275,19 @@ func TestUnsubscribed(t *testing.T) {
 		"never subscribed": {model.StatusNone, true}, "trial": {model.StatusTrial, false}, "active": {model.StatusActive, false}, "past due": {model.StatusPastDue, false},
 		"given": {model.StatusFree, false}, "unpaid": {model.StatusUnpaid, true}, "ended": {model.StatusEnded, true}, "given no more": {model.StatusFreeEnded, true},
 	} {
-		must(t, w.db.Where("organization_id = 1").Delete(&model.Subscription{}).Error,
-			w.db.Create(&model.Subscription{OrganizationID: 1, CreatedAt: now, UpdatedAt: now, Status: c.status}).Error)
+		stands(model.Subscription{Status: c.status, StripeAccount: "acct"})
 		wants(what, 7, c.want)
 	}
+	// Billing sells these nothing.
+	stands(model.Subscription{Status: model.StatusNone, UnknownPrice: true})
+	wants("paid at a price unknown here", 7, false)
+	stands(model.Subscription{Status: model.StatusUnpaid, StripeAccount: "another"})
+	wants("unpaid in another account of Stripe's", 7, false)
+	stands(model.Subscription{Status: model.StatusEnded, StripeAccount: "another"})
+	wants("ended in another account", 7, true)
 	for _, call := range []string{"OrganizationOf", "ListPlans", "GetByOrganization"} {
 		w.repo.fails = call
-		if got, err := Unsubscribed(ctx, w.repo, w.Terms, 7); got || !errors.Is(err, down) {
+		if got, err := Unsubscribed(ctx, w.repo, w.Terms, "acct", 7); got || !errors.Is(err, down) {
 			t.Errorf("%s: %v, %v", call, got, err)
 		}
 	}

@@ -62,7 +62,7 @@ func TestOneOrganizationWithoutASubscription(t *testing.T) {
 		stands := func(account int64, status model.Status) {
 			t.Helper()
 			must(t, s.DB().Table("addon_stripe_subscriptions").Where("organization_id = ?", organizationOf(account)).
-				Updates(map[string]any{"status": status, "plan_id": 2, "seats": 1, "synced_at": time.Now().UTC()}).Error)
+				Updates(map[string]any{"status": status, "plan_id": 2, "seats": 1, "synced_at": time.Now().UTC(), "stripe_account": stripetest.Account + " sandbox", "unknown_price": false}).Error)
 		}
 		create := func(name string) (int, string) {
 			return s.Call(ada, http.MethodPost, "/organization", `{"name":"`+name+`"}`)
@@ -131,10 +131,12 @@ func TestOneOrganizationWithoutASubscription(t *testing.T) {
 				mayNot(what, "Personal", ada)
 			}
 		}
-		// One that was never heard of here has none either.
+		// One no admin has decided on can't subscribe: it is not asked to.
 		stands(ada, model.StatusActive)
 		must(t, s.DB().Exec("DELETE FROM addon_stripe_subscriptions WHERE organization_id = ?", organizationOf(acme)).Error)
-		mayNot("no row", "Acme", acme)
+		may("no admin has decided on it")
+		must(t, organizationMade(s.DB(), organizationOf(acme)))
+		mayNot("made anew", "Acme", acme)
 
 		// Bob is in Ada's, which has none: it is not his.
 		must(t, s.DB().Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (3, ?, ?, ?, 2)", time.Now().UTC(), organizationOf(acme), bob).Error)

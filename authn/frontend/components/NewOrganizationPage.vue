@@ -130,8 +130,8 @@ async function create() {
     return await goToAccount(accountId)
   } catch (err) {
     if (err.status === 403) return goToAccount('')
-    // Refused for what changed meanwhile, as in another tab: shown anew.
-    if (err.status === 409) await load()
+    // One without a subscription was made meanwhile, as in another tab.
+    if (err.reason === 'unsubscribed') await load()
     problem.value = sentence(err.message)
   }
   busy.value = false

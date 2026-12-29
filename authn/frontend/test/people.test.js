@@ -568,10 +568,13 @@ describe('going to an account', () => {
     await goToAccount('90', { switchers: { x: async () => ({ switchAccount }) }, location: at, page: '/billing' })
     expect(switchAccount).toHaveBeenCalledWith('90', expect.anything())
     expect(at.assign.mock.calls).toEqual([['/billing']])
-    // Without the app's switch, the page is gone to all the same.
-    at.assign.mockClear()
-    await goToAccount('90', { switchers: {}, location: at, page: '/billing' })
-    expect(at.assign.mock.calls).toEqual([['/billing']])
+    // Not switched, that page would be the last account's: the start instead.
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    for (const switchers of [{ x: async () => ({ switchAccount: async () => { throw new Error('away') } }) }, {}]) {
+      at.assign.mockClear()
+      await goToAccount('90', { switchers, location: at, page: '/billing' })
+      expect(at.assign.mock.calls).toEqual([['/']])
+    }
   })
 
   const location = () => ({ assign: vi.fn() })

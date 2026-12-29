@@ -185,6 +185,14 @@ func (l lateOwn) GetPersonalID(ctx context.Context, userID int64) (int64, error)
 	return l.Repository.GetPersonalID(ctx, userID)
 }
 
+// Making their Personal one anew counts theirs too, after holding writes.
+func TestEveryStepOfAPersonalOneAnewCanFail(t *testing.T) {
+	ctx := context.Background()
+	w, o := ownTown(t)
+	delete(w.members, ada)
+	w.failing(t, func() error { _, _, err := o.Create(ctx, ada, ""); return err }, "HoldWrites", "ListOwn")
+}
+
 // Whoever asked for a name gets an organization of that name, though their own
 // was made meanwhile.
 func TestAnotherRequestMadeTheirOwn(t *testing.T) {

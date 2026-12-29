@@ -147,9 +147,12 @@ func PlanOf(ctx context.Context, r repository.Repository, terms entity.Terms, ac
 }
 
 // Unsubscribed is whether account's organization has no plan while one can be
-// bought, as r sees it: none that runs, a payment that Stripe still tries
-// included, and none an admin gave it. terms are as PlanOf's.
-func Unsubscribed(ctx context.Context, r repository.Repository, terms entity.Terms, account int64) (bool, error) {
+// bought for it, as r sees it: none that runs, a payment that Stripe still tries
+// included, and none an admin gave it. terms are as PlanOf's, and stripeAccount
+// is the account of Stripe's there is now. It is never so of one that Billing
+// sells nothing to, as there would be no way out: one no admin has decided on,
+// one paid at a price unknown here, or one unpaid in another account (stuck).
+func Unsubscribed(ctx context.Context, r repository.Repository, terms entity.Terms, stripeAccount string, account int64) (bool, error) {
 	organization, _, err := r.OrganizationOf(ctx, account)
 	if err != nil || organization == 0 {
 		return false, err
@@ -160,13 +163,14 @@ func Unsubscribed(ctx context.Context, r repository.Repository, terms entity.Ter
 	}
 	row, err := r.GetByOrganization(ctx, organization)
 	if errors.Is(err, repository.ErrNotFound) {
-		return true, nil
+		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
 	s := mapper.SubscriptionToEntity(row)
-	return s.Status != entity.StatusFree && !runs(s.Status), nil
+	stuck := s.Status == entity.StatusUnpaid && s.StripeAccount != stripeAccount
+	return s.Status != entity.StatusFree && !runs(s.Status) && !s.UnknownPrice && !stuck, nil
 }
 
 // IsMember is whether whoever's account this is is in an organization and no

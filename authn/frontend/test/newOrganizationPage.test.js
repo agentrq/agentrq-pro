@@ -28,7 +28,7 @@ describe('creating an organization', () => {
   beforeEach(() => {
     bundle = bundledAddOns()
     setRegisteredAddOns([{ name: 'paid', newOrganizationNote: 'It costs a plan.' }, { name: 'quiet' }])
-    state = { user: PAT, accounts: [fay], canCreate: true, unsubscribed: undefined, refused: null, made: 0, asked: [], broken: {} }
+    state = { user: PAT, accounts: [fay], canCreate: true, unsubscribed: undefined, refused: null, reason: undefined, made: 0, asked: [], broken: {} }
     vi.stubGlobal('fetch', vi.fn(async (url, init) => {
       const res = (status, body) => ({ ok: status < 300, status, headers: new Headers(), json: async () => body })
       // Signed out, there is nothing to renew either.
@@ -38,7 +38,7 @@ describe('creating an organization', () => {
       if (url.endsWith('/auth/user')) return state.user ? res(200, state.user) : res(401, {})
       if (url.endsWith('/organizations')) return res(200, { accounts: state.accounts, canCreate: state.canCreate, unsubscribed: state.unsubscribed })
       if (url.endsWith('/organization') && init?.method === 'POST') {
-        if (state.refused) return res(409, { error: { message: state.refused } })
+        if (state.refused) return res(409, { error: { message: state.refused, reason: state.reason } })
         state.made++
         const headers = new Headers(init.headers)
         state.asked.push([headers.get('Content-Type'), headers.get('X-Requested-With'), init.body])
@@ -144,11 +144,21 @@ describe('creating an organization', () => {
   it('shows it when the server refuses for one that was made meanwhile', async () => {
     await opened()
     state.refused = 'your organization "Acme" has no subscription: subscribe for it, or delete it, before you create another'
+    state.reason = 'unsubscribed'
     state.canCreate = false
     state.unsubscribed = ACME
     await press('Create organization')
     expect(sentence()).toBe('You can create another organization once “Acme” has a subscription.')
     expect(state.made).toBe(0)
+  })
+
+  it('says it on the form when the tenth was made meanwhile', async () => {
+    await opened()
+    state.refused = 'you have 10 organizations of your own, the most one user may have: delete one to create another'
+    state.canCreate = false
+    await press('Create organization')
+    expect(said(page.querySelector('[role="alert"]'))).toContain('You have 10 organizations of your own')
+    expect(assign).not.toHaveBeenCalled()
   })
 
   it('says why the server refused, and can be tried again', async () => {

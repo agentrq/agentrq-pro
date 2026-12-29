@@ -270,7 +270,14 @@ func (o *organizations) Create(ctx context.Context, personID int64, typed string
 	case errors.Is(err, repository.ErrNotFound):
 		var created bool
 		// One whose Personal organization is gone may have others.
-		_, created, err = o.create(ctx, personID, name, func(tx repository.Repository) error { return mayOwn(ctx, tx, personID) })
+		_, created, err = o.create(ctx, personID, name, func(tx repository.Repository) error {
+			// Before the count: SQLite refuses a write after a read that another
+			// write has overtaken.
+			if err := tx.HoldWrites(ctx); err != nil {
+				return err
+			}
+			return mayOwn(ctx, tx, personID)
+		})
 		// Another request made their own meanwhile: this one is another then.
 		if err == nil && !created && name != "" {
 			accountID, err = o.found(ctx, personID, name)
