@@ -167,16 +167,17 @@ Everyone has an organization of their own, named **Personal**, and is its admin.
 **Who is removed or leaves finds it closed.** Their next request is refused, what they have open closes within a minute, and nothing runs in it. Nothing in it is deleted: invited again and joined, they have it all back. Public links they created keep working. A person's own account is never closed by this. With [Teams](../teams/README.md), the closed account leaves every team that others are in and its open invitations are withdrawn, so nobody reads anything of it there; joining again does not put it back in those teams.
 
 - `GET /api/v1/organization` answers the organization of the account the person works on, their own unless they switched. It says whether people can be invited (`invitePeople`), how many are joined or invited (`people`) and how many of them are invited (`invited`), how many seats there are (`seats`, 0 for no limit), for how many an order is open that is not paid yet (`ordered`), with the page that has more (`plansUrl`), since when each member is in (`joinedAt`), and whether it still has no name of its own (`unnamed`).
-- `GET /api/v1/organizations` lists their accounts, as `{accounts: [{accountId, name, role}], canCreate}`, their Personal one first. Another person's organization goes by that person's name while it is still called Personal.
+- `GET /api/v1/organizations` lists their accounts, as `{accounts: [{accountId, name, role}], canCreate, unsubscribed}`, their Personal one first. `unsubscribed` is `{accountId, name, url}` of an organization of theirs without a subscription when that is why they cannot make one, and absent otherwise. Another person's organization goes by that person's name while it is still called Personal.
 - `POST /api/v1/organization` with `{name}` makes an organization, and answers it with the person's `accountId` in it. With no name it makes their own where they have none, and answers that.
 
 ### More than one organization
 
-With `authn.invitePeople` on, the profile menu has **Create organization** for everybody, below their organizations. It asks for a name, by the rules for a name below, and the person is the new one's admin and moves to it.
+With `authn.invitePeople` on, the profile menu has **Create organization** below the user's organizations, for whoever may make one. It asks for a name, by the rules for a name below, and the user is the new one's admin and moves to it.
 
 - **It starts empty**, with an account of its own for the founder, as every member has: nothing of one organization is seen from another. Inviting, roles, seats, limits, the plan and the bill are its own. The free trial stays once for each user.
 - **The Personal one stays what it is.** Only its account holds what the person made before.
 - **A user has at most 10** of their own, the Personal one among them. Deleted ones do not count.
+- **While plans are on sale, at most one of their own is without a subscription.** A subscription that runs, a trial, a payment that is late but still tried, and a plan an admin of the server gave count as one; never subscribed, unpaid and ended do not. Until it has one or is deleted, **Create organization** is not in the menu, and the page at its address names that organization and leads to its Billing. Those there are stay. Organizations they were invited to are not theirs. With no plans on sale nothing changes.
 - **Somebody with none**, having deleted theirs or only ever joined others', makes theirs the same way, whether people can be invited or not.
 - **Root has one**, as root works on its own account alone.
 - **The export** on the Profile tab is of the organization the person is working on.

@@ -39,6 +39,17 @@ const (
 	ErrRootOne err = "root works on its own account alone, so it has one organization"
 )
 
+// Unsubscribed is another organization for somebody who has one without a
+// plan, while one can be bought.
+type Unsubscribed struct {
+	AccountID int64
+	Name      string
+}
+
+func (u Unsubscribed) Error() string {
+	return fmt.Sprintf("your organization %q has no subscription: subscribe for it, or delete it, before you create another", u.Name)
+}
+
 // ErrTooManyOwn is one more organization for somebody who has as many as a
 // person may.
 var ErrTooManyOwn = err(fmt.Sprintf("you have %d organizations of your own, the most one user may have: delete one to create another", entity.MaxOwn))
@@ -82,9 +93,10 @@ type (
 		// none. With one it is that too for whoever has none, and else another
 		// beside it: ErrName, ErrInvitingOff, ErrRootOne or ErrTooManyOwn.
 		Create(ctx context.Context, personID int64, name string) (accountID int64, org entity.Organization, err error)
-		// CanCreate is whether a person may make one now. IDOf is asked before
+		// CanCreate is whether a person may make one now, and when one of theirs
+		// without a plan is why not, that one. IDOf is asked before
 		// it, which makes their own when one is due.
-		CanCreate(ctx context.Context, personID int64) (bool, error)
+		CanCreate(ctx context.Context, personID int64) (bool, entity.Workplace, error)
 		// StartsIn is the account a person starts on as they sign in: their
 		// own if it can work, else the first they joined that can.
 		StartsIn(ctx context.Context, personID int64) (accountID int64, err error)
@@ -257,7 +269,8 @@ func (o *organizations) Create(ctx context.Context, personID int64, typed string
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
 		var created bool
-		_, created, err = o.create(ctx, personID, name, func(repository.Repository) error { return nil })
+		// One whose Personal organization is gone may have others.
+		_, created, err = o.create(ctx, personID, name, func(tx repository.Repository) error { return mayOwn(ctx, tx, personID) })
 		// Another request made their own meanwhile: this one is another then.
 		if err == nil && !created && name != "" {
 			accountID, err = o.found(ctx, personID, name)
@@ -309,12 +322,8 @@ func (o *organizations) found(ctx context.Context, personID int64, name string) 
 		if accounts == 0 {
 			return ErrNoAccount
 		}
-		all, err := tx.ListOwn(ctx, personID)
-		if err != nil {
+		if err := mayOwn(ctx, tx, personID); err != nil {
 			return err
-		}
-		if n := slices.DeleteFunc(all, func(o model.Own) bool { return o.Deleted }); len(n) >= entity.MaxOwn {
-			return ErrTooManyOwn
 		}
 		if _, err := tx.CreateMember(ctx, row.Member); err != nil {
 			return err
@@ -331,13 +340,49 @@ func (o *organizations) found(ctx context.Context, personID int64, name string) 
 	return accountID, nil
 }
 
-func (o *organizations) CanCreate(ctx context.Context, personID int64) (bool, error) {
-	// Their own they can always make.
-	none, err := o.Repository.HasNone(ctx, personID)
-	if err != nil || none {
-		return none, err
+// mayOwn is nil when the person may make one organization of their own more:
+// ErrTooManyOwn or Unsubscribed when not. In a transaction that holds them, of
+// two who ask at once the second sees what the first made.
+func mayOwn(ctx context.Context, r repository.Repository, personID int64) error {
+	all, err := r.ListOwn(ctx, personID)
+	if err != nil {
+		return err
 	}
-	return o.Inviting && personID != addon.RootAccountID, nil
+	own := slices.DeleteFunc(all, func(o model.Own) bool { return o.Deleted })
+	if len(own) >= entity.MaxOwn {
+		return ErrTooManyOwn
+	}
+	for _, o := range own {
+		none, err := r.IsUnsubscribed(ctx, o.AccountID)
+		if err != nil {
+			return err
+		}
+		if none {
+			org, err := r.GetOrganization(ctx, o.OrganizationID)
+			if err != nil {
+				return err
+			}
+			return Unsubscribed{AccountID: o.AccountID, Name: org.Name}
+		}
+	}
+	return nil
+}
+
+func (o *organizations) CanCreate(ctx context.Context, personID int64) (bool, entity.Workplace, error) {
+	// Their own they can always make, inviting or not.
+	none, err := o.Repository.HasNone(ctx, personID)
+	if err != nil || !none && (!o.Inviting || personID == addon.RootAccountID) {
+		return false, entity.Workplace{}, err
+	}
+	err = mayOwn(ctx, o.Repository, personID)
+	var without Unsubscribed
+	switch {
+	case errors.As(err, &without):
+		return false, entity.Workplace{AccountID: without.AccountID, Name: without.Name}, nil
+	case errors.Is(err, ErrTooManyOwn):
+		return false, entity.Workplace{}, nil
+	}
+	return err == nil, entity.Workplace{}, err
 }
 
 func (o *organizations) StartsIn(ctx context.Context, personID int64) (int64, error) {

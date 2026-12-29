@@ -19,6 +19,15 @@
         </div>
       </template>
 
+      <template v-else-if="view === 'unsubscribed'">
+        <h1 :class="TITLE">Create an organization</h1>
+        <p data-test="new-organization-unsubscribed" :class="[TEXT, 'break-words']">{{ without.sentence }}</p>
+        <div class="grid gap-2 sm:flex">
+          <button type="button" :class="PRIMARY_BUTTON" @click="toBilling">Go to its Billing</button>
+          <button type="button" :class="SECONDARY_BUTTON" @click="toApp">Cancel</button>
+        </div>
+      </template>
+
       <form v-else class="space-y-5" @submit.prevent="create">
         <div class="space-y-2">
           <h1 :class="TITLE">Create an organization</h1>
@@ -66,7 +75,10 @@ const note = useAddOnSentences('newOrganizationNote', user)
 const busy = ref(false)
 const name = ref('')
 const problem = ref('')
+const without = ref(null)
 const { read, waiting } = useServerWait()
+
+const toBilling = () => goToAccount(without.value.accountId, { page: without.value.url })
 
 // Who is signed in now, asked anew.
 function ask() {
@@ -80,7 +92,16 @@ async function load() {
     const who = await read(ask)
     if (!who) return toSignIn()
     // In no organization at all, the app has a page of its own for them.
-    if (who.noAccount || !(await read(() => fetchWorkplaces())).canCreate) return toApp()
+    if (who.noAccount) return toApp()
+    const { accounts, canCreate, unsubscribed } = await read(() => fetchWorkplaces())
+    if (unsubscribed) {
+      // Deleting it is a way out too, for who is in another as well.
+      const out = accounts.length > 1 ? 'has a subscription or is deleted' : 'has a subscription'
+      without.value = { ...unsubscribed, sentence: `You can create another organization once “${unsubscribed.name}” ${out}.` }
+      view.value = 'unsubscribed'
+      return
+    }
+    if (!canCreate) return toApp()
     user.value = who
     view.value = 'confirm'
   } catch (err) {
@@ -109,6 +130,8 @@ async function create() {
     return await goToAccount(accountId)
   } catch (err) {
     if (err.status === 403) return goToAccount('')
+    // Refused for what changed meanwhile, as in another tab: shown anew.
+    if (err.status === 409) await load()
     problem.value = sentence(err.message)
   }
   busy.value = false

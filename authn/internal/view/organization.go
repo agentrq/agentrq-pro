@@ -85,6 +85,17 @@ type WorkplacesResponse struct {
 	Accounts []Workplace `json:"accounts"`
 	// CanCreate is whether the person may make an organization.
 	CanCreate bool `json:"canCreate"`
+	// Unsubscribed is the organization of theirs without a subscription that
+	// keeps them from making another; absent when none does.
+	Unsubscribed *Unsubscribed `json:"unsubscribed,omitempty"`
+}
+
+// Unsubscribed is an organization of the person's own without a subscription,
+// and where it gets one.
+type Unsubscribed struct {
+	AccountID string `json:"accountId"`
+	Name      string `json:"name"`
+	URL       string `json:"url"`
 }
 
 // ErrorResponse is a refused request's body, as the server's own routes

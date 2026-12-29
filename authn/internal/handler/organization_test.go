@@ -29,6 +29,8 @@ type fakeOrganizations struct {
 	err error
 	// unknown is why nobody can be told whether they can make one.
 	unknown error
+	// without is theirs that keeps them from making one.
+	without entity.Workplace
 }
 
 // fakeDeletions answers err to a deletion, and yes to whether there may be
@@ -140,8 +142,8 @@ func (f fakeOrganizations) Create(_ context.Context, personID int64, name string
 	return 90 + personID, entity.Organization{ID: 60 + personID, Name: cmp.Or(name, "Personal")}, f.err
 }
 
-func (f fakeOrganizations) CanCreate(context.Context, int64) (bool, error) {
-	return true, cmp.Or(f.err, f.unknown)
+func (f fakeOrganizations) CanCreate(context.Context, int64) (bool, entity.Workplace, error) {
+	return f.without.AccountID == 0, f.without, cmp.Or(f.err, f.unknown)
 }
 
 func (f fakeOrganizations) Workplaces(_ context.Context, personID int64) ([]entity.Workplace, error) {
@@ -181,6 +183,34 @@ func TestOrganizationsWithoutWhetherOneCanBeMade(t *testing.T) {
 	res, err := app.Test(httptest.NewRequest(http.MethodGet, "/organizations", nil))
 	if err != nil || res.StatusCode != http.StatusInternalServerError {
 		t.Errorf("answered %v, %v", res, err)
+	}
+}
+
+func TestOrganizationsWithOneWithoutASubscription(t *testing.T) {
+	app := fiber.New()
+	OrganizationRoutes(OrganizationParams{
+		Organizations: fakeOrganizations{without: entity.Workplace{AccountID: 8, Name: "Acme"}},
+		PersonID:      func(fiber.Ctx) string { return monoflake.ID(8).String() },
+		AccountID:     func(fiber.Ctx) string { return monoflake.ID(8).String() },
+		Request:       func(fiber.Ctx) (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) },
+	})(app)
+	res, err := app.Test(httptest.NewRequest(http.MethodGet, "/organizations", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	want := `{"accounts":[{"accountId":"00000000008","name":"Personal","role":"admin"}],"canCreate":false,"unsubscribed":{"accountId":"00000000008","name":"Acme","url":"/settings?tab=addon-stripe-billing"}}`
+	if string(body) != want {
+		t.Errorf("answered %s", body)
+	}
+}
+
+// The one that keeps them from it is named where another is refused.
+func TestCreateRefusedForOneWithoutASubscription(t *testing.T) {
+	status, body, _ := answered(t, controller.Unsubscribed{AccountID: 8, Name: "Acme"}, http.MethodPost, "/organization", `{"name":"Another"}`)
+	want := `{"error":{"message":"your organization \"Acme\" has no subscription: subscribe for it, or delete it, before you create another","code":409,"reason":"unsubscribed","url":"/settings?tab=addon-stripe-billing"}}`
+	if status != http.StatusConflict || body != want {
+		t.Errorf("answered %d %s", status, body)
 	}
 }
 

@@ -137,6 +137,9 @@ type (
 		Accounts func(tx *gorm.DB) *gorm.DB
 		// Plan is the plan of account's organization, as tx sees it.
 		Plan func(tx *gorm.DB, account int64) (limit.Plan, error)
+		// Unsubscribed is whether account's organization has no plan while one
+		// can be bought, as tx sees it; nil is never.
+		Unsubscribed func(tx *gorm.DB, account int64) (bool, error)
 	}
 
 	repository struct {

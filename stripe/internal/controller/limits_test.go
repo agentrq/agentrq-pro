@@ -246,3 +246,39 @@ func TestBillingSaysWhatIsAllowed(t *testing.T) {
 		t.Errorf("the people cannot be counted: %v", err)
 	}
 }
+
+// An organization has a subscription while one runs, or an admin gave it a
+// plan. Where nothing is for sale, none is asked for one.
+func TestUnsubscribed(t *testing.T) {
+	w := planned(t)
+	w.organizations(t, 1)
+	must(t, w.db.Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (7, ?, 1, 7, 1)", now).Error)
+	wants := func(what string, account int64, want bool) {
+		t.Helper()
+		if got, err := Unsubscribed(ctx, w.repo, w.Terms, account); err != nil || got != want {
+			t.Errorf("%s: %v, %v", what, got, err)
+		}
+	}
+	wants("nothing is for sale", 7, false)
+	must(t, w.change(t, entity.PlanPro, onSale))
+	wants("an account of no organization", 8, false)
+	wants("no row", 7, true)
+	for what, c := range map[string]struct {
+		status model.Status
+		want   bool
+	}{
+		"never subscribed": {model.StatusNone, true}, "trial": {model.StatusTrial, false}, "active": {model.StatusActive, false}, "past due": {model.StatusPastDue, false},
+		"given": {model.StatusFree, false}, "unpaid": {model.StatusUnpaid, true}, "ended": {model.StatusEnded, true}, "given no more": {model.StatusFreeEnded, true},
+	} {
+		must(t, w.db.Where("organization_id = 1").Delete(&model.Subscription{}).Error,
+			w.db.Create(&model.Subscription{OrganizationID: 1, CreatedAt: now, UpdatedAt: now, Status: c.status}).Error)
+		wants(what, 7, c.want)
+	}
+	for _, call := range []string{"OrganizationOf", "ListPlans", "GetByOrganization"} {
+		w.repo.fails = call
+		if got, err := Unsubscribed(ctx, w.repo, w.Terms, 7); got || !errors.Is(err, down) {
+			t.Errorf("%s: %v, %v", call, got, err)
+		}
+	}
+	w.repo.fails = ""
+}

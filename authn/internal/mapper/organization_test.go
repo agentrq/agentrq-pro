@@ -12,6 +12,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
+	"github.com/agentrq/agentrq-pro/authn/internal/view"
 )
 
 var at = time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)
@@ -63,6 +64,16 @@ func TestFoundedToModel(t *testing.T) {
 	}
 	if got := FoundedToModel(entity.NewPersonal(71, 7, at), 710); got != want {
 		t.Errorf("stored as %+v, want %+v", got, want)
+	}
+}
+
+func TestUnsubscribedToView(t *testing.T) {
+	if got := UnsubscribedToView(entity.Workplace{}, "/billing"); got != nil {
+		t.Errorf("none is %+v", got)
+	}
+	got := UnsubscribedToView(entity.Workplace{AccountID: 8, Name: "Acme"}, "/billing")
+	if got == nil || *got != (view.Unsubscribed{AccountID: "00000000008", Name: "Acme", URL: "/billing"}) {
+		t.Errorf("%+v", got)
 	}
 }
 

@@ -28,7 +28,7 @@ describe('creating an organization', () => {
   beforeEach(() => {
     bundle = bundledAddOns()
     setRegisteredAddOns([{ name: 'paid', newOrganizationNote: 'It costs a plan.' }, { name: 'quiet' }])
-    state = { user: PAT, accounts: [fay], canCreate: true, refused: null, made: 0, asked: [], broken: {} }
+    state = { user: PAT, accounts: [fay], canCreate: true, unsubscribed: undefined, refused: null, made: 0, asked: [], broken: {} }
     vi.stubGlobal('fetch', vi.fn(async (url, init) => {
       const res = (status, body) => ({ ok: status < 300, status, headers: new Headers(), json: async () => body })
       // Signed out, there is nothing to renew either.
@@ -36,7 +36,7 @@ describe('creating an organization', () => {
       const broken = Object.entries(state.broken).find(([path]) => url.endsWith(path))
       if (broken) return res(broken[1], {})
       if (url.endsWith('/auth/user')) return state.user ? res(200, state.user) : res(401, {})
-      if (url.endsWith('/organizations')) return res(200, { accounts: state.accounts, canCreate: state.canCreate })
+      if (url.endsWith('/organizations')) return res(200, { accounts: state.accounts, canCreate: state.canCreate, unsubscribed: state.unsubscribed })
       if (url.endsWith('/organization') && init?.method === 'POST') {
         if (state.refused) return res(409, { error: { message: state.refused } })
         state.made++
@@ -108,6 +108,47 @@ describe('creating an organization', () => {
     expect(state.asked).toEqual([['application/json', 'fetch', '{"name":"Acme"}']])
     expect(goToAccount).toHaveBeenCalledTimes(1)
     expect(goToAccount).toHaveBeenCalledWith('90')
+  })
+
+  const ACME = { accountId: '90', name: 'Acme', url: '/settings?tab=addon-stripe-billing' }
+  const sentence = () => said(page.querySelector('[data-test="new-organization-unsubscribed"]'))
+
+  it('sends somebody who is in no organization to the app, which has its own page for them', async () => {
+    state.user = { ...PAT, noAccount: true }
+    await open()
+    expect(assign).toHaveBeenCalledWith('/')
+    expect(page.querySelector('form')).toBeNull()
+  })
+
+  it('names the one without a subscription in place of the form, and leads to its Billing', async () => {
+    state.canCreate = false
+    state.unsubscribed = ACME
+    await open()
+    expect(sentence()).toBe('You can create another organization once “Acme” has a subscription.')
+    expect(page.querySelector('form')).toBeNull()
+    expect(assign).not.toHaveBeenCalled()
+    await press('Go to its Billing')
+    expect(goToAccount).toHaveBeenCalledWith('90', { page: '/settings?tab=addon-stripe-billing' })
+    await press('Cancel')
+    expect(assign).toHaveBeenCalledWith('/')
+  })
+
+  it('says it can be deleted too to who is in another organization', async () => {
+    state.canCreate = false
+    state.unsubscribed = ACME
+    state.accounts = [fay, { accountId: '90', name: 'Acme', role: 'admin' }]
+    await open()
+    expect(sentence()).toBe('You can create another organization once “Acme” has a subscription or is deleted.')
+  })
+
+  it('shows it when the server refuses for one that was made meanwhile', async () => {
+    await opened()
+    state.refused = 'your organization "Acme" has no subscription: subscribe for it, or delete it, before you create another'
+    state.canCreate = false
+    state.unsubscribed = ACME
+    await press('Create organization')
+    expect(sentence()).toBe('You can create another organization once “Acme” has a subscription.')
+    expect(state.made).toBe(0)
   })
 
   it('says why the server refused, and can be tried again', async () => {

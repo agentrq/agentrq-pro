@@ -72,6 +72,10 @@ type (
 		// Closed are the accounts that cannot work until their organization
 		// has seen to its plan; nil closes none.
 		Closed func(ctx context.Context) ([]int64, error)
+		// Unsubscribed is whether the organization that what account makes
+		// belongs to has no plan, running or given to it, while one can be
+		// bought, as tx sees it; nil is never.
+		Unsubscribed func(tx *gorm.DB, account int64) (bool, error)
 	}
 
 	// Values are what a plan allows of each kind, by its key: -1 for no limit.
@@ -119,6 +123,15 @@ func PlanOf(tx *gorm.DB, account int64) (Plan, error) {
 func IsMember(tx *gorm.DB, account int64) (bool, error) {
 	if p := plans.Load(); p != nil && p.Member != nil {
 		return p.Member(tx, account)
+	}
+	return false, nil
+}
+
+// Unsubscribed is whether account's organization has no plan while one can be
+// bought.
+func Unsubscribed(tx *gorm.DB, account int64) (bool, error) {
+	if p := plans.Load(); p != nil && p.Unsubscribed != nil {
+		return p.Unsubscribed(tx, account)
 	}
 	return false, nil
 }

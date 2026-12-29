@@ -562,6 +562,18 @@ describe('the accounts for the profile menu', () => {
 })
 
 describe('going to an account', () => {
+  it('lands on another page of the account when asked to', async () => {
+    const at = { assign: vi.fn() }
+    const switchAccount = vi.fn(async (id, { env }) => env.location.assign('/'))
+    await goToAccount('90', { switchers: { x: async () => ({ switchAccount }) }, location: at, page: '/billing' })
+    expect(switchAccount).toHaveBeenCalledWith('90', expect.anything())
+    expect(at.assign.mock.calls).toEqual([['/billing']])
+    // Without the app's switch, the page is gone to all the same.
+    at.assign.mockClear()
+    await goToAccount('90', { switchers: {}, location: at, page: '/billing' })
+    expect(at.assign.mock.calls).toEqual([['/billing']])
+  })
+
   const location = () => ({ assign: vi.fn() })
 
   it('uses the app’s switch', async () => {
