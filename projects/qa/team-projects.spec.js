@@ -144,6 +144,11 @@ test('a project made by one member shows to the other as it is made, and the cap
   await ada.evaluate(() => Object.defineProperty(navigator, 'vendor', { configurable: true, get: () => 'Apple Computer, Inc.' }))
   await startButton.click()
   await expect(startField).toBeFocused()
+  // A click elsewhere takes the focus off it, which closes Safari's calendar.
+  await ada.locator('body').click({ position: { x: 700, y: 20 } })
+  await expect(startField).not.toBeFocused()
+  await startButton.click()
+  await expect(startField).toBeFocused()
   await startField.fill(day(1))
   await expect(startButton).toBeFocused()
   expect(await startButton.evaluate((b) => b.matches(':focus-visible'))).toBe(false)
