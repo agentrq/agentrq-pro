@@ -553,6 +553,7 @@ func (r *repository) SaveCustomer(ctx context.Context, s model.Subscription) (bo
 	res := r.conn(ctx).Model(&model.Subscription{}).Where("organization_id = ? AND readings = ?", s.OrganizationID, s.Readings).
 		UpdateColumns(map[string]any{
 			"updated_at": s.UpdatedAt, "stripe_account": s.StripeAccount, "customer_id": s.CustomerID, "next_sync_at": s.NextSyncAt, "readings": s.Readings + 1,
+			"british": nil, // a new customer: Stripe said nothing of where this one lives
 		})
 	return res.RowsAffected == 1, res.Error
 }

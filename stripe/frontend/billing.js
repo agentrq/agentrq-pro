@@ -81,9 +81,10 @@ export const trialElsewhereSays = (b) => (b.trialElsewhere && b.offers.some((o) 
 /** For how many days nothing is paid: one trial for all time. */
 export const trial = (b, offer) => (b.trialUsed ? 0 : offer.trialDays)
 
-// The browser's time zones in the United Kingdom, and those that say of no place.
+// The browser's time zones in the United Kingdom, and those that say of no
+// place: UTC by its names, and Iceland's, which Firefox gives to hide where it is.
 const BRITISH_ZONES = ['Europe/London', 'Europe/Belfast', 'GB', 'GB-Eire']
-const NOWHERE = /^(Etc\/)?(UTC|UCT|GMT([+-]?0)?|Universal|Zulu|Greenwich|Unknown)$/
+const NOWHERE = /^(Atlantic\/Reykjavik|(Etc\/)?(UTC|UCT|GMT([+-]?0)?|Universal|Zulu|Greenwich|Unknown))$/
 
 /** Whether the buyer lives in the United Kingdom: what is known of whoever paid before, or else what the time zone says; null where neither does. */
 export function british(b, zone = Intl.DateTimeFormat().resolvedOptions().timeZone) {

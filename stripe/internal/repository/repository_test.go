@@ -342,13 +342,15 @@ func TestCustomerAndPeople(t *testing.T) {
 		must(t, err)
 		id := "cus_1"
 		row.StripeAccount, row.CustomerID, row.UpdatedAt, row.NextSyncAt, row.Status = "acct_1", &id, now, 9, model.StatusActive
+		// What was known of where a buyer lives goes with a new customer.
+		must(t, r.SaveBritish(ctx, row.OrganizationID, true))
 		first, err := r.SaveCustomer(ctx, row)
 		second, again := r.SaveCustomer(ctx, row)
 		if err != nil || again != nil || !first || second {
 			t.Errorf("saved %v and %v: %v, %v", first, second, err, again)
 		}
 		row, err = r.GetByCustomer(ctx, id)
-		if err != nil || row.StripeAccount != "acct_1" || row.NextSyncAt != 9 || row.Readings != 1 || row.Status != model.StatusNone {
+		if err != nil || row.StripeAccount != "acct_1" || row.NextSyncAt != 9 || row.Readings != 1 || row.Status != model.StatusNone || row.British != nil {
 			t.Errorf("then %+v, %v", row, err)
 		}
 

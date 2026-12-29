@@ -66,8 +66,8 @@ type Order struct {
 	KnowsDeleted bool
 	// Promises are what they were told that they are told before they pay.
 	Promises
-	// RemindersShown is how the page said their reminders, by where it took them
-	// to live; nil from a page that says them one way only.
+	// RemindersShown is how the page said Reminders, by where it took them to
+	// live; nil from a page that says them as they are.
 	RemindersShown *string
 }
 

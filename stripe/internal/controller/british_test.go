@@ -707,16 +707,24 @@ func TestReadAfterAPayment(t *testing.T) {
 // A restricted key that may not read what somebody pays with keeps no reminder
 // from them, and the log says what is missing.
 func TestRemindedWithARestrictedKey(t *testing.T) {
-	w := subscribed(t, entity.PeriodMonth)
 	paid := now.Add(100 * day)
-	w.renewed(t, func(s *stripetest.Subscription) { s.Status, s.PaidUntil, s.Card = "trialing", paid.Unix(), "US" })
-	log := logged(t)
-	w.stripe.BreakRead("/v1/subscriptions/sub", http.StatusForbidden)
-	if got := w.reminded(t, paid.Add(-3*day)); len(got) != 1 {
-		t.Fatalf("told %q", got)
-	}
-	if !strings.Contains(log.String(), "may not read payment methods") {
-		t.Errorf("logged %s", log)
+	// Of the part that could be read only that they may live there is kept.
+	for country, kept := range map[string]bool{"US": false, "GB": true} {
+		w := subscribed(t, entity.PeriodMonth)
+		w.renewed(t, func(s *stripetest.Subscription) {
+			s.Status, s.PaidUntil, s.Card, s.Paid = "trialing", paid.Unix(), "US", []stripetest.Invoice{{At: now.Unix(), PaidAt: now.Unix(), Country: country}}
+		})
+		log := logged(t)
+		w.stripe.BreakRead("/v1/subscriptions/sub", http.StatusForbidden)
+		if got := w.reminded(t, paid.Add(-3*day)); len(got) != 1 {
+			t.Fatalf("%s: told %q", country, got)
+		}
+		if !strings.Contains(log.String(), "may not read payment methods") {
+			t.Errorf("logged %s", log)
+		}
+		if b, err := w.Billing(ctx, ada); err != nil || (b.British != nil) != kept || kept && !*b.British {
+			t.Errorf("%s: kept %v, %v", country, b.British, err)
+		}
 	}
 }
 
@@ -957,15 +965,8 @@ func TestToldWhatTheyAgreedTo(t *testing.T) {
 			"- $200.00 + tax where it applies every year", "You paid $201.75 on " + whole(now) + ", tax included. The next payment is on " + date(paid), again + "each payment for another year.",
 		}, "nothing to pay"},
 		"shown as to somebody elsewhere": {entity.PeriodMonth, func(*stripetest.Subscription) {}, func(w *world) {
-			w.db.Exec("UPDATE addon_stripe_consents SET reminders = ?", entity.RemindersOf(entity.PeriodMonth, 14, true).Elsewhere)
+			w.db.Exec("UPDATE addon_stripe_consents SET reminders_shown = ?", entity.RemindersOf(entity.PeriodMonth, 14, true).Elsewhere)
 		}, now, []string{"- Reminders: " + entity.PromisesOf(entity.PeriodMonth, 14, true).Reminders + "\n"}, "about $"},
-		"shown without the country": {entity.PeriodMonth, func(*stripetest.Subscription) {}, func(w *world) {
-			w.db.Exec("UPDATE addon_stripe_consents SET reminders = ?", entity.RemindersOf(entity.PeriodMonth, 14, true).British)
-		}, now, []string{"- Reminders: " + entity.PromisesOf(entity.PeriodMonth, 14, true).Reminders + "\n"}, "about $"},
-		"shown none": {entity.PeriodMonth, func(s *stripetest.Subscription) { s.Status, s.Trial = "active", false }, func(w *world) {
-			atOnce(w)
-			w.db.Exec("UPDATE addon_stripe_consents SET reminders = ''")
-		}, now, []string{"- Reminders: In the United Kingdom by email about every six months"}, again},
 		"a month at once": {entity.PeriodMonth, func(s *stripetest.Subscription) { s.Status, s.Trial = "active", false }, atOnce, now, []string{"- $20.00 + tax where it applies every month"}, again},
 		"without tax": {entity.PeriodMonth, func(s *stripetest.Subscription) {
 			s.Status, s.Trial, s.Paid = "active", false, []stripetest.Invoice{{Total: 2000, At: now.Unix(), PaidAt: now.Unix()}}

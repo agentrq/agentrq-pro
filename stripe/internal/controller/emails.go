@@ -210,14 +210,11 @@ func begun(l letter) (string, string) {
 		}
 	}
 	facts = append(facts, pay)
-	// As it stood there, word for word; nothing of an order from before it was
-	// kept. But whoever gets this may live in the United Kingdom, and is told of
-	// every reminder, also where the page took them to live elsewhere.
-	reminders, ways := o.Reminders, entity.RemindersOf(o.Period, o.TrialDays, true)
-	if o.NewPrice != "" && (reminders == ways.British || reminders == ways.Elsewhere) {
-		reminders = ways.All
-	}
-	for _, promise := range []struct{ of, says string }{{"New price", o.NewPrice}, {"Reminders", reminders}} {
+	// The server's words, as they were when the page asked; nothing of an order
+	// from before they were kept. They name every reminder, also where the page
+	// took them to live outside the United Kingdom and showed fewer: whoever
+	// gets this may live there.
+	for _, promise := range []struct{ of, says string }{{"New price", o.NewPrice}, {"Reminders", o.Reminders}} {
 		if promise.says != "" {
 			facts = append(facts, promise.of+": "+promise.says)
 		}

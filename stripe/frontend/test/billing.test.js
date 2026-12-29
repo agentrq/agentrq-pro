@@ -214,7 +214,7 @@ describe('what is paid', () => {
   it.each([
     ['Europe/London', true], ['Europe/Belfast', true], ['GB', true], ['GB-Eire', true],
     ['Europe/Dublin', false], ['Europe/Isle_of_Man', false], ['America/New_York', false], ['Etc/GMT+5', false],
-    ['UTC', null], ['Etc/UTC', null], ['Etc/GMT', null], ['GMT0', null], ['Etc/Unknown', null], ['', null], [null, null],
+    ['UTC', null], ['Etc/UTC', null], ['Etc/GMT', null], ['GMT0', null], ['Etc/Unknown', null], ['Atlantic/Reykjavik', null], ['', null], [null, null],
   ])('takes a clock in %j to say that they live there: %j', (zone, uk) => expect(british({}, zone)).toBe(uk))
   it('goes by where whoever paid lives before any clock, and by the browser itself', () => {
     expect([british({ british: true }, 'Asia/Tokyo'), british({ british: false }, 'Europe/London')]).toEqual([true, false])

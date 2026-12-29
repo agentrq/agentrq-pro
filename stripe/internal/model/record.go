@@ -60,16 +60,18 @@ type Consent struct {
 	// itself every month, and that I pay for it each time, until I cancel.", or
 	// every year.
 	Renewal string `gorm:"type:varchar(255);not null;default:''"`
-	// NewPrice and Reminders are what the page said they are told before the
+	// NewPrice and Reminders are what they were promised to be told before the
 	// price changes and before they pay; '' for nothing, or from before these
-	// columns were there. The page says of reminders what holds where it takes
-	// them to live.
+	// columns were there.
 	NewPrice  string `gorm:"type:varchar(255);not null;default:''"`
 	Reminders string `gorm:"type:varchar(512);not null;default:''"`
-	PlanID    int16  `gorm:"not null"`
-	PlanName  string `gorm:"type:varchar(64);not null"`
-	Period    Period `gorm:"not null"`
-	Seats     int64  `gorm:"not null"`
+	// RemindersShown is what the page showed of Reminders, which is less where
+	// it took them to live outside the United Kingdom; null for all of it.
+	RemindersShown *string `gorm:"type:varchar(512)"`
+	PlanID         int16   `gorm:"not null"`
+	PlanName       string  `gorm:"type:varchar(64);not null"`
+	Period         Period  `gorm:"not null"`
+	Seats          int64   `gorm:"not null"`
 	// SeatAmount and AgentAmount are for one of each, in cents of a US dollar.
 	SeatAmount  int64 `gorm:"not null"`
 	AgentAmount int64 `gorm:"not null"`

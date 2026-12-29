@@ -230,11 +230,9 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 		return "", entity.ErrAmount
 	}
 	if said := o.RemindersShown; said != nil {
-		ways := entity.RemindersOf(o.Period, trial, c.MailOn())
-		if *said != ways.All && *said != ways.British && *said != ways.Elsewhere {
+		if ways := entity.RemindersOf(o.Period, trial, c.MailOn()); *said != ways.All && *said != ways.British && *said != ways.Elsewhere {
 			return "", entity.ErrAmount
 		}
-		o.Reminders = *said // what stood there is what is kept
 	}
 	if err := checkSeats(o.Seats, people); err != nil {
 		return "", err

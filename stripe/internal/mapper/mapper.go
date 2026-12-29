@@ -110,7 +110,7 @@ func RecordToModel(r entity.Record, at time.Time) model.Record {
 // ConsentToModel is what somebody agreed to at the time at.
 func ConsentToModel(c entity.Consent, at time.Time) model.Consent {
 	return model.Consent{
-		CheckoutID: c.CheckoutID, CreatedAt: at, OrganizationID: c.OrganizationID, UserID: c.UserID, TermsURL: c.Terms.URL, TermsVersion: c.Terms.Version, Refunds: c.Refunds, AgreedToRenew: c.AgreesToRenew, Renewal: c.Renewal, NewPrice: c.NewPrice, Reminders: c.Reminders,
+		CheckoutID: c.CheckoutID, CreatedAt: at, OrganizationID: c.OrganizationID, UserID: c.UserID, TermsURL: c.Terms.URL, TermsVersion: c.Terms.Version, Refunds: c.Refunds, AgreedToRenew: c.AgreesToRenew, Renewal: c.Renewal, NewPrice: c.NewPrice, Reminders: c.Reminders, RemindersShown: c.RemindersShown,
 		PlanID: c.PlanID, PlanName: c.PlanName, Period: periods[c.Period], Seats: c.Seats, SeatAmount: c.SeatAmount, AgentAmount: c.AgentAmount, TrialDays: c.TrialDays, AddsTax: c.AddsTax,
 	}
 }
@@ -119,7 +119,7 @@ func ConsentToModel(c entity.Consent, at time.Time) model.Consent {
 func ConsentToEntity(m model.Consent) entity.Consent {
 	return entity.Consent{CheckoutID: m.CheckoutID, Buyer: entity.Buyer{UserID: m.UserID, OrganizationID: m.OrganizationID}, Order: entity.Order{
 		PlanID: m.PlanID, Period: keyOf(periods, m.Period), Seats: m.Seats, SeatAmount: m.SeatAmount, AgentAmount: m.AgentAmount, TrialDays: m.TrialDays, PlanName: m.PlanName, AddsTax: m.AddsTax,
-		Terms: entity.Terms{URL: m.TermsURL, Version: m.TermsVersion}, Refunds: m.Refunds, AgreesToRenew: m.AgreedToRenew, Renewal: m.Renewal, Promises: entity.Promises{NewPrice: m.NewPrice, Reminders: m.Reminders},
+		Terms: entity.Terms{URL: m.TermsURL, Version: m.TermsVersion}, Refunds: m.Refunds, AgreesToRenew: m.AgreedToRenew, Renewal: m.Renewal, Promises: entity.Promises{NewPrice: m.NewPrice, Reminders: m.Reminders}, RemindersShown: m.RemindersShown,
 	}}
 }
 

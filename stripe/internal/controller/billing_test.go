@@ -269,7 +269,7 @@ func TestAnotherAmount(t *testing.T) {
 }
 
 // The page says the reminders by where it takes the buyer to live: what stood
-// there is what is kept, and no other words are.
+// there is kept beside all of them, and no other words are taken.
 func TestRemindersShown(t *testing.T) {
 	for _, days := range []int{0, 14} {
 		w := selling(t)
@@ -286,10 +286,10 @@ func TestRemindersShown(t *testing.T) {
 			_, err := w.Checkout(ctx, ada, o)
 			must(t, err)
 			pages := w.stripe.Checkouts()
-			var kept string
-			must(t, w.db.Raw("SELECT reminders FROM addon_stripe_consents WHERE checkout_id = ?", pages[len(pages)-1].ID).Scan(&kept).Error)
-			if kept != said {
-				t.Errorf("%d days: kept %q, shown %q", days, kept, said)
+			var kept struct{ Reminders, RemindersShown string }
+			must(t, w.db.Raw("SELECT reminders, reminders_shown FROM addon_stripe_consents WHERE checkout_id = ?", pages[len(pages)-1].ID).Scan(&kept).Error)
+			if kept.Reminders != ways.All || kept.RemindersShown != said {
+				t.Errorf("%d days: kept %+v, shown %q", days, kept, said)
 			}
 		}
 	}

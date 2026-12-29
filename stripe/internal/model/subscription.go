@@ -119,8 +119,8 @@ type Subscription struct {
 	// AgentPriceID is the same for an extra agent; '' for none.
 	AgentPriceID string `gorm:"type:varchar(255);not null;default:''"`
 	// British is whether whoever paid lives in the United Kingdom, as far as
-	// Stripe said for an email to them; null while it did not. No other write of
-	// the row may touch it.
+	// Stripe said for an email to them; null while it did not, and again for a
+	// new customer. A reading must not touch it.
 	British *bool
 	// UnknownPrice is a subscription in Stripe that is of no plan here: the
 	// rest of the row is what was known before.

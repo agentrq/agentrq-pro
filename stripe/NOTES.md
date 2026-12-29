@@ -498,6 +498,7 @@
   one secret, the old one's, until it is restarted, and refuses the new one's
   events so long.
 - **The page's reminders go by where the buyer lives, the emails by Payer alone.**
-  The order sends the server's words (checked) and those shown (kept), so a
-  server of the release before still takes it; `british` is written only by
-  `SaveBritish`, never with a reading.
+  The order sends the server's words and those shown, each kept in a column of
+  its own, so a server of the release before takes it and emails all of them.
+  `british` is set by `SaveBritish`, cleared by a new customer, never by a
+  reading.
