@@ -125,7 +125,7 @@ With `AGENTRQ_STRIPE_DELETE_CANCELED_DATA=true` in the environment of every serv
 
 The plans are the add-on's own: it starts with **Free**, which only an admin gives, and **Pro**, a draft that nobody can buy yet.
 
-An admin makes the plans on the **Plans** page, and the add-on makes them in Stripe, never the other way round. What is changed in Stripe's dashboard is not read, and the next save of a plan on sale writes its name and description there again.
+An admin makes the plans on the **Plans** page, and the add-on makes them in Stripe, never the other way round. What is changed in Stripe's dashboard is not read, and the next save of a plan on sale writes its name and description there again, as a start of the server does its names.
 
 | State | Who has it |
 |---|---|

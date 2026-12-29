@@ -86,7 +86,7 @@
         </div>
         <div class="grid gap-x-8 gap-y-6 sm:grid-cols-2">
           <AmountForm id="billing-seats" label="Seats" unit="seats" :now="billing.seats" :least="leastSeats(billing)" :most="billing.seatsMost" :why="heldSays(billing)" :busy="busy" @ask="askSeats">Each is {{ money(billing.seatAmount) }} {{ each(billing.period) }}{{ tax }}{{ billing.plan.agentsIncluded ? `, with ${plural(billing.plan.agentsIncluded, 'active agent connection')}` : '' }}. Each user needs one{{ billing.invited ? ', and each open invitation holds one' : '' }}.</AmountForm>
-          <AmountForm v-if="most" id="billing-extra" label="Additional agent connections" unit="connections" :now="billing.extraAgents" :most="most" :busy="busy" @ask="askAgents">Each is {{ money(billing.agentAmount) }} {{ each(billing.period) }}{{ tax }}, on top of those that come with the seats.</AmountForm>
+          <AmountForm v-if="most" id="billing-extra" label="Additional agent connections" unit="" :now="billing.extraAgents" :most="most" :busy="busy" @ask="askAgents">Each is {{ money(billing.agentAmount) }} {{ each(billing.period) }}{{ tax }}, on top of those that come with the seats.</AmountForm>
         </div>
       </section>
 
