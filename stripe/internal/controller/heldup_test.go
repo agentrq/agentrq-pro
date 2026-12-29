@@ -13,6 +13,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
+	"github.com/agentrq/agentrq-pro/stripe/internal/stripetest"
 )
 
 // unwelcomed has Ada subscribed, and the email of what she agreed to due.
@@ -90,7 +91,7 @@ func TestWhatMayHaveGoneWaitsADay(t *testing.T) {
 }
 
 // A claim made by a server whose clock is a little ahead stands when another
-// one starts.
+// one starts, and so does the wait for what may have gone of the end of Free.
 func TestAClaimOfAClockThatIsAhead(t *testing.T) {
 	ahead := now.Add(later + time.Minute).Unix()
 	w := canceled(t, true)
@@ -104,8 +105,8 @@ func TestAClaimOfAClockThatIsAhead(t *testing.T) {
 	running, stop := context.WithCancel(ctx)
 	stop()
 	w.runNotices(running)
-	if w.repo.anew.Unix() < ahead {
-		t.Errorf("a claim of the end of Free is none from %v on", w.repo.anew)
+	if w.repo.anew.Before(now.Add(day + time.Minute)) {
+		t.Errorf("what may have gone goes again from %v on", w.repo.anew)
 	}
 }
 
@@ -173,5 +174,75 @@ func TestAPanicInTheBackground(t *testing.T) {
 	must(t, w.readDue(ctx))
 	if read != 2 {
 		t.Errorf("read %d", read)
+	}
+}
+
+// What may have gone is sent again before the time that it tells of, however
+// near that is.
+func TestAfterSilence(t *testing.T) {
+	claimed := now.Add(later)
+	for name, c := range map[string]struct{ before, want time.Time }{
+		"of no time":       {time.Time{}, now.Add(day)},
+		"of the past":      {now.Add(-day), now.Add(day)},
+		"of a later week":  {now.Add(week), now.Add(day)},
+		"of tomorrow":      {now.Add(day), now.Add(day / 2)},
+		"of the next hour": {now.Add(later), claimed},
+	} {
+		if got := afterSilence(now, c.before, claimed); !got.Equal(c.want) {
+			t.Errorf("%s: %v, not %v", name, got, c.want)
+		}
+	}
+}
+
+// The last email before an end goes before it, also where the mail server gave
+// no answer the first time.
+func TestTheLastEmailBeforeAnEnd(t *testing.T) {
+	silent := func(w *world, tell func()) {
+		works, limit := w.Email, w.mailTime
+		hangs := make(chan struct{})
+		w.mailTime = 20 * time.Millisecond
+		w.Email = func(context.Context, int64, string, string) error { <-hangs; return nil }
+		tell()
+		close(hangs)
+		w.Email, w.mailTime = works, limit
+	}
+	w := onFree(t, 1)
+	w.end(t, entity.EndFree{EndsAt: now.Add(8 * day)})
+	w.after(t, 0)
+	silent(w, func() { w.after(t, 7*day) })
+	if got := w.after(t, 7*day+day/2); len(got) != 1 {
+		t.Errorf("of Free, half a day before: %q", got)
+	}
+
+	w = subscribed(t, entity.PeriodMonth)
+	w.begins(t, 14)
+	w.reminded(t, now)
+	w.hold(t, func(s *stripetest.Subscription) { s.CancelAt = now.Add(day).Unix() })
+	_, err := w.Refresh(ctx, 1)
+	must(t, err)
+	silent(w, func() { w.reminded(t, now) })
+	if got := w.reminded(t, now.Add(day/2+time.Minute)); len(got) != 1 {
+		t.Errorf("of a subscription, half a day before: %q", got)
+	}
+}
+
+// A claim is by the clock on the wall: Go's other one stands still while the
+// machine is suspended.
+func TestAClaimIsByTheClockOnTheWall(t *testing.T) {
+	w := onFree(t, 1)
+	w.Now = time.Now
+	seen := 0
+	due := func(context.Context, time.Time, int) ([]model.Subscription, error) {
+		return make([]model.Subscription, 1-seen), nil
+	}
+	must(t, w.seeToDue(ctx, due, func(_ model.Subscription, claimed time.Time, _ *round) error {
+		seen++
+		if strings.Contains(claimed.String(), "m=") {
+			t.Errorf("claimed until %v", claimed)
+		}
+		return nil
+	}))
+	if seen != 1 {
+		t.Errorf("saw to %d", seen)
 	}
 }

@@ -223,8 +223,7 @@ func (c *controller) tellOfPayment(ctx context.Context, n notice, was entity.Sub
 	case errors.Is(err, entity.ErrNoAddress):
 		return c.skipped(ctx, claim)
 	case errors.Is(err, errSilent):
-		// It may have gone all the same: not again each hour.
-		claim.ClaimedUntil = c.Now().Add(day).Unix()
+		claim.ClaimedUntil = afterSilence(c.Now(), claim.About, time.Unix(claim.ClaimedUntil, 0)).Unix()
 		return errors.Join(err, c.saveNotice(ctx, claim))
 	case err != nil:
 		return err
