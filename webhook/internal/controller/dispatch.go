@@ -26,9 +26,11 @@ const (
 	cacheTTL = 15 * time.Second
 	// dispatchers is how many events are turned into deliveries at once, and
 	// maxWaiting how many wait for that, in all. The host buffers those that
-	// come after, and drops what it cannot hold.
+	// come after, and drops what it cannot hold. maxWaiting is more than one
+	// workspace makes in the time an event is tried for, so one whose reads
+	// keep failing leaves room for the others: some 10 MB when full.
 	dispatchers = 4
-	maxWaiting  = 1024
+	maxWaiting  = 1 << 16
 )
 
 // hookEntry is one of a workspace's webhooks that is on, for matching.
@@ -200,6 +202,7 @@ func (c *controller) subscribe(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	work := again.Working(ctx)
 	c.wg.Add(1)
 	go func() {
 		defer c.wg.Done()
@@ -208,7 +211,7 @@ func (c *controller) subscribe(ctx context.Context) error {
 				continue
 			}
 			c.room <- struct{}{}
-			c.toLine(ctx, waiting{ev, c.now()})
+			c.toLine(ctx, work, waiting{ev, c.now()})
 		}
 	}()
 	return nil
@@ -217,7 +220,7 @@ func (c *controller) subscribe(ctx context.Context) error {
 // toLine puts an event in its workspace's line, starting the line's one
 // goroutine if it has none: an event that has to be read again holds up the
 // later ones of its workspace, which stay in order, and no other's.
-func (c *controller) toLine(ctx context.Context, w waiting) {
+func (c *controller) toLine(ctx, work context.Context, w waiting) {
 	id := w.ev.WorkspaceID
 	c.linesMu.Lock()
 	line, runs := c.lines[id]
@@ -239,16 +242,16 @@ func (c *controller) toLine(ctx context.Context, w waiting) {
 			}
 			c.lines[id] = line[1:]
 			c.linesMu.Unlock()
-			c.fromLine(ctx, line[0])
+			c.fromLine(ctx, work, line[0])
 			<-c.room
 		}
 	}()
 }
 
 // fromLine queues an event's deliveries, and says so when it cannot.
-func (c *controller) fromLine(ctx context.Context, w waiting) {
+func (c *controller) fromLine(ctx, work context.Context, w waiting) {
 	defer recovered.Log(fmt.Sprintf("webhook: queueing the deliveries of %s in workspace %d", w.ev.Type, w.ev.WorkspaceID))
-	if err := c.dispatch(ctx, w); err != nil {
+	if err := c.dispatch(ctx, work, w); err != nil {
 		zlog.Error().Err(err).Str("event", w.ev.Type).Int64("workspaceID", w.ev.WorkspaceID).Int64("resourceID", w.ev.ResourceID).
 			Msg("[webhook] failed to queue an event: its webhooks are not sent it")
 	}
@@ -258,10 +261,9 @@ func (c *controller) fromLine(ctx context.Context, w waiting) {
 // webhooks that wants it. What fails is tried again until the event is
 // again.Longest old, once at least: nothing else sends the event. The
 // deliveries keep their ids meanwhile, so one stored by a try whose answer
-// was lost is not stored, or sent, twice.
-func (c *controller) dispatch(ctx context.Context, w waiting) error {
-	// A server that stops still finishes a try.
-	work := context.WithoutCancel(ctx)
+// was lost is not stored, or sent, twice. The tries run under work, which
+// outlives ctx: a server that stops still has each event tried once more.
+func (c *controller) dispatch(ctx, work context.Context, w waiting) error {
 	var ms []message
 	failed := false
 	return again.Do(ctx, c.sleep, max(again.Longest-c.now().Sub(w.at), 0), func() error {

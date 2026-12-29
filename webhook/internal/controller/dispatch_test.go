@@ -422,7 +422,7 @@ func TestAnEventIsGivenUpAfterAWhile(t *testing.T) {
 		t.Errorf("err = %v after %v", err, f.clock.now().Sub(came))
 	}
 	gone := f.clock.now()
-	if err := f.c.dispatch(context.Background(), waiting{ev, came}); !errors.Is(err, errDown) || !f.clock.now().Equal(gone) {
+	if err := f.c.dispatch(context.Background(), context.Background(), waiting{ev, came}); !errors.Is(err, errDown) || !f.clock.now().Equal(gone) {
 		t.Errorf("the next: err = %v after %v", err, f.clock.now().Sub(gone))
 	}
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/mustafaturan/monoflake"
 
+	"github.com/agentrq/agentrq-pro/internal/again"
 	"github.com/agentrq/agentrq-pro/internal/logtest"
 	"github.com/agentrq/agentrq-pro/projects/internal/linkclass"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectevent"
@@ -248,18 +249,19 @@ func TestACopyThatFailsIsMadeAgain(t *testing.T) {
 		repo.issues, repo.added = onIssue().issues, 1
 		cp := newCopier(&repo, ps, 0)
 		waits := 0
-		cp.sleep = func(context.Context, time.Duration) bool {
+		cp.retries = again.NewGroup(func(context.Context, time.Duration) bool {
 			if waits++; waits == 3 {
 				repo.issueErr, repo.err, repo.calls = nil, nil, nil
 			}
 			return true
-		}
+		})
 		ctx, cancel := context.WithCancel(withCaller(context.Background(), addon.Caller{Origin: "mcp", WorkspaceID: 23, AgentID: 8}))
 		cancel()
 		c.do(ctx, cp)
 		select {
 		case e := <-ps:
-			if len(repo.calls) != 1 || repo.calls[0].Links[0].ByWorkspaceID != 23 || e.ResourceID != 30 || len(ps) != 0 {
+			if len(repo.calls) != 1 || repo.calls[0].Links[0].ByWorkspaceID != 23 || e.ResourceID != 30 || len(ps) != 0 ||
+				repo.calls[0].Again != (c.repo.err != nil) || c.repo.err != nil && repo.calls[0].Links[0].ID != 101 {
 				t.Errorf("%s: copied %+v, told %+v", name, repo.calls, e)
 			}
 		case <-time.After(5 * time.Second):
@@ -275,7 +277,7 @@ func TestACopyGivenUpOrDone(t *testing.T) {
 	repo, ps := onIssue(), &fakeEvents{}
 	repo.err = errors.New("down")
 	c := newCopier(repo, ps, 0)
-	c.sleep = func(context.Context, time.Duration) bool { return true }
+	c.retries = again.NewGroup(func(context.Context, time.Duration) bool { return true })
 	c.FromBody(context.Background(), task, 0, "https://github.com/o/r/pull/1")
 	for deadline := time.Now().Add(5 * time.Second); log.Next() == ""; time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {

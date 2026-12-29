@@ -76,8 +76,8 @@ type Params struct {
 	MaxLinksPerIssue int
 	// Now is the clock; nil is time.Now in UTC.
 	Now func() time.Time
-	// Sleep waits between two tries that fail; nil is again.Sleep.
-	Sleep func(ctx context.Context, d time.Duration) bool
+	// Retries makes the copies that fail again.
+	Retries *again.Group
 }
 
 // Copier copies a task's links onto its issue. A nil Copier copies nothing.
@@ -90,15 +90,16 @@ type Copier struct {
 	origins []string
 	// base is Origin parsed, against which a relative link is resolved;
 	// nil when there is none.
-	base  *url.URL
-	max   int64
-	now   func() time.Time
-	sleep func(ctx context.Context, d time.Duration) bool
+	base *url.URL
+	max  int64
+	now  func() time.Time
+	// retries makes the copies that fail again.
+	retries *again.Group
 }
 
 // New returns a copier.
 func New(p Params) *Copier {
-	c := &Copier{repo: p.Repository, events: p.Events, caller: p.Caller, nextID: p.NextID, origins: linkclass.Origins(p.Origin, p.Origins), max: int64(p.MaxLinksPerIssue), now: p.Now, sleep: p.Sleep}
+	c := &Copier{repo: p.Repository, events: p.Events, caller: p.Caller, nextID: p.NextID, origins: linkclass.Origins(p.Origin, p.Origins), max: int64(p.MaxLinksPerIssue), now: p.Now, retries: p.Retries}
 	if c.now == nil {
 		c.now = func() time.Time { return time.Now().UTC() }
 	}
@@ -120,7 +121,7 @@ func (c *Copier) FromMessage(ctx context.Context, m addon.Message) {
 	defer recovered.Log("projects: copying a message's links onto its issue")
 	// Kept past the request when the copy is tried again.
 	m.Text, m.Card = strings.Clone(m.Text), slices.Clone(m.Card)
-	c.untilCopied(ctx, m.TaskID, func(ctx context.Context) error {
+	c.untilCopied(ctx, m.TaskID, func(ctx context.Context, tried *try) error {
 		issueID, err := c.repo.TaskIssue(ctx, m.TaskID)
 		if err != nil || issueID == 0 {
 			return err
@@ -134,7 +135,7 @@ func (c *Copier) FromMessage(ctx context.Context, m addon.Message) {
 			agent = who.AgentID
 		}
 		t := Task{ID: m.TaskID, UserID: m.UserID, WorkspaceID: m.WorkspaceID, IssueID: issueID}
-		return c.copy(ctx, t, ws, agent, append([]string{m.Text}, CardTexts(m.Card)...))
+		return c.copy(ctx, tried, t, ws, agent, append([]string{m.Text}, CardTexts(m.Card)...))
 	})
 }
 
@@ -145,34 +146,43 @@ func (c *Copier) FromBody(ctx context.Context, t Task, ws int64, body string) {
 		return
 	}
 	body = strings.Clone(body)
-	c.untilCopied(ctx, t.ID, func(ctx context.Context) error { return c.copy(ctx, t, ws, 0, []string{body}) })
+	c.untilCopied(ctx, t.ID, func(ctx context.Context, tried *try) error { return c.copy(ctx, tried, t, ws, 0, []string{body}) })
+}
+
+// try is what the tries of one copy share: its links, which keep their ids,
+// and whether one was sent to the database before.
+type try struct {
+	links  []projectmodel.IssueLink
+	before bool
 }
 
 // untilCopied calls copy, of a task's links, and when it fails calls it
 // again in the background until it succeeds. A link copied already stays as
 // it is, so a copy whose answer was lost adds none twice.
-func (c *Copier) untilCopied(ctx context.Context, taskID int64, copy func(context.Context) error) {
-	err := copy(ctx)
+func (c *Copier) untilCopied(ctx context.Context, taskID int64, copy func(context.Context, *try) error) {
+	tried := &try{}
+	err := copy(ctx, tried)
 	if err == nil {
 		return
 	}
 	zlog.Warn().Err(err).Int64("task", taskID).Msg("[issues] failed to copy a task's links onto its issue: it is tried again")
-	ctx = context.WithoutCancel(ctx)
-	go func() {
+	c.retries.Go(ctx, err, func(ctx context.Context) error {
 		defer recovered.Log("projects: copying a task's links onto its issue again")
-		err := again.Do(ctx, c.sleep, again.Longest, func() error { return copy(ctx) })
-		if err != nil {
-			zlog.Error().Err(err).Int64("task", taskID).Msg("[issues] a task's links were not copied onto its issue")
-		}
-	}()
+		return copy(ctx, tried)
+	}, func(err error) {
+		zlog.Error().Err(err).Int64("task", taskID).Msg("[issues] a task's links were not copied onto its issue")
+	})
 }
 
-func (c *Copier) copy(ctx context.Context, t Task, ws, agent int64, texts []string) error {
-	links := c.links(t, ws, agent, texts)
-	if len(links) == 0 {
+func (c *Copier) copy(ctx context.Context, tried *try, t Task, ws, agent int64, texts []string) error {
+	if tried.links == nil {
+		tried.links = c.links(t, ws, agent, texts)
+	}
+	if len(tried.links) == 0 {
 		return nil
 	}
-	teamID, added, err := c.repo.CopyIssueLinks(ctx, projectrepo.IssueLinkCopy{IssueID: t.IssueID, Links: links, Max: c.max, At: c.now()})
+	teamID, added, err := c.repo.CopyIssueLinks(ctx, projectrepo.IssueLinkCopy{IssueID: t.IssueID, Links: tried.links, Max: c.max, At: c.now(), Again: tried.before})
+	tried.before = true
 	if errors.Is(err, addon.ErrNotFound) {
 		return nil // the issue was deleted since
 	}

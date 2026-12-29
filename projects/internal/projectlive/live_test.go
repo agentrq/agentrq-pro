@@ -18,6 +18,7 @@ import (
 	"github.com/rs/zerolog"
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq-pro/internal/again"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectevent"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -236,12 +237,12 @@ func TestIssuesChanged(t *testing.T) {
 // untilRead is h's Host whose waits are instant, the third calling recover.
 func untilRead(h *host, recover func()) Host {
 	out, waits := h.Host(), 0
-	out.Sleep = func(context.Context, time.Duration) bool {
+	out.Retries = again.NewGroup(func(context.Context, time.Duration) bool {
 		if waits++; waits == 3 {
 			recover()
 		}
 		return true
-	}
+	})
 	return out
 }
 

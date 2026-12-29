@@ -117,6 +117,22 @@ func TestIssueLinksCopyRules(t *testing.T) {
 	})
 }
 
+// Links sent again after an answer that was lost count as new, once more
+// than they are stored; those of another message do not.
+func TestIssueLinksCopiedAgain(t *testing.T) {
+	forEachIssueDB(t, func(t *testing.T, g issueRig) {
+		iss := g.issue(t, g.p.ID, "Again", nil)
+		mine, others := urlLink("https://github.com/o/r/pull/1"), urlLink("https://github.com/o/r/pull/2")
+		g.copyLinks(t, iss.ID, 0, mine, others)
+		history := len(g.history(iss.ID))
+		others.ID += 1 << 40
+		team, added, err := g.r.CopyIssueLinks(context.Background(), IssueLinkCopy{IssueID: iss.ID, Links: []projectmodel.IssueLink{mine, others}, At: teamT0, Again: true})
+		if err != nil || team != 1 || added != 1 || len(g.shown(t, iss.ID)) != 2 || len(g.history(iss.ID)) != history {
+			t.Errorf("team %d, added %d: %v; shown %v", team, added, err, g.shown(t, iss.ID))
+		}
+	})
+}
+
 // A link copied records who wrote it, and the list names them.
 func TestIssueLinksListNamesTheirWriters(t *testing.T) {
 	forEachIssueDB(t, func(t *testing.T, g issueRig) {
@@ -447,6 +463,14 @@ func TestIssueLinkEveryStatementFailure(t *testing.T) {
 			arm()
 			_, _, err := g.r.CopyIssueLinks(ctx, IssueLinkCopy{IssueID: iss.ID, Max: 9, At: teamT0,
 				Links: []projectmodel.IssueLink{urlLink("https://github.com/o/r/pull/1"), docLink(pjSpec)}})
+			return err
+		},
+		"a copy made again": func(t *testing.T, g issueRig, arm func()) error {
+			iss := g.issue(t, g.p.ID, "Copy", nil)
+			pr := urlLink("https://github.com/o/r/pull/1")
+			g.copyLinks(t, iss.ID, 0, pr)
+			arm()
+			_, _, err := g.r.CopyIssueLinks(ctx, IssueLinkCopy{IssueID: iss.ID, Links: []projectmodel.IssueLink{pr}, At: teamT0, Again: true})
 			return err
 		},
 		"the history of a task's link": func(t *testing.T, g issueRig, arm func()) error {

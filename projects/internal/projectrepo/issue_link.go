@@ -64,6 +64,9 @@ type IssueLinkCopy struct {
 	Links   []projectmodel.IssueLink
 	Max     int64
 	At      time.Time
+	// Again is whether these links, by their ids, were sent before and the
+	// answer was a failure: the database may have kept them all the same.
+	Again bool
 }
 
 // issueLinkTask joins a task link's task, lt, with lts, its workspace's
@@ -206,7 +209,8 @@ func sharedDocs(tx *gorm.DB, teamID int64, links []projectmodel.IssueLink, now t
 // NOTHING), so a removed link stays removed; a link to the issue's own page
 // is skipped, and so is a Pano doc not shared with the team. The cap counts
 // under the issue's row lock, after the team's when a doc is among them.
-// Each new link writes a history row, put down to its writer.
+// Each new link writes a history row, put down to its writer. Sent Again, a
+// link stored the first time counts as new: nobody was told of it.
 func (r *repository) CopyIssueLinks(ctx context.Context, c IssueLinkCopy) (teamID int64, added int, err error) {
 	err = r.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		self, err := coredb.First[issueSelf](tx.Model(&projectmodel.Issue{}).Select("addon_projects_issues.id, addon_projects_issues.team_id, addon_projects_issues.number, COALESCE(addon_projects_team_keys.issue_key, '') AS team_key").
@@ -261,7 +265,17 @@ func (r *repository) CopyIssueLinks(ctx context.Context, c IssueLinkCopy) (teamI
 				return err
 			}
 		}
-		return nil
+		if !c.Again || added > 0 {
+			return nil
+		}
+		ids := make([]int64, len(c.Links))
+		for i, l := range c.Links {
+			ids[i] = l.ID
+		}
+		var kept int64
+		err = tx.Model(&projectmodel.IssueLink{}).Where("issue_id = ? AND id IN ?", self.ID, ids).Count(&kept).Error
+		added = int(kept)
+		return err
 	})
 	if err != nil {
 		return 0, 0, err

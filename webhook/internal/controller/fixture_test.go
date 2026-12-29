@@ -492,7 +492,7 @@ func setup(t *testing.T) fixture {
 
 // dispatch queues the deliveries of an event that comes now.
 func (f fixture) dispatch(ctx context.Context, ev addon.Event) error {
-	return f.c.dispatch(ctx, waiting{ev, f.clock.now()})
+	return f.c.dispatch(ctx, ctx, waiting{ev, f.clock.now()})
 }
 
 func ptr[T any](v T) *T { return &v }

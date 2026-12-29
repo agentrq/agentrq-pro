@@ -9,7 +9,6 @@ package projectlive
 
 import (
 	"context"
-	"time"
 
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
@@ -39,8 +38,8 @@ type Host struct {
 	Listening    func(userID int64) bool
 	AnyListening func() bool
 	Events       func(ctx context.Context) (<-chan addon.Event, error)
-	// Sleep waits between two reads that fail; nil is again.Sleep.
-	Sleep func(ctx context.Context, d time.Duration) bool
+	// Retries makes the reads that fail again.
+	Retries *again.Group
 }
 
 // Publisher counts each change and tells the team's open pages of it.
@@ -230,7 +229,7 @@ type telling struct {
 // background, holding up neither the change nor the events after it: a page
 // that is not told shows what was until it is loaded again. Nobody is told
 // before all is read, so nobody is told twice. The change may be a request's,
-// which ends before the reads made again do.
+// which may end before the reads made again do.
 func (p *Publisher) tell(ctx context.Context, what string, read func(ctx context.Context) ([]telling, error)) {
 	try := func(ctx context.Context) error {
 		if !p.h.AnyListening() {
@@ -254,11 +253,10 @@ func (p *Publisher) tell(ctx context.Context, what string, read func(ctx context
 		return
 	}
 	zlog.Warn().Err(err).Msg("[projects] failed to read whom to tell of " + what + ": it is read again")
-	ctx = context.WithoutCancel(ctx)
-	go func() {
+	p.h.Retries.Go(ctx, err, func(ctx context.Context) error {
 		defer recovered.Log("projects: telling the open pages of " + what)
-		if err := again.Do(ctx, p.h.Sleep, again.Longest, func() error { return try(ctx) }); err != nil {
-			zlog.Error().Err(err).Msg("[projects] the open pages were not told of " + what)
-		}
-	}()
+		return try(ctx)
+	}, func(err error) {
+		zlog.Error().Err(err).Msg("[projects] the open pages were not told of " + what)
+	})
 }
