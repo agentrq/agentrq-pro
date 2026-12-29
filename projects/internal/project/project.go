@@ -290,6 +290,19 @@ func checkDescription(d string) error {
 	return nil
 }
 
+// Check is what is wrong with the fields as a person sends them, for what
+// writes a project otherwise.
+func Check(f projectentity.ProjectFields) error {
+	_, err := projectColumns(f)
+	return err
+}
+
+// CheckMilestone is Check for a milestone's.
+func CheckMilestone(f projectentity.MilestoneFields) error {
+	_, err := milestoneColumns(f)
+	return err
+}
+
 // columns are the project columns the fields set, checked.
 func projectColumns(f projectentity.ProjectFields) (map[string]any, error) {
 	set := map[string]any{}

@@ -310,7 +310,7 @@ func deleteProjectParts(tx *gorm.DB, projectID int64) error {
 	if err := tx.Where("issue_id IN (?)", issues).Delete(&projectmodel.IssueLink{}).Error; err != nil {
 		return err
 	}
-	for _, m := range []any{&projectmodel.Issue{}, &projectmodel.ProjectMilestone{}, &projectmodel.ProjectLink{}, &projectmodel.ProjectWorkspace{}} {
+	for _, m := range []any{&projectmodel.Issue{}, &projectmodel.ProjectMilestone{}, &projectmodel.ProjectLink{}, &projectmodel.ProjectWorkspace{}, &projectmodel.ImportedRow{}, &projectmodel.ImportedPerson{}} {
 		if err := tx.Where("project_id = ?", projectID).Delete(m).Error; err != nil {
 			return err
 		}

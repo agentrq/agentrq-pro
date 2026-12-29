@@ -1,0 +1,272 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package projectrepo
+
+import (
+	"context"
+	"time"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"github.com/agentrq/agentrq-pro/internal/limit"
+	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
+	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
+	"github.com/agentrq/agentrq-pro/teams"
+	"github.com/agentrq/agentrq/backend/addon"
+)
+
+// AccountStore is what an account's data export reads and its import writes.
+type AccountStore struct {
+	db func(context.Context) *gorm.DB
+}
+
+// NewAccountStore is the store over AgentRQ's database, db.
+func NewAccountStore(db func(ctx context.Context) *gorm.DB) *AccountStore { return &AccountStore{db} }
+
+// In is the store in tx, a transaction of the server's, with its context: for
+// what the server calls in it.
+func (r *AccountStore) In(tx *gorm.DB) (context.Context, *AccountStore) {
+	return tx.Statement.Context, &AccountStore{func(context.Context) *gorm.DB { return tx }}
+}
+
+func (r *AccountStore) conn(ctx context.Context) *gorm.DB { return r.db(ctx).WithContext(ctx) }
+
+// steps runs each until one fails.
+func steps(all ...func() error) error {
+	for _, step := range all {
+		if err := step(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// AccountRows are the projects of the teams the account is in, with all in
+// them, in the order the pages show them. The teams are read once, and every
+// other read is of those alone, so what any member reads is what comes out.
+func (r *AccountStore) AccountRows(ctx context.Context, accountID int64) (projectmodel.AccountRows, error) {
+	var out projectmodel.AccountRows
+	in := []int64{}
+	of := func(order string) *gorm.DB { return r.conn(ctx).Where("team_id IN ?", in).Order(order) }
+	err := steps(
+		func() error { return teamsOf(r.conn(ctx), accountID).Scan(&in).Error },
+		func() error { return of("team_id").Find(&out.Keys).Error },
+		func() error {
+			return r.conn(ctx).Model(&coremodel.Workspace{}).Where("user_id = ?", accountID).Order("id").Pluck("id", &out.Own).Error
+		},
+		func() error { return of("team_id, sort_order, id").Find(&out.Projects).Error },
+		func() error { return of("sort_order, id").Find(&out.Milestones).Error },
+		func() error { return of("sort_order, id").Find(&out.Links).Error },
+		func() error { return of("id").Find(&out.Workspaces).Error },
+		func() error { return of("number").Find(&out.Issues).Error },
+		func() error { return of("id").Find(&out.IssueLinks).Error },
+		func() error { return of("created_at, issue_id, blocker_id").Find(&out.Blockers).Error },
+		func() error { return of("id").Find(&out.Activities).Error },
+		func() error {
+			db := r.conn(ctx)
+			return db.Model(&projectmodel.IssueTask{}).
+				Select("addon_projects_issue_tasks.task_id, addon_projects_issue_tasks.issue_id, addon_projects_issue_tasks.created_at, tasks.user_id, tasks.workspace_id, tasks.status").
+				Joins("JOIN tasks ON tasks.id = addon_projects_issue_tasks.task_id").
+				Where("addon_projects_issue_tasks.issue_id IN (?)", db.Model(&projectmodel.Issue{}).Select("id").Where("team_id IN ?", in)).
+				Order("addon_projects_issue_tasks.created_at, addon_projects_issue_tasks.task_id").Scan(&out.Tasks).Error
+		},
+		func() error {
+			db := r.conn(ctx)
+			return projectTriggers(db.Model(&coremodel.EventTrigger{}), db.Model(&projectmodel.Project{}).Select("id").Where("team_id IN ?", in)).
+				Select("id, event_id, target_id AS project_id, title, body, created_at").Where("user_id = ?", accountID).Order("id").Scan(&out.Triggers).Error
+		},
+	)
+	return out, err
+}
+
+// ImportedPeople are the names of those among ids who came with an import.
+func (r *AccountStore) ImportedPeople(ctx context.Context, ids []int64) (map[int64]string, error) {
+	var rows []projectmodel.ImportedPerson
+	if err := r.conn(ctx).Where("id IN ?", ids).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make(map[int64]string, len(rows))
+	for _, p := range rows {
+		out[p.ID] = p.Name
+	}
+	return out, nil
+}
+
+// LockImportTeams holds the teams an import adds to, their projects and issue
+// numbers, in the order every change takes them, until the transaction ends.
+// Teams' own part of the import, which goes first, holds the teams already.
+func (r *AccountStore) LockImportTeams(ctx context.Context, teamIDs []int64) error {
+	hold := func(m any, key string) error {
+		var ids []int64
+		return r.conn(ctx).Model(m).Clauses(clause.Locking{Strength: "UPDATE"}).Where("team_id IN ?", teamIDs).Order(key).Pluck(key, &ids).Error
+	}
+	return steps(
+		func() error { return hold(&projectmodel.Project{}, "id") },
+		func() error { return hold(&projectmodel.TeamKey{}, "team_id") },
+	)
+}
+
+// AccountState is what the teams have that an import adds to, and what the
+// account has for them at now.
+func (r *AccountStore) AccountState(ctx context.Context, accountID int64, teamIDs []int64, now time.Time) (projectmodel.AccountState, error) {
+	out := projectmodel.AccountState{
+		Keys: map[int64]projectmodel.TeamKey{}, Rows: map[projectmodel.TeamPlace]int64{}, Milestones: map[int64]int{}, Parents: map[int64]int64{},
+		Docs: map[int64]bool{}, Worked: map[int64]bool{}, SharedWorkspaces: map[projectmodel.TeamPlace]bool{}, SharedDocs: map[projectmodel.TeamPlace]bool{},
+	}
+	in := func() *gorm.DB { return r.conn(ctx).Where("team_id IN ?", teamIDs) }
+	var keys []projectmodel.TeamKey
+	var rows []projectmodel.ImportedRow
+	var milestones []projectmodel.ProjectMilestone
+	var workspaces []coremodel.Workspace
+	var docs, worked []int64
+	var places, shown []projectmodel.TeamPlace
+	err := steps(
+		func() error { return in().Find(&keys).Error },
+		func() error { return in().Find(&rows).Error },
+		func() error { return in().Select("id, team_id, status").Find(&out.Projects).Error },
+		func() error {
+			return in().Select("id, team_id, number, project_id, parent_id").Find(&out.Issues).Error
+		},
+		func() error { return in().Select("project_id, key_hash").Find(&out.Links).Error },
+		func() error { return in().Select("project_id, workspace_id").Find(&out.Workspaces).Error },
+		func() error { return in().Select("id, project_id").Find(&milestones).Error },
+		func() error { return in().Order("id").Find(&out.People).Error },
+		func() error {
+			return r.conn(ctx).Select("id, fork_of_id").Where("user_id = ?", accountID).Find(&workspaces).Error
+		},
+		func() error {
+			return r.conn(ctx).Model(&coremodel.PanoDoc{}).Where("user_id = ? AND expires_at > ?", accountID, now).Pluck("id", &docs).Error
+		},
+		func() error {
+			db := r.conn(ctx)
+			return db.Model(&projectmodel.IssueTask{}).Where("task_id IN (?)", db.Model(&coremodel.Task{}).Select("id").Where("user_id = ?", accountID)).Pluck("task_id", &worked).Error
+		},
+		func() error {
+			return teams.WorkspaceShares(r.conn(ctx)).Select("team_id, workspace_id AS id").
+				Where("team_id IN ? AND user_id = ? AND hide_tasks = ?", teamIDs, accountID, false).Scan(&places).Error
+		},
+		func() error {
+			return teams.PanoDocShares(r.conn(ctx)).Select("team_id, doc_id AS id").Where("team_id IN ?", teamIDs).Scan(&shown).Error
+		},
+	)
+	for _, k := range keys {
+		out.Keys[k.TeamID] = k
+	}
+	for _, row := range rows {
+		out.Rows[projectmodel.TeamPlace{TeamID: row.TeamID, ID: row.FileID}] = row.RowID
+	}
+	for _, m := range milestones {
+		out.Milestones[m.ProjectID]++
+	}
+	for _, w := range workspaces {
+		out.Parents[w.ID] = w.ID
+		if w.ForkOfID != 0 {
+			out.Parents[w.ID] = w.ForkOfID
+		}
+	}
+	for _, id := range docs {
+		out.Docs[id] = true
+	}
+	for _, id := range worked {
+		out.Worked[id] = true
+	}
+	for _, p := range places {
+		out.SharedWorkspaces[p] = true
+	}
+	for _, p := range shown {
+		out.SharedDocs[p] = true
+	}
+	return out, err
+}
+
+// taskBatch is how many ids one statement names: SQLite takes at most 32766
+// values in one.
+const taskBatch = 10_000
+
+// TaskWorkspaces is the workspace each of the account's own tasks among ids is
+// in; one that is not the account's is left out.
+func (r *AccountStore) TaskWorkspaces(ctx context.Context, accountID int64, ids []int64) (map[int64]int64, error) {
+	out := make(map[int64]int64, len(ids))
+	for len(ids) > 0 {
+		some := ids[:min(len(ids), taskBatch)]
+		ids = ids[len(some):]
+		var rows []coremodel.Task
+		if err := r.conn(ctx).Select("id, workspace_id").Where("user_id = ? AND id IN ?", accountID, some).Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, t := range rows {
+			out[t.ID] = t.WorkspaceID
+		}
+	}
+	return out, nil
+}
+
+// ProjectsWithoutPlace is how many of more projects of the teams the account's
+// organization has no place for, and why.
+func (r *AccountStore) ProjectsWithoutPlace(ctx context.Context, accountID int64, teamIDs []int64, more int) (int, string, error) {
+	short, no, err := r.places(ctx, accountID, teamIDs, more)
+	if err != nil || no == nil {
+		return 0, "", err
+	}
+	return int(short), no.Message, nil
+}
+
+// places asks for more places for projects of the teams, holding everybody in
+// them, as takePlace does.
+func (r *AccountStore) places(ctx context.Context, accountID int64, teamIDs []int64, more int) (int64, *addon.Refusal, error) {
+	var members []int64
+	if err := teams.Members(r.conn(ctx)).Select("user_id").Where("team_id IN ?", teamIDs).Pluck("user_id", &members).Error; err != nil {
+		return 0, nil, err
+	}
+	return limit.Short(r.conn(ctx), accountID, Projects, int64(more), members...)
+}
+
+// importBatch is how many rows one statement stores.
+const importBatch = 500
+
+func store[T any](db *gorm.DB, rows []T) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	return db.CreateInBatches(rows, importBatch).Error
+}
+
+// AddAccountRows stores what an import brings into the teams, and takes their
+// projects' places in the account's organization: an *addon.Refusal when there
+// are not enough, and limit.ErrMeanwhile, which running the import again
+// answers, when somebody took one at the same moment.
+func (r *AccountStore) AddAccountRows(ctx context.Context, accountID int64, teamIDs []int64, rows projectmodel.AccountRows) error {
+	db := r.conn(ctx)
+	return steps(
+		func() error { return store(db, rows.People) },
+		func() error { return store(db, rows.Projects) },
+		func() error { return store(db, rows.Milestones) },
+		func() error { return store(db, rows.Links) },
+		func() error { return store(db, rows.Workspaces) },
+		func() error { return store(db, rows.Issues) },
+		func() error { return store(db, rows.IssueLinks) },
+		func() error { return store(db, rows.Blockers) },
+		func() error { return store(db, rows.Activities) },
+		func() error { return store(db, rows.IssueTasks) },
+		func() error { return store(db, rows.Imported) },
+		func() error {
+			if len(rows.Keys) == 0 {
+				return nil
+			}
+			return db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "team_id"}}, DoUpdates: clause.AssignmentColumns([]string{"issue_key", "last_number"})}).Create(&rows.Keys).Error
+		},
+		func() error {
+			if len(rows.Projects) == 0 {
+				return nil
+			}
+			_, no, err := r.places(ctx, accountID, teamIDs, 0)
+			if err == nil && no != nil {
+				return no
+			}
+			return err
+		},
+	)
+}
