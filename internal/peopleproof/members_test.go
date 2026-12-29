@@ -307,6 +307,34 @@ func TestARemovedMemberIsRefused(t *testing.T) {
 	}
 }
 
+// A member who shared their workspace there with another address of theirs,
+// through a team, reads nothing of it there once they are removed: the account
+// they leave behind is in that team no more.
+func TestARemovedMemberIsSeenInNoTeam(t *testing.T) {
+	s := serve(t)
+	founder := s.signIn(founderTag + "@example.com")
+	member, own := s.member(founder)
+	aside := s.signIn("zqaside@example.net")
+	m := &maker{s: s, p: member, tag: lentTag, of: things{}}
+	ws := m.pick(m.call("POST", "/workspaces", `{"workspace":{"name":"`+lentTag+`-ws","description":"d"}}`), "workspace.id")
+	m.call("POST", "/workspaces/"+ws+"/tasks", `{"task":{"createdBy":"human","title":"`+lentTag+` task","body":"b","assignee":"human"}}`)
+	team := m.pick(m.call("POST", "/teams", `{"name":"aside"}`), "id")
+	tm := "/teams/" + team
+	version := func() string { return m.pick(m.call("GET", tm, ""), "version") }
+	invited := m.call("POST", tm+"/invitations", `{"email":"`+aside.email+`","version":`+version()+`}`)
+	(&maker{s: s, p: aside}).call("POST", "/invitations/"+m.pick(invited, "invitation.id")+"/accept", "")
+	m.call("PUT", "/workspaces/"+ws+"/shares/"+team, `{"version":`+version()+`,"tasks":true,"memory":true}`)
+	tasks := request{method: http.MethodGet, path: "/api/v1" + tm + "/tasks"}
+	if got := s.send(aside, tasks); got.status != http.StatusOK || !strings.Contains(got.body, lentTag+" task") {
+		t.Fatalf("shared with another address of theirs, the team's tasks answer %d %s", got.status, clip(got.body))
+	}
+
+	s.remove(founder, own)
+	if got := s.send(aside, tasks); got.status != http.StatusOK || strings.Contains(got.body, lentTag) {
+		t.Errorf("after the removal, the team's tasks answer %d %s", got.status, clip(got.body))
+	}
+}
+
 // In their own browser again, a removed member is an outsider like any other.
 func TestARemovedMemberIsAnOutsider(t *testing.T) {
 	s := serve(t)

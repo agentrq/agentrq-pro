@@ -27,6 +27,7 @@ import (
 	"github.com/agentrq/agentrq-pro/authn/internal/repository"
 	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
 	"github.com/agentrq/agentrq-pro/internal/people/peopletest"
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
 )
 
 var errDown = errors.New("database unavailable")
@@ -86,6 +87,9 @@ func TestMain(m *testing.M) {
 			check(err)
 			check(peopletest.Migrate(db))
 			check(db.AutoMigrate(&model.Account{}, &model.Organization{}, &model.Member{}, &model.Frozen{}, &model.Invitation{}, &model.InvitationEmails{}, &model.Guest{}))
+			// Teams is built in with these tests, and hears of an account that
+			// is closed and kept.
+			check(db.AutoMigrate(teammodel.Models()...))
 			conns, err := db.DB()
 			check(err)
 			check(conns.Close())

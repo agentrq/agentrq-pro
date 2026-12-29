@@ -18,6 +18,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
+	"github.com/agentrq/agentrq-pro/internal/frozen"
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -332,12 +333,27 @@ func (r *repository) ListFrozen(ctx context.Context) (ids []int64, err error) {
 }
 
 func (r *repository) FreezeMemberships(ctx context.Context, userID int64) error {
-	return r.conn(ctx).Exec("INSERT INTO addon_authn_frozen (id, created_at, organization_id, user_id) SELECT id, ?, organization_id, user_id FROM addon_authn_members WHERE user_id = ?",
-		time.Now().UTC(), userID).Error
+	var members []model.Member
+	if err := r.conn(ctx).Where("user_id = ?", userID).Order("id").Find(&members).Error; err != nil {
+		return err
+	}
+	for _, m := range members {
+		if err := r.SaveFrozen(ctx, model.Frozen{ID: m.ID, CreatedAt: time.Now().UTC(), OrganizationID: m.OrganizationID, UserID: userID}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (r *repository) SaveFrozen(ctx context.Context, f model.Frozen) error {
-	return r.conn(ctx).Create(&f).Error
+	if err := r.conn(ctx).Create(&f).Error; err != nil {
+		return err
+	}
+	// Their own goes only with the person, whose deletion tells of itself.
+	if f.ID == f.UserID {
+		return nil
+	}
+	return frozen.Tell(r.DB(ctx), f.ID)
 }
 
 func (r *repository) DeleteFrozen(ctx context.Context, accountID int64) error {

@@ -83,10 +83,10 @@ func TestARemovedMembersSocketsAreEnded(t *testing.T) {
 
 	// A machine of each one's, connected, with a session on it.
 	type held struct {
-		theirs            things
-		session           string
-		again             string
-		lent              map[string]string
+		theirs    things
+		session   string
+		again     string
+		lent      map[string]string
 		term, acp <-chan struct{}
 	}
 	holding := func(p *person, tag string) held {

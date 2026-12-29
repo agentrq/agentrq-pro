@@ -18,7 +18,7 @@ const pro = { promises, id: 2, name: 'Pro', description: 'For work.', trialDays:
 const studio = { ...pro, id: 3, name: 'Studio', description: '', trialDays: 0, seatMonth: 6000, seatYear: 60000, agentMonth: 0 }
 const at = '2027-01-27T12:00:00Z'
 const renewals = { month: 'I agree that the subscription starts at once and renews by itself every month, and that I pay for it each time, until I cancel.', year: 'I agree that the subscription starts at once and renews by itself every year, and that I pay for it each time, until I cancel.' }
-const none = { renewals, status: 'none', plan: null, seats: 0, extraAgents: 0, people: 1, seatsMost: 1000, trialUsed: false, canSubscribe: true, hasCustomer: false, unknownPrice: false, accountId: '7', offers: [pro] }
+const none = { renewals, status: 'none', plan: null, seats: 0, extraAgents: 0, people: 1, seatsMost: 1000, trialUsed: false, canSubscribe: true, hasCustomer: false, unknownPrice: false, organizationId: '7', offers: [pro] }
 const active = { ...none, status: 'active', plan: pro, period: 'month', seats: 1, extraAgents: 5, seatAmount: 2000, agentAmount: 100, paidUntil: at, trialUsed: true, canSubscribe: false, hasCustomer: true, offers: [pro, studio] }
 const quote = { atOnce: true, due: 155, dueTaxed: true, dueTotal: 169, at, recurring: 2700, recurringTaxed: true, recurringTotal: 2936, from: at, seats: 1 }
 const planned = { from: at, priceId: 'price_2', plan: pro, period: 'month', seats: 1, extraAgents: 1 }
@@ -1121,28 +1121,28 @@ describe('the Billing tab', () => {
     })
 
     it('says nothing of this organization to who paid for another', async () => {
-      at_('/settings?tab=addon-stripe-billing&checkout=done&account=8')
+      at_('/settings?tab=addon-stripe-billing&checkout=done&organization=8')
       await open(active)
       expect(text('billing-news')).toEqual(['You subscribed for another organization. This page shows the one you work in now.'])
       expect(one('billing-begin')).toBeUndefined()
       expect(window.location.search).toBe('?tab=addon-stripe-billing')
       app.unmount()
-      at_('/settings?checkout=back&account=8')
+      at_('/settings?checkout=back&organization=8')
       await open(none)
       expect(one('billing-news')).toBeUndefined()
       app.unmount()
-      at_('/settings?checkout=done&account=7')
+      at_('/settings?checkout=done&organization=7')
       await open(active)
       expect(text('billing-news')[0]).toContain('Your subscription has begun.')
     })
 
     it('says so to who comes from an email about another organization', async () => {
-      at_('/settings?tab=addon-stripe-billing&account=8')
+      at_('/settings?tab=addon-stripe-billing&organization=8')
       await open(active)
       expect(text('billing-news')).toEqual(['This page shows the organization you work in now. Your email was about another one: nothing here changes that one.'])
       expect(window.location.search).toBe('?tab=addon-stripe-billing')
       app.unmount()
-      at_('/settings?tab=addon-stripe-billing&account=7')
+      at_('/settings?tab=addon-stripe-billing&organization=7')
       await open(active)
       expect(one('billing-news')).toBeUndefined()
       expect(window.location.search).toBe('?tab=addon-stripe-billing')
@@ -1150,7 +1150,7 @@ describe('the Billing tab', () => {
 
     it('says so where they cannot see the plan, too', async () => {
       const no = says(403, 'Only an admin of the organization can see and change its plan.')
-      at_('/settings?tab=addon-stripe-billing&account=8')
+      at_('/settings?tab=addon-stripe-billing&organization=8')
       await open(no)
       expect(text('billing-from')).toEqual(['You were sent here for one of your organizations, which may be another one than you work in now.'])
       app.unmount()

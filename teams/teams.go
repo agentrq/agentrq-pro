@@ -16,6 +16,7 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 
 	"github.com/agentrq/agentrq-pro/internal/accountid"
+	"github.com/agentrq/agentrq-pro/internal/frozen"
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/teams/team"
 	"github.com/agentrq/agentrq-pro/teams/teamapi"
@@ -57,6 +58,7 @@ var AddOn = addon.AddOn{
 func init() {
 	addon.Register(AddOn)
 	limit.Register(teamrepo.Teams)
+	frozen.On(accountFrozen)
 }
 
 // build makes the team code on the host, once the license covers it: the team rows' store, the

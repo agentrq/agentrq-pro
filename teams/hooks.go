@@ -7,6 +7,7 @@ package teams
 import (
 	"context"
 	"reflect"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -128,6 +129,16 @@ func moveAccountID(tx *gorm.DB, oldID, newID int64) error {
 	}
 	return runHooks(func(h Hooks) func(*gorm.DB, int64, int64) error { return h.AccountIDReset },
 		func(f func(*gorm.DB, int64, int64) error) error { return f(tx, oldID, newID) })
+}
+
+// accountFrozen is what Teams does, whether it is on or not, when the sign-in add-on
+// closes and keeps the account of somebody who is in an organization no more.
+func accountFrozen(tx *gorm.DB, accountID int64) error {
+	// A server set up without Teams, as a test's may be, has none of its rows.
+	if !slices.ContainsFunc(addon.Registered(), func(a addon.AddOn) bool { return a.Name == AddOn.Name }) {
+		return nil
+	}
+	return teamrepo.New(nil, hookDeps(nil)).Freeze(tx, accountID, time.Now())
 }
 
 // serverHooks are Teams' part in the server's own changes (teamrepo.Hooks),

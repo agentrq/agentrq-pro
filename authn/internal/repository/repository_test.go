@@ -22,6 +22,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
 	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
+	"github.com/agentrq/agentrq-pro/internal/frozen"
 	"github.com/agentrq/agentrq-pro/internal/people/peopletest"
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -374,20 +375,50 @@ func TestFrozen(t *testing.T) {
 		listed(91, 92)
 		frozen(70, 8, 0)
 
+		stop := s.fail("create", 1)
+		if err := s.FreezeMemberships(ctx, 8); !errors.Is(err, errDown) {
+			t.Errorf("not frozen: %v", err)
+		}
+		stop()
+
 		s.fail("query", 1)
-		s.fail("raw", 1)
 		s.fail("create", 1)
 		s.fail("delete", 1)
 		for name, step := range map[string]func() error{
 			"one not read": func() error { _, err := s.GetFrozen(ctx, 70, 8); return err },
 			"not listed":   func() error { _, err := s.ListFrozen(ctx); return err },
-			"not frozen":   func() error { return s.FreezeMemberships(ctx, 8) },
+			"none read":    func() error { return s.FreezeMemberships(ctx, 8) },
 			"not saved":    func() error { return s.SaveFrozen(ctx, model.Frozen{ID: 93}) },
 			"not let go":   func() error { return s.DeleteFrozen(ctx, 91) },
 		} {
 			if err := step(); !errors.Is(err, errDown) {
 				t.Errorf("%s: %v", name, err)
 			}
+		}
+	})
+}
+
+// Who listens is told of each frozen account that is not its person's own,
+// and a refusal fails the freezing.
+func TestAFrozenAccountIsToldOf(t *testing.T) {
+	onEach(t, func(t *testing.T, s *store) {
+		var told []int64
+		var answer error
+		frozen.On(func(_ *gorm.DB, id int64) error {
+			told = append(told, id)
+			return answer
+		})
+		defer frozen.On(nil)
+		s.must(s.SaveFrozen(ctx, model.Frozen{ID: 92, CreatedAt: at, OrganizationID: 60, UserID: 8}))
+		s.must(s.SaveFrozen(ctx, model.Frozen{ID: 7, CreatedAt: at, OrganizationID: 70, UserID: 7}))
+		s.must(s.db.Create(&model.Member{ID: 93, CreatedAt: at, OrganizationID: 80, UserID: 8, Role: model.RoleMember}).Error)
+		s.must(s.FreezeMemberships(ctx, 8))
+		if !slices.Equal(told, []int64{92, 93}) {
+			t.Errorf("told of %v", told)
+		}
+		answer = errDown
+		if err := s.SaveFrozen(ctx, model.Frozen{ID: 94, CreatedAt: at, OrganizationID: 90, UserID: 8}); !errors.Is(err, errDown) {
+			t.Errorf("a refusal: %v", err)
 		}
 	})
 }

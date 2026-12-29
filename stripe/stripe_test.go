@@ -254,7 +254,9 @@ func TestSubscribing(t *testing.T) {
 			t.Fatalf("%d %v", status, page)
 		}
 		made := pretend.Checkouts()[had:]
-		if len(made) != 1 || made[0].TrialDays != 14 || !made[0].Managed || !strings.HasSuffix(made[0].Done, "/settings?tab=addon-stripe-billing&account="+monoflake.ID(ada).String()+"&checkout=done") {
+		var mine int64
+		must(t, s.DB().Table("addon_authn_members").Where("id = ?", ada).Select("organization_id").Scan(&mine).Error)
+		if len(made) != 1 || made[0].TrialDays != 14 || !made[0].Managed || !strings.HasSuffix(made[0].Done, "/settings?tab=addon-stripe-billing&organization="+monoflake.ID(mine).String()+"&checkout=done") {
 			t.Fatalf("%+v", made)
 		}
 		pretend.Pay(made[0].ID)

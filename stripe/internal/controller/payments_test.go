@@ -98,7 +98,7 @@ func TestToldBeforeAPayment(t *testing.T) {
 		if got := w.reminded(t, paid.Add(-tc.ahead)); !slices.Equal(got, want) {
 			t.Fatalf("%s: %q, want %q", name, got, want)
 		}
-		for _, says := range append(tc.says, date(paid), `"Person 7’s organization"`, "cancel before then", "https://app.example/settings?tab=addon-stripe-billing&account=00000000007\n", "Manage subscription") {
+		for _, says := range append(tc.says, date(paid), `"Person 7’s organization"`, "cancel before then", "https://app.example/settings?tab=addon-stripe-billing&organization=00000000001\n", "Manage subscription") {
 			if !strings.Contains(w.bodies[0], says) {
 				t.Errorf("%s does not say %q: %s", name, says, w.bodies[0])
 			}

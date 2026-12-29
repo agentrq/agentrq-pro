@@ -259,10 +259,10 @@ async function confirmed() {
 
 // By the month or by the year, as a link to this page says.
 const wanted = new URL(window.location.href).searchParams.get('period') ?? ''
-// What they come back from at Stripe: done, back or portal, and the account it
-// was for. This page may show another one by now.
+// What they come back from at Stripe: done, back or portal, and the organization
+// it was for. This page may show another one by now.
 let back = ''
-let account = null
+let organization = null
 // Whether it named one, also when this page cannot tell which one it shows.
 const from = ref(false)
 
@@ -285,9 +285,9 @@ async function start() {
   if (answer) show(answer)
   loading.value = false
   if (!billing.value) return
-  const elsewhere = account && account !== billing.value.accountId
+  const elsewhere = organization && organization !== billing.value.organizationId
   if (back === 'done' && !elsewhere) return confirmed()
-  // An email about a subscription leads here with the account alone.
+  // An email about a subscription leads here with the organization alone.
   if (!back && elsewhere) await greet('This page shows the organization you work in now. Your email was about another one: nothing here changes that one.')
   if (back === 'done') await greet('You subscribed for another organization. This page shows the one you work in now.')
   // Whatever they did or paid at Stripe may not be here yet, however they came
@@ -315,13 +315,13 @@ onMounted(() => {
   window.addEventListener('focus', focused)
   const here = new URL(window.location.href)
   back = here.searchParams.get('checkout')
-  account = here.searchParams.get('account')
-  from.value = !!account
-  if (back || account) {
+  organization = here.searchParams.get('organization')
+  from.value = !!organization
+  if (back || organization) {
     // Said once: not again when the page is loaded anew. The router keeps the
     // address in its state too, and would put it back.
     here.searchParams.delete('checkout')
-    here.searchParams.delete('account')
+    here.searchParams.delete('organization')
     window.history.replaceState({ ...window.history.state, current: here.pathname + here.search + here.hash }, '', here)
   }
   return start()

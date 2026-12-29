@@ -409,6 +409,39 @@ func (r *Repo) ListTeamMembers(ctx context.Context, teamID int64) ([]TeamMemberW
 	return rows, err
 }
 
+// unmember is callerID ending m, in tx: the membership goes, with what its
+// account shared with the team, and the team's log says who ended it.
+func (r *Repo) unmember(tx *gorm.DB, m teammodel.TeamMember, callerID int64, act *teammodel.TeamManagementActivity) error {
+	teamID, userID := m.TeamID, m.UserID
+	if err := tx.Where("id = ?", m.ID).Delete(&teammodel.TeamMember{}).Error; err != nil {
+		return err
+	}
+	if err := r.deps.MemberLeaving(tx, teamID, callerID, userID, act.CreatedAt); err != nil {
+		return err
+	}
+	var shared []int64
+	if err := tx.Model(&teammodel.WorkspaceShare{}).Where("team_id = ? AND user_id = ?", teamID, userID).Pluck("workspace_id", &shared).Error; err != nil {
+		return err
+	}
+	if err := dropTeamSkillChoices(tx, teamID, shared); err != nil {
+		return err
+	}
+	if err := tx.Where("team_id = ? AND user_id = ?", teamID, userID).Delete(&teammodel.WorkspaceShare{}).Error; err != nil {
+		return err
+	}
+	if err := tx.Where("team_id = ? AND user_id = ?", teamID, userID).Delete(&teammodel.PanoDocShare{}).Error; err != nil {
+		return err
+	}
+	if err := dropStaleExclusions(tx, []int64{userID}); err != nil {
+		return err
+	}
+	act.TeamID, act.ActorUserID, act.Action = teamID, callerID, teammodel.TeamActivityMemberLeft
+	if userID != callerID {
+		act.Action, act.TargetUserID = teammodel.TeamActivityMemberRemoved, &userID
+	}
+	return Record(tx, *act)
+}
+
 // member is the user's membership of the team; addon.ErrNotFound when they are
 // not in it.
 func Member(tx *gorm.DB, teamID, userID int64) (teammodel.TeamMember, error) {
@@ -434,33 +467,7 @@ func (r *Repo) RemoveTeamMember(ctx context.Context, teamID, callerID, userID, v
 		if err := keep(tx, act.CreatedAt); err != nil {
 			return err
 		}
-		if err := tx.Where("id = ?", m.ID).Delete(&teammodel.TeamMember{}).Error; err != nil {
-			return err
-		}
-		if err := r.deps.MemberLeaving(tx, teamID, callerID, userID, act.CreatedAt); err != nil {
-			return err
-		}
-		var shared []int64
-		if err := tx.Model(&teammodel.WorkspaceShare{}).Where("team_id = ? AND user_id = ?", teamID, userID).Pluck("workspace_id", &shared).Error; err != nil {
-			return err
-		}
-		if err := dropTeamSkillChoices(tx, teamID, shared); err != nil {
-			return err
-		}
-		if err := tx.Where("team_id = ? AND user_id = ?", teamID, userID).Delete(&teammodel.WorkspaceShare{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("team_id = ? AND user_id = ?", teamID, userID).Delete(&teammodel.PanoDocShare{}).Error; err != nil {
-			return err
-		}
-		if err := dropStaleExclusions(tx, []int64{userID}); err != nil {
-			return err
-		}
-		act.TeamID, act.ActorUserID, act.Action = teamID, callerID, teammodel.TeamActivityMemberLeft
-		if userID != callerID {
-			act.Action, act.TargetUserID = teammodel.TeamActivityMemberRemoved, &userID
-		}
-		if err := Record(tx, act); err != nil {
+		if err := r.unmember(tx, m, callerID, &act); err != nil {
 			return err
 		}
 		var left int64
