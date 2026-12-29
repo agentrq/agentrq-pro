@@ -6,7 +6,8 @@
 
 <!-- One issue on one line: priority, identifier, status, the blocked mark
      while it waits on an open issue, title, its
-     sub-issues and milestone, then who is on it and when it last changed.
+     sub-issues and milestone, how far its tasks are, then who is on it and
+     when it last changed.
      Each sits in a slot of its own width, so a column of rows lines up and
      nothing moves when a value changes length; text is trimmed to its cap
      height, so it centers on the icons. A sub-issue is one step in.
@@ -22,7 +23,7 @@
     <StatusIcon :status="issue.status" />
     <!-- Kept when empty, so a mark arriving moves nothing. -->
     <span class="w-3.5 -ml-1 shrink-0 flex justify-center" data-test="issue-blocked-slot"><BlockedMark v-if="blocked" :label="blocked" /></span>
-    <span class="flex items-center gap-2 min-w-0 flex-1">
+    <span class="relative self-stretch flex items-center gap-2 min-w-0 flex-1">
       <span class="truncate min-w-0 [text-box:trim-both_cap_alphabetic] py-1 -my-1" data-test="issue-title"
             :class="closed ? 'text-gray-500 dark:text-zinc-500' : 'text-gray-900 dark:text-zinc-100'">{{ issue.title }}</span>
       <span v-if="here" class="shrink-0 text-[11px] text-gray-400 dark:text-zinc-500 [text-box:trim-both_cap_alphabetic]" data-test="issue-here">This issue</span>
@@ -35,7 +36,11 @@
         <ProjectMark name="milestone" :size="12" class="w-3 h-3" />
         <span class="truncate max-w-28 [text-box:trim-both_cap_alphabetic] py-1 -my-1">{{ issue.milestone.name }}</span>
       </span>
+      <!-- How far its tasks are, on a phone: a line under the title, which needs the width. -->
+      <span v-if="issue.tasks" class="@min-[48rem]:hidden absolute inset-x-0 bottom-0.5" data-test="issue-tasks-line"><ProgressMeter v-bind="meter" bare /></span>
     </span>
+    <!-- And wide: a slot kept when empty, so the people stay in their column. -->
+    <span class="hidden @min-[48rem]:block w-28 shrink-0" data-test="issue-tasks"><ProgressMeter v-if="issue.tasks" v-bind="meter" count-class="min-w-6 text-right" /></span>
     <!-- The pictures start the slot, so they make one column down the list. -->
     <span class="w-[2.375rem] shrink-0 flex items-center" data-test="issue-who"><IssuePerson :last="last" :assignee="issue.assignee || null" /></span>
     <span v-if="aged" class="w-9 shrink-0 text-right text-[11px] tabular-nums text-gray-400 dark:text-zinc-500 [text-box:trim-both_cap_alphabetic]"
@@ -48,6 +53,7 @@ import { computed } from 'vue';
 import BlockedMark from './BlockedMark.vue';
 import IssuePerson from './IssuePerson.vue';
 import PriorityIcon from './PriorityIcon.vue';
+import ProgressMeter from './ProgressMeter.vue';
 import ProjectMark from './ProjectMark.vue';
 import StatusIcon from './StatusIcon.vue';
 import SubIssueRing from './SubIssueRing.vue';
@@ -77,6 +83,7 @@ const closed = computed(() => ['completed', 'rejected'].includes(props.issue.sta
 const blocked = computed(() => blockedTip(props.issue));
 const subs = computed(() => (props.issue.subIssues?.total ? props.issue.subIssues : null));
 const subsTip = computed(() => `${subs.value.completed} of ${subs.value.total} sub-issues completed`);
+const meter = computed(() => ({ done: props.issue.tasks.completed, total: props.issue.tasks.total, rejected: props.issue.tasks.rejected, noun: 'tasks' }));
 const last = computed(() => lastWorker(props.issue));
 const ago = computed(() => shortAgo(props.issue.updatedAt, props.now));
 const updatedTip = computed(() => `Updated ${moment(props.issue.updatedAt)}`);

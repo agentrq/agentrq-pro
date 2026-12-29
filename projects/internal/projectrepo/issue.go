@@ -33,7 +33,7 @@ var (
 	ErrMilestoneNotInProject = errors.New("the milestone is not in the issue's project")
 	// ErrAssigneeNotMember is an assignee who is not in the team.
 	ErrAssigneeNotMember = errors.New("the assignee is not in the team")
-	// ErrIssueTaskOpen is a status set by hand while a task works on the
+	// ErrIssueTaskOpen is a status an agent sets while a task works on the
 	// issue.
 	ErrIssueTaskOpen = errors.New("a task is working on the issue")
 	// ErrIssueTasksElsewhere is an issue moved to a project one of its
@@ -46,19 +46,6 @@ var (
 
 // CapIssues names the cap on a project's issues, as ProjectCapReached does.
 const CapIssues = "issues"
-
-// IssueOpenTask refuses a task for an issue that has one open: who has it,
-// and in which workspace, as the team sees it. The controller fills in the
-// owner's name.
-type IssueOpenTask struct {
-	OwnerID       int64
-	OwnerName     string
-	WorkspaceName string
-}
-
-func (e *IssueOpenTask) Error() string {
-	return "the issue already has an open task in " + e.OwnerName + "'s " + e.WorkspaceName
-}
 
 // IssueRow is an issue with what its rows show: its team's key, project and
 // milestone, its assignee, worker, creator and agent, and its current task's
@@ -111,6 +98,15 @@ type SubIssueCount struct {
 	ParentID  int64
 	Total     int64
 	Completed int64
+}
+
+// IssueTaskCount is how many tasks an issue has but the rejected (Total),
+// how many of them are completed, and how many are rejected.
+type IssueTaskCount struct {
+	IssueID   int64
+	Total     int64
+	Completed int64
+	Rejected  int64
 }
 
 // IssueTaskRow is a task working on an issue, with its owner and the team
@@ -183,13 +179,15 @@ type ProjectWorkerRow struct {
 }
 
 // IssueChange is a change to an issue, as a member, from the version they
-// read; ByWorkspaceID and AgentID when an agent made it.
+// read; ByWorkspaceID when a workspace's agent made it, and ByAgent when any
+// agent did.
 type IssueChange struct {
 	TeamID        int64
 	UserID        int64
 	IssueID       int64
 	Version       int64
 	ByWorkspaceID int64
+	ByAgent       bool
 	At            time.Time
 }
 
@@ -496,6 +494,57 @@ func (r *repository) CountSubIssues(ctx context.Context, parentIDs []int64) ([]S
 	return rows, err
 }
 
+// CountIssueTasks counts the tasks of each issue that has any, the completed
+// ones that expired among them.
+func (r *repository) CountIssueTasks(ctx context.Context, issueIDs []int64) ([]IssueTaskCount, error) {
+	counts := []IssueTaskCount{}
+	if len(issueIDs) == 0 {
+		return counts, nil
+	}
+	var rows []struct {
+		IssueID int64
+		Status  string
+		N       int64
+	}
+	db := r.conn(ctx)
+	if err := db.Model(&projectmodel.IssueTask{}).
+		Select("addon_projects_issue_tasks.issue_id, tasks.status, COUNT(*) AS n").
+		Joins("JOIN tasks ON tasks.id = addon_projects_issue_tasks.task_id").
+		Where("addon_projects_issue_tasks.issue_id IN ?", issueIDs).
+		Group("addon_projects_issue_tasks.issue_id, tasks.status").Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	var expired []projectmodel.Issue
+	if err := db.Select("id, expired_tasks").Where("id IN ? AND expired_tasks <> 0", issueIDs).Find(&expired).Error; err != nil {
+		return nil, err
+	}
+	at := map[int64]int{}
+	of := func(issueID int64) *IssueTaskCount {
+		i, ok := at[issueID]
+		if !ok {
+			i, at[issueID] = len(counts), len(counts)
+			counts = append(counts, IssueTaskCount{IssueID: issueID})
+		}
+		return &counts[i]
+	}
+	for _, row := range rows {
+		switch projectmodel.IssueStatusOfTask(row.Status) {
+		case projectmodel.IssueStatusRejected:
+			of(row.IssueID).Rejected += row.N
+		case projectmodel.IssueStatusCompleted:
+			c := of(row.IssueID)
+			c.Total, c.Completed = c.Total+row.N, c.Completed+row.N
+		default:
+			of(row.IssueID).Total += row.N
+		}
+	}
+	for _, iss := range expired {
+		c := of(iss.ID)
+		c.Total, c.Completed = c.Total+iss.ExpiredTasks, c.Completed+iss.ExpiredTasks
+	}
+	return counts, nil
+}
+
 // ListIssueTasks is the tasks working on an issue, newest first, with their
 // owners and the team workspaces they show in.
 func (r *repository) ListIssueTasks(ctx context.Context, issueID int64) ([]IssueTaskRow, error) {
@@ -604,21 +653,6 @@ func (r *repository) ProjectWorkers(ctx context.Context, projectIDs []int64) ([]
 	return rows, err
 }
 
-// openTaskOf is the issue's open task with its owner and team workspace;
-// ErrNotFound when it has none.
-func openTaskOf(tx *gorm.DB, issueID int64) (IssueTaskRow, error) {
-	return coredb.First[IssueTaskRow](tx.Model(&coremodel.Task{}).
-		Select("tasks.id AS task_id, tasks.user_id, COALESCE(curws.name, '') AS workspace_name, "+
-			"COALESCE(team_workspaces.name, '') AS team_workspace_name").
-		Joins("JOIN addon_projects_issue_tasks ON addon_projects_issue_tasks.task_id = tasks.id").
-		Joins("JOIN addon_projects_issues ON addon_projects_issues.id = addon_projects_issue_tasks.issue_id").
-		Joins("LEFT JOIN workspaces AS curws ON curws.id = tasks.workspace_id").
-		Joins("LEFT JOIN (?) AS workspace_shares ON "+shareOfWorkspace, teams.WorkspaceShares(tx)).
-		Joins("LEFT JOIN (?) AS team_workspaces ON team_workspaces.id = workspace_shares.team_workspace_id", teams.TeamWorkspaces(tx)).
-		Where("addon_projects_issue_tasks.issue_id = ? AND "+taskStatus+" IN ?", issueID, projectmodel.OpenTaskStatuses).
-		Order("tasks.id ASC"))
-}
-
 // issueRef is an issue's id, parent and project, read unlocked to work out
 // which rows a change locks.
 type issueRef struct {
@@ -681,7 +715,8 @@ func tasksOutsideProject(tx *gorm.DB, issueIDs []int64, projectID int64) (int64,
 // is in a workspace not on that project; then the new project's row, which
 // counts them against maxIssues; then the issues' rows, in id order. Its
 // sub-issues move with it, and a milestone outside the new project is
-// cleared. A status is set by hand only while no task is open on it.
+// cleared. A person sets its status at any time, and it holds until its
+// tasks' own changes (followTasks); an agent only while no task is open on it.
 func (r *repository) UpdateIssue(ctx context.Context, ch IssueChange, u IssueUpdate, maxIssues int64) (IssueRow, error) {
 	var out IssueRow
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
@@ -739,7 +774,7 @@ func (r *repository) UpdateIssue(ctx context.Context, ch IssueChange, u IssueUpd
 			return err
 		}
 		who := issueActor{UserID: ch.UserID, WorkspaceID: ch.ByWorkspaceID, AgentID: r.caller(ctx).AgentID, At: ch.At}
-		set, history, err := issueChanges(tx, iss, u, project, len(subs) > 0, locked)
+		set, history, err := issueChanges(tx, iss, u, project, len(subs) > 0, locked, ch.ByAgent)
 		if err != nil {
 			return err
 		}
@@ -771,8 +806,9 @@ type issueHistory struct {
 
 // issueChanges are the columns and history rows of an update to the locked
 // issue, checked, for an issue in project after the change; hasSubs is
-// whether it has sub-issues, and locked holds its new parent.
-func issueChanges(tx *gorm.DB, iss projectmodel.Issue, u IssueUpdate, project int64, hasSubs bool, locked map[int64]projectmodel.Issue) (map[string]any, []issueHistory, error) {
+// whether it has sub-issues, locked holds its new parent, and byAgent is
+// whether an agent makes it.
+func issueChanges(tx *gorm.DB, iss projectmodel.Issue, u IssueUpdate, project int64, hasSubs bool, locked map[int64]projectmodel.Issue, byAgent bool) (map[string]any, []issueHistory, error) {
 	set := map[string]any{}
 	var history []issueHistory
 	edited := false
@@ -796,11 +832,20 @@ func issueChanges(tx *gorm.DB, iss projectmodel.Issue, u IssueUpdate, project in
 		history = append(history, issueHistory{projectmodel.IssueActionPriorityChanged, int64(iss.Priority), int64(*u.Priority)})
 	}
 	if u.Status != nil && *u.Status != iss.Status {
-		if _, err := openTaskOf(tx, iss.ID); !errors.Is(err, coredb.ErrNotFound) {
-			if err == nil {
-				err = ErrIssueTaskOpen
-			}
+		ts, err := issueTasks(tx, iss.ID)
+		if err != nil {
 			return nil, nil, err
+		}
+		if cur, ok := currentIssueTask(ts); byAgent && ok && projectmodel.OpenTaskStatus(cur.Status) {
+			return nil, nil, ErrIssueTaskOpen
+		}
+		// Set to what its tasks say, it follows them again.
+		over := statusOfTasks(iss, ts)
+		if over == *u.Status {
+			over = projectmodel.IssueStatusUnknown
+		}
+		if over != iss.HeldOverStatus {
+			set["held_over_status"] = over
 		}
 		setIssueStatus(set, iss, *u.Status, time.Now().UTC())
 		history = append(history, issueHistory{projectmodel.IssueActionStatusChanged, int64(iss.Status), int64(*u.Status)})
@@ -967,8 +1012,8 @@ func projectWorkspaceOf(tx *gorm.DB, workspaceID int64) (int64, error) {
 // project's (a delete waits) and the workspace's row on the project (taking
 // it off waits). A workspace not on the project yet is put on it, as the
 // project controller's putWorkspace puts one: the share with its tasks
-// visible, and the project's cap. Then the issue's row, refused while it has an open task
-// or once it has moved to another project; its owner becomes the assignee
+// visible, and the project's cap. Then the issue's row, refused
+// once it has moved to another project; its owner becomes the assignee
 // when it has none; and the issue follows the task from its first status.
 func (r *repository) StoreIssueTask(ctx context.Context, tx *gorm.DB, t addon.Task, w IssueWork) (IssueWorkResult, error) {
 	var out IssueWorkResult
@@ -1013,12 +1058,6 @@ func (r *repository) StoreIssueTask(ctx context.Context, tx *gorm.DB, t addon.Ta
 		// Moved to another project meanwhile, which this workspace
 		// may not be on.
 		return out, &coredb.TeamVersionConflict{Current: iss.Version, Of: "issue"}
-	}
-	if open, err := openTaskOf(tx, iss.ID); !errors.Is(err, coredb.ErrNotFound) {
-		if err == nil {
-			err = &IssueOpenTask{OwnerID: open.UserID, WorkspaceName: open.ShownIn()}
-		}
-		return out, err
 	}
 	c := r.caller(ctx)
 	who := issueActor{UserID: t.UserID, WorkspaceID: c.WorkspaceID, AgentID: c.AgentID, At: w.At}

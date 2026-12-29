@@ -153,12 +153,15 @@ describe('an issue\'s tasks', () => {
     expect(sortTasks()).toEqual([]);
   });
 
-  it('names the open task\'s owner and workspace, and says nothing with none open', () => {
-    expect(openTaskNote('PLT-6', [{ status: 'ongoing', owner: ada, workspace: { name: 'agentrq-code' } }]))
-      .toBe('PLT-6 already has an open task in Ada\'s agentrq-code');
-    expect(openTaskNote('PLT-6', [{ status: 'blocked' }])).toBe('PLT-6 already has an open task in someone\'s workspace');
-    expect(openTaskNote('PLT-6', [{ status: 'completed', owner: ada }])).toBe('');
-    expect(openTaskNote('PLT-6')).toBe('');
+  it('says who has an open task on it and where, or how many are open, and nothing with none', () => {
+    const open = { status: 'ongoing', owner: ada, workspace: { name: 'agentrq-code' } };
+    const all = '. The issue completes once every task does.';
+    expect(openTaskNote([open, { status: 'completed', owner: bea }])).toBe(`Ada has an open task on it in agentrq-code${all}`);
+    expect(openTaskNote([open], ada.userId)).toBe(`You have an open task on it in agentrq-code${all}`);
+    expect(openTaskNote([{ status: 'blocked' }])).toBe(`Someone has an open task on it in a workspace${all}`);
+    expect(openTaskNote([open, { status: 'notstarted' }, { status: 'rejected' }], ada.userId)).toBe(`It has 2 open tasks already${all}`);
+    expect(openTaskNote([{ status: 'completed', owner: ada }])).toBe('');
+    expect(openTaskNote()).toBe('');
   });
 });
 
@@ -300,22 +303,24 @@ describe('the issue helpers', () => {
   it('makes a row of a bare issue, with nothing made up', () => {
     expect(issueRowOf({ id: 'i1', title: 'Login' })).toEqual({
       id: 'i1', title: 'Login', parentId: '', assignee: null, worker: null, agent: '', workspaceName: '',
-      openTaskId: '', subIssues: null, milestone: null, blockedByOpen: 0, openBlockers: [],
+      tasks: null, subIssues: null, milestone: null, blockedByOpen: 0, openBlockers: [],
     });
   });
 
   it('makes a row of a full issue, keeping every field the API sent', () => {
     const row = issueRowOf({
       id: 'i1', version: 3, parentId: 'i0', assignee: bea, worker: ada, agent: 'claude-code', workspace: { name: 'agentrq-code' },
-      taskId: 't1', taskStatus: 'ongoing', subIssues: 3, subIssuesCompleted: 1, milestoneId: 'm1', milestoneName: 'Beta',
+      tasks: 5, tasksCompleted: 2, tasksRejected: 1, statusByHand: true, subIssues: 3, subIssuesCompleted: 1, milestoneId: 'm1', milestoneName: 'Beta',
     });
     expect(row).toMatchObject({
       version: 3, parentId: 'i0', assignee: bea, worker: ada, agent: 'Claude Code', workspaceName: 'agentrq-code',
-      openTaskId: 't1', subIssues: { completed: 1, total: 3 }, milestone: { id: 'm1', name: 'Beta' },
+      tasks: { completed: 2, total: 5, rejected: 1 }, statusByHand: true, subIssues: { completed: 1, total: 3 }, milestone: { id: 'm1', name: 'Beta' },
     });
-    expect(issueRowOf({ id: 'i2', taskId: 't1', taskStatus: 'completed', subIssues: 2, milestoneId: 'm1' })).toMatchObject({
-      openTaskId: '', subIssues: { completed: 0, total: 2 }, milestone: { id: 'm1', name: '' },
+    expect(issueRowOf({ id: 'i2', tasks: 2, subIssues: 2, milestoneId: 'm1' })).toMatchObject({
+      tasks: { completed: 0, total: 2, rejected: 0 }, subIssues: { completed: 0, total: 2 }, milestone: { id: 'm1', name: '' },
     });
+    // One task is told by the status alone, whatever was rejected before it.
+    expect(issueRowOf({ id: 'i3', tasks: 1, tasksCompleted: 1, tasksRejected: 2 }).tasks).toBeNull();
   });
 });
 

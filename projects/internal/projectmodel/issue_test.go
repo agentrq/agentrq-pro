@@ -4,10 +4,14 @@
 
 package projectmodel
 
-import "testing"
+import (
+	"slices"
+	"strings"
+	"testing"
+)
 
 // Every stored status and history action has a name of its own; an issue
-// follows each status of a task but a cron's, and a task is open while it
+// follows each status of a task, and a task is open while it
 // is not started, ongoing or blocked.
 func TestIssueEnums(t *testing.T) {
 	seen := map[string]bool{}
@@ -34,12 +38,47 @@ func TestIssueEnums(t *testing.T) {
 		}
 	}
 	for task, want := range map[string]IssueStatus{"notstarted": IssueStatusNotStarted, "paused": IssueStatusNotStarted, "ongoing": IssueStatusOngoing, "blocked": IssueStatusBlocked,
-		"completed": IssueStatusCompleted, "done": IssueStatusCompleted, "rejected": IssueStatusRejected, "cron": IssueStatusUnknown} {
+		"completed": IssueStatusCompleted, "done": IssueStatusCompleted, "rejected": IssueStatusRejected, "cron": IssueStatusNotStarted, "other": IssueStatusUnknown} {
 		if got := IssueStatusOfTask(task); got != want {
 			t.Errorf("a %s task gives its issue %v, want %v", task, got, want)
 		}
-		if open := OpenTaskStatus(task); open != (want == IssueStatusNotStarted || want == IssueStatusOngoing || want == IssueStatusBlocked) {
+		if open := OpenTaskStatus(task); open != (task != "cron" && (want == IssueStatusNotStarted || want == IssueStatusOngoing || want == IssueStatusBlocked)) {
 			t.Errorf("a %s task is open: %v", task, open)
+		}
+		if one := IssueStatusOfTasks([]string{task}); one != want {
+			t.Errorf("a %s task alone gives its issue %v, want %v", task, one, want)
+		}
+	}
+}
+
+// An issue is blocked while a task is, completed once all are, and ongoing in
+// between as soon as one has started; a rejected one counts only among its
+// kind, and a schedule is still to be begun.
+func TestIssueStatusOfTasks(t *testing.T) {
+	for tasks, want := range map[string]IssueStatus{
+		"":                          IssueStatusUnknown,
+		"cron":                      IssueStatusNotStarted,
+		"other":                     IssueStatusUnknown,
+		"notstarted paused":         IssueStatusNotStarted,
+		"notstarted rejected":       IssueStatusNotStarted,
+		"notstarted ongoing":        IssueStatusOngoing,
+		"notstarted completed":      IssueStatusOngoing,
+		"completed ongoing":         IssueStatusOngoing,
+		"completed paused rejected": IssueStatusOngoing,
+		"completed ongoing blocked": IssueStatusBlocked,
+		"blocked notstarted":        IssueStatusBlocked,
+		"completed done":            IssueStatusCompleted,
+		"completed rejected":        IssueStatusCompleted,
+		"completed cron":            IssueStatusOngoing,
+		"rejected rejected":         IssueStatusRejected,
+	} {
+		statuses := strings.Fields(tasks)
+		if got := IssueStatusOfTasks(statuses); got != want {
+			t.Errorf("tasks %v give their issue %v, want %v", statuses, got, want)
+		}
+		slices.Reverse(statuses)
+		if got := IssueStatusOfTasks(statuses); got != want {
+			t.Errorf("tasks %v give their issue %v, want %v whatever their order", statuses, got, want)
 		}
 	}
 }

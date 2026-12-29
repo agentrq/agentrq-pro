@@ -333,14 +333,14 @@ describe('PropertyMenu', () => {
   });
 
   it('disabled: shown, not offered; focusable, it says why under it and in its tooltip', async () => {
-    const r = statusMenu({ disabled: true, reason: 'Follows its 2 tasks', lockedTip: 'The status follows the open task. Once it is closed, it is set by hand.' });
+    const r = statusMenu({ disabled: true, reason: 'One level only', lockedTip: 'It has sub-issues of its own.' });
     const b = trigger(r);
     expect(b.getAttribute('aria-disabled')).toBe('true');
     expect(b.disabled).toBe(false);
     expect(b.className).toContain('cursor-default');
     expect(r.$('[data-test=property-lock]')).not.toBeNull();
     const reason = r.$('[data-test=property-reason]');
-    expect(reason.textContent).toBe('Follows its 2 tasks');
+    expect(reason.textContent).toBe('One level only');
     expect(reason.className).toContain('dark:text-zinc-500');
     expect(b.getAttribute('aria-describedby')).toBe(reason.id);
 
@@ -353,7 +353,7 @@ describe('PropertyMenu', () => {
     const tip = useTooltipStore(pinia);
     b.dispatchEvent(new MouseEvent('mouseenter'));
     expect(tip.visible).toBe(true);
-    expect(tip.text).toMatch(/^The status follows the open task/);
+    expect(tip.text).toBe('It has sub-issues of its own.');
     b.dispatchEvent(new MouseEvent('mouseleave'));
     expect(tip.visible).toBe(false);
     b.dispatchEvent(new FocusEvent('focus'));
@@ -363,11 +363,11 @@ describe('PropertyMenu', () => {
   });
 
   it('an enabled menu with a note shows it, and no tooltip of its own', () => {
-    const r = statusMenu({ reason: 'Its tasks are closed; set it by hand.', lockedTip: 'unused' });
+    const r = statusMenu({ reason: 'Follows its 2 tasks', lockedTip: 'unused' });
     const tip = useTooltipStore(pinia);
     trigger(r).dispatchEvent(new MouseEvent('mouseenter'));
     expect(tip.visible).toBe(false);
-    expect(r.$('[data-test=property-reason]').textContent).toBe('Its tasks are closed; set it by hand.');
+    expect(r.$('[data-test=property-reason]').textContent).toBe('Follows its 2 tasks');
     expect(r.$('[data-test=property-lock]')).toBeNull();
     // Without a tip, leaving does not hide someone else's.
     const plain = statusMenu({ disabled: true });

@@ -206,12 +206,13 @@ func FromIssueEntityToView(i projectentity.Issue) projectview.Issue {
 	v := projectview.Issue{
 		ID: id62(i.ID), TeamID: id62(i.TeamID), Number: i.Number, Identifier: i.Identifier, ProjectID: id62(i.ProjectID),
 		ProjectName: i.ProjectName, MilestoneID: idOrEmpty(i.MilestoneID), MilestoneName: i.MilestoneName,
-		ParentID: idOrEmpty(i.ParentID), Title: i.Title, Description: i.Description, Status: i.Status.String(),
+		ParentID: idOrEmpty(i.ParentID), Title: i.Title, Description: i.Description, Status: i.Status.String(), StatusByHand: i.StatusByHand,
 		Priority: i.Priority.String(), SortOrder: i.SortOrder, CreatedBy: fromTeamOwnerEntity(i.CreatedBy),
 		CreatedByWorkspaceID: idOrEmpty(i.CreatedByWorkspaceID), TriggerID: idOrEmpty(i.TriggerID), TaskID: idOrEmpty(i.TaskID), TaskStatus: i.TaskStatus,
 		Assignee: fromOptionalTeamOwnerEntity(i.Assignee), Worker: fromOptionalTeamOwnerEntity(i.Worker), Agent: i.Agent,
 		DueDate: i.DueDate, StartedAt: i.StartedAt, CompletedAt: i.CompletedAt, SubIssues: i.SubIssues,
-		SubIssuesCompleted: i.SubIssuesCompleted, BlockedByOpen: i.BlockedByOpen, OpenBlockers: orEmpty(i.OpenBlockers), Version: i.Version, CreatedAt: i.CreatedAt, UpdatedAt: i.UpdatedAt,
+		SubIssuesCompleted: i.SubIssuesCompleted, Tasks: i.Tasks, TasksCompleted: i.TasksCompleted, TasksRejected: i.TasksRejected,
+		BlockedByOpen: i.BlockedByOpen, OpenBlockers: orEmpty(i.OpenBlockers), Version: i.Version, CreatedAt: i.CreatedAt, UpdatedAt: i.UpdatedAt,
 	}
 	if i.Workspace != nil {
 		w := fromIssueWorkspaceEntity(*i.Workspace)

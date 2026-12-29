@@ -117,10 +117,12 @@ func TestIssueViews(t *testing.T) {
 	bob := projectentity.TeamOwner{UserID: 2, Name: "Bob", Picture: "b"}
 	iss := projectentity.Issue{ID: 1, TeamID: 10, Number: 4, Identifier: "ENG-4", ProjectID: 3, MilestoneID: 5, ParentID: 6,
 		Status: projectentity.IssueStatusOngoing, Priority: projectentity.IssuePriorityHigh, CreatedBy: bob, Assignee: &bob,
-		Workspace: &projectentity.IssueWorkspace{WorkspaceID: 7, TeamWorkspaceID: 8, Name: "w"}, OpenBlockers: []string{"ENG-1"}}
+		Workspace: &projectentity.IssueWorkspace{WorkspaceID: 7, TeamWorkspaceID: 8, Name: "w"}, OpenBlockers: []string{"ENG-1"},
+		StatusByHand: true, Tasks: 5, TasksCompleted: 2, TasksRejected: 1}
 	v := FromIssueEntityToView(iss)
 	if v.ID != id(1) || v.MilestoneID != id(5) || v.Status != "ongoing" || v.Assignee == nil || v.Assignee.UserID != id(2) || v.Worker != nil ||
-		v.Workspace == nil || v.Workspace.TeamWorkspaceID != id(8) || len(v.OpenBlockers) != 1 {
+		v.Workspace == nil || v.Workspace.TeamWorkspaceID != id(8) || len(v.OpenBlockers) != 1 ||
+		!v.StatusByHand || v.Tasks != 5 || v.TasksCompleted != 2 || v.TasksRejected != 1 {
 		t.Errorf("issue = %+v", v)
 	}
 	if v := FromIssueEntityToView(projectentity.Issue{ID: 1}); v.Workspace != nil || v.OpenBlockers == nil || len(v.OpenBlockers) != 0 {
@@ -229,6 +231,9 @@ func TestIssueModels(t *testing.T) {
 	due := time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)
 	e := FromIssueModelToIssueEntity(projectmodel.Issue{ID: 1, TeamID: 2, Number: 42, ProjectID: 3, Status: projectmodel.IssueStatusBlocked,
 		Priority: projectmodel.IssuePriorityLow, CreatorUserID: 4, DueDate: &due, TaskID: 5, Version: 6}, "ENG")
+	if e.StatusByHand || !FromIssueModelToIssueEntity(projectmodel.Issue{HeldOverStatus: projectmodel.IssueStatusOngoing}, "ENG").StatusByHand {
+		t.Error("a status is by hand only while it stands over the tasks'")
+	}
 	if e.Identifier != "ENG-42" || e.Status != projectentity.IssueStatusBlocked || e.Priority != projectentity.IssuePriorityLow ||
 		e.CreatedBy.UserID != 4 || e.DueDate != "2027-01-02" || e.TaskID != 5 || e.Version != 6 {
 		t.Errorf("issue = %+v", e)

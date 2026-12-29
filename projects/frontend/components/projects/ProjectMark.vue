@@ -5,7 +5,7 @@
 -->
 
 <!-- One of the set's small marks, in the color of the text around it: a
-     sub-issue, a milestone's pennant, the lock on a card, an empty seat, an
+     sub-issue, a milestone's pennant, a lock, an empty seat, an
      unknown agent, the Projects entry, or an empty page's 48px picture. It
      draws the master made for `size`, else the mark's smallest, scaled by
      the box the caller gives it. It is decoration: what it says is in words

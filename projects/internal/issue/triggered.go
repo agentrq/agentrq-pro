@@ -101,7 +101,7 @@ func (c *controller) CreateTriggeredIssue(ctx context.Context, req projectentity
 	}
 	row, err := c.repo.CreateTriggeredIssue(ctx, iss, int64(c.caps.MaxIssuesPerProject))
 	if err != nil {
-		return projectentity.Issue{}, fromRepo(err, "")
+		return projectentity.Issue{}, fromRepo(err)
 	}
 	// Sent as an agent's, as a triggered task's creation is: no one acted.
 	c.events.Publish(ctx, projectevent.Event{

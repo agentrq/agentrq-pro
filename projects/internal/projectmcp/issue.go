@@ -19,7 +19,7 @@ import (
 // issue is named by its id or its identifier (ENG-42), which is looked up in
 // the account's teams. workOn starts a task on it in one of the person's
 // workspaces, as the page's "Work on it in my workspace" does; from then on
-// the issue follows that task. There is no delete and no linking of a task
+// the issue follows that task, with any others on it. There is no delete and no linking of a task
 // that did not start from the issue.
 
 type (
@@ -78,13 +78,13 @@ type (
 )
 
 const issueToolDescription = "File, find and dispatch a team's issues. An issue is in a project (see the project tool) and is named by its id or its identifier, like ENG-42; " +
-	"once a task works on it, its status follows that task. " + twoInputs +
+	"once tasks work on it, its status follows them all. " + twoInputs +
 	"Every action takes teamId when the account is in more than one team, except with an identifier, whose key names the team. " +
 	"search (q: title words or an identifier, projectId, milestoneId, status, priority, assignee, workedBy, parentId, blocked, limit, cursor): issues of projects that are not archived; blockedByOpen counts the open issues each is blocked by, and openBlockers names the first three. " +
 	"get (issueId): one issue with its parent, sub-issues, the tasks that worked on it, blockedBy and blocks. " +
 	"create (projectId, title, and optional description, status, priority, milestoneId, parentId for a sub-issue, assigneeUserId, dueDate): at most 10 a minute. " +
 	"update (issueId, version): changes only the fields sent; status is refused while a task is open on it. " +
-	"workOn (issueId, workspaceId): starts a task on it in one of the account's workspaces shared with the team, refused while another is open; the answer's openBlockers lists the open issues it is still blocked by. " +
+	"workOn (issueId, workspaceId): starts a task on it in one of the account's workspaces shared with the team, beside any already open on it; the answer's openBlockers lists the open issues it is still blocked by. " +
 	"addLink (issueId, url or docId) and removeLink (issueId, linkId): links its tasks' messages do not already bring; a removed link stays removed. " +
 	"addBlocker and removeBlocker (issueId, blockerId): the issue is blocked by another of the team until that one is completed or rejected; one that would close a loop is refused, naming it. " +
 	"history (issueId): what changed, and who did it. Issues are deleted only from the page."
@@ -100,10 +100,10 @@ func (s *supervisorTools) issueActions() []addon.ToolAction {
 			"Limited to 10 a minute per account, as on the page. Sub-issues are one level deep, in their parent's project.",
 			`{"projectId": "0nCjb0R908y", "title": "Fix the login redirect", "priority": "high", "parentId": "0nDT2iTEWWq"}`),
 		action(addon.NewToolAction("update", "Update an issue: only the fields sent change.", s.updateIssue),
-			"Send the version you read; it is also refused when its sub-issues changed meanwhile: read it again and retry. The assignee is a team member. The status is set by hand only while no task is open on the issue; while one is, it follows that task.",
+			"Send the version you read; it is also refused when its sub-issues changed meanwhile: read it again and retry. The assignee is a team member. An agent sets the status only while no task is open on the issue: it follows its tasks, blocked while one is and completed once all are. A person sets it at any time on the page, and statusByHand says it is theirs.",
 			`{"issueId": "ENG-42", "version": 3, "assigneeUserId": "0ZzhYQG2qtl"}`),
 		action(addon.NewToolAction("workOn", "Start a task on an issue in one of the account's workspaces.", s.workOnIssue),
-			"As the page's Work on it in my workspace: the workspace is shared with the team with its tasks visible, and is put on the project if it is not yet. The task carries the issue's identifier, title, description and link; the issue gets the person as its assignee if it has none, and follows the task from then on. Refused while another task is open on the issue, or when the issue moved to another project meanwhile: get it again and retry. An issue still blocked by open issues starts all the same: openBlockers in the answer names them, and you decide whether the work can go on.",
+			"As the page's Work on it in my workspace: the workspace is shared with the team with its tasks visible, and is put on the project if it is not yet. The task carries the issue's identifier, title, description and link; the issue gets the person as its assignee if it has none, and follows all its tasks from then on. Another task may be open on it already: get lists them, and the issue is completed once all are. Refused when the issue moved to another project meanwhile: get it again and retry. An issue still blocked by open issues starts all the same: openBlockers in the answer names them, and you decide whether the work can go on.",
 			`{"issueId": "ENG-42", "workspaceId": "0ZzhYQG2qtl"}`),
 		action(addon.NewToolAction("addLink", "Link a URL or a Pano doc to an issue.", s.addIssueLink),
 			"Links in its tasks' messages are copied onto it without a call. Send url or docId; one of the account's own Pano docs is shared with the team at the same time.",

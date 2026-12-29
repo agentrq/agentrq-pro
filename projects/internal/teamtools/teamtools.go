@@ -122,7 +122,7 @@ type (
 		Version     int64   `json:"version" jsonschema:"The version you read: a change made since is refused, and you read it again"`
 		Title       *string `json:"title,omitempty" jsonschema:"The issue's title"`
 		Description *string `json:"description,omitempty" jsonschema:"Markdown"`
-		Status      *string `json:"status,omitempty" jsonschema:"backlog, notstarted, ongoing, blocked, completed or rejected; refused while a task is open on it, since it follows that task"`
+		Status      *string `json:"status,omitempty" jsonschema:"backlog, notstarted, ongoing, blocked, completed or rejected; refused while a task is open on it, since it follows its tasks"`
 		Priority    *string `json:"priority,omitempty" jsonschema:"none, urgent, high, medium or low"`
 	}
 	// IssuePlanEdit is the fields an update changes after the project.

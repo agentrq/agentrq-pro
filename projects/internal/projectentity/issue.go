@@ -135,8 +135,10 @@ type IssueWorkspace struct {
 // Identifier is the team's key and the number, ENG-42. Worker is the last
 // person to work on it (the current task's owner), Agent the last agent;
 // Workspace is the current task's. SubIssues and SubIssuesCompleted count
-// its sub-issues; BlockedByOpen the open issues it waits on. Description is
-// empty in a search's rows.
+// its sub-issues; Tasks its tasks but the rejected, TasksCompleted those of
+// them completed and TasksRejected the rejected; BlockedByOpen the open issues
+// it waits on. StatusByHand is a Status a person set over what its tasks say,
+// until they say another. Description is empty in a search's rows.
 type Issue struct {
 	ID                   int64
 	TeamID               int64
@@ -150,6 +152,7 @@ type Issue struct {
 	Title                string
 	Description          string
 	Status               IssueStatus
+	StatusByHand         bool
 	Priority             IssuePriority
 	SortOrder            float64
 	CreatedBy            TeamOwner
@@ -166,6 +169,9 @@ type Issue struct {
 	CompletedAt          *time.Time
 	SubIssues            int64
 	SubIssuesCompleted   int64
+	Tasks                int64
+	TasksCompleted       int64
+	TasksRejected        int64
 	BlockedByOpen        int64
 	OpenBlockers         []string // the first three open blockers' identifiers, by number
 	Version              int64

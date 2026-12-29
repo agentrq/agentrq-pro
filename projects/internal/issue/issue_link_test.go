@@ -195,10 +195,10 @@ func TestIssueLinkRequestsAreChecked(t *testing.T) {
 }
 
 func TestIssueLinkRefusals(t *testing.T) {
-	if got := fromRepo(&projectrepo.ProjectCapReached{Cap: projectrepo.CapIssueLinks, Limit: 4}, ""); !teamErr(got, projectentity.TeamThrottled, "limit of 4 links") {
+	if got := fromRepo(&projectrepo.ProjectCapReached{Cap: projectrepo.CapIssueLinks, Limit: 4}); !teamErr(got, projectentity.TeamThrottled, "limit of 4 links") {
 		t.Errorf("the cap: %v", got)
 	}
-	if got := fromRepo(projectrepo.ErrIssueLinkExists, ""); !teamErr(got, projectentity.TeamConflict, "has this link") {
+	if got := fromRepo(projectrepo.ErrIssueLinkExists); !teamErr(got, projectentity.TeamConflict, "has this link") {
 		t.Errorf("exists: %v", got)
 	}
 }
@@ -215,6 +215,7 @@ func TestIssueLinkRepositoryFailures(t *testing.T) {
 			m.EXPECT().GetIssue(any, any, any, any).Return(row, nil)
 			m.EXPECT().SearchIssues(any, any).Return(nil, nil)
 			m.EXPECT().CountSubIssues(any, any).Return(nil, nil).AnyTimes()
+			m.EXPECT().CountIssueTasks(any, any).Return(nil, nil).AnyTimes()
 			m.EXPECT().ListIssueBlockers(any, any).Return(nil, nil, nil)
 			m.EXPECT().ListIssueTasks(any, any).Return(nil, nil)
 			m.EXPECT().ListIssueLinks(any, any, any, any).Return(nil, errDB)

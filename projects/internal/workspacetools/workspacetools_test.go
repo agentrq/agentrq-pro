@@ -797,7 +797,7 @@ func TestWorkspaceIssues_UpdateRefusesTheStatusOfAnIssueWithAnOpenTask(t *testin
 	t.Parallel()
 	g := newWorkspaceProjectsRig(t)
 	backend := g.server(wpBackend)
-	wpRefused(t, backend, "issue", "update", map[string]any{"issueId": "ENG-9", "version": 1, "status": "completed"}, "a task is working on the issue: its status follows the task")
+	wpRefused(t, backend, "issue", "update", map[string]any{"issueId": "ENG-9", "version": 1, "status": "completed"}, "a task is working on the issue: its status follows its tasks, and only a person sets it meanwhile")
 	got := wpOK(t, backend, "issue", "update", map[string]any{"issueId": "ENG-9", "version": 1, "priority": "high", "assigneeUserId": wpID(wpBob)})
 	if got["priority"] != "high" || got["version"] != float64(2) {
 		t.Errorf("updated %v", got)

@@ -70,6 +70,7 @@ func TestEveryAccountColumnMoves(t *testing.T) {
 			"addon_projects_issues.task_id":                         "a task",
 			"addon_projects_issues.agent_id":                        "an agent",
 			"addon_projects_issues.version":                         "a count",
+			"addon_projects_issues.expired_tasks":                   "a count",
 			"addon_projects_issue_activities.id":                    "its own id",
 			"addon_projects_issue_activities.team_id":               "a team",
 			"addon_projects_issue_activities.issue_id":              "an issue",

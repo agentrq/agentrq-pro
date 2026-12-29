@@ -9,9 +9,10 @@
 //     to it; a team or an issue the caller cannot see is coredb.ErrNotFound.
 //   - Its identifier, the team's key and its number (ENG-42), never changes,
 //     not even when it moves to another project.
-//   - It follows its task: status, worker and agent come from the task that
-//     works on it, in the transaction that changed the task. While one is
-//     open its status is not set by hand, and no other task starts on it.
+//   - It follows its tasks: status comes from them all, worker and agent
+//     from the current one, in the transaction that changed a task. A person
+//     may set the status by hand; it holds until the tasks' own is another.
+//     While one is open an agent sets no status.
 //   - A task works on an issue from its creation ("work on it") and never by
 //     linking an existing one; any member can unlink one.
 //   - Every write names the version it read, as projects' do.
@@ -94,6 +95,7 @@ type Repository interface {
 	GetIssueByNumber(ctx context.Context, userID, teamID, number int64) (projectrepo.IssueRow, error)
 	SearchIssues(ctx context.Context, f projectrepo.IssueFilter) ([]projectrepo.IssueRow, error)
 	CountSubIssues(ctx context.Context, parentIDs []int64) ([]projectrepo.SubIssueCount, error)
+	CountIssueTasks(ctx context.Context, issueIDs []int64) ([]projectrepo.IssueTaskCount, error)
 	ListIssueTasks(ctx context.Context, issueID int64) ([]projectrepo.IssueTaskRow, error)
 	ListIssueActivities(ctx context.Context, issueID, readerID int64, limit int, after int64) ([]projectrepo.IssueActivityRow, error)
 	UpdateIssue(ctx context.Context, ch projectrepo.IssueChange, u projectrepo.IssueUpdate, maxIssues int64) (projectrepo.IssueRow, error)
@@ -215,10 +217,8 @@ func limitOf(n int64, plural string) string {
 	return itoa(n) + " " + plural
 }
 
-// fromRepo turns the repository's refusals into the person's errors. An
-// issue whose open task blocks the change names it: "ENG-6 already has an
-// open task in Ada's agentrq-code".
-func fromRepo(err error, identifier string) error {
+// fromRepo turns the repository's refusals into the person's errors.
+func fromRepo(err error) error {
 	var vc *coredb.TeamVersionConflict
 	if errors.As(err, &vc) {
 		return &projectentity.TeamVersionError{Version: vc.Current, Of: vc.Of}
@@ -241,10 +241,6 @@ func fromRepo(err error, identifier string) error {
 		}
 		return &projectentity.TeamError{Kind: projectentity.TeamThrottled, Message: "this project has reached its limit of " + limitOf(cr.Limit, "workspaces") + ": take one off it first"}
 	}
-	var open *projectrepo.IssueOpenTask
-	if errors.As(err, &open) {
-		return conflict(identifier + " already has an open task in " + open.OwnerName + "'s " + open.WorkspaceName)
-	}
 	switch {
 	case errors.Is(err, projectrepo.ErrAssigneeNotMember):
 		return projectentity.ErrNotFound
@@ -255,7 +251,7 @@ func fromRepo(err error, identifier string) error {
 	case errors.Is(err, projectrepo.ErrMilestoneNotInProject):
 		return invalid("the milestone is not in the issue's project")
 	case errors.Is(err, projectrepo.ErrIssueTaskOpen):
-		return conflict("a task is working on the issue: its status follows the task")
+		return conflict("a task is working on the issue: its status follows its tasks, and only a person sets it meanwhile")
 	case errors.Is(err, projectrepo.ErrIssueTasksElsewhere):
 		return conflict("a task of the issue is in a workspace not on that project: add the workspace to it first")
 	case errors.Is(err, projectrepo.ErrWorkspaceTasksHidden):
@@ -382,10 +378,34 @@ func (c *controller) withSubIssues(ctx context.Context, issues []projectentity.I
 	return nil
 }
 
-// withCounts counts the issues' sub-issues and the open issues each waits
-// on: one grouped query each for the whole page.
+// withTasks counts the tasks of the issues: one grouped query for them all.
+func (c *controller) withTasks(ctx context.Context, issues []projectentity.Issue) error {
+	ids := make([]int64, len(issues))
+	for i, iss := range issues {
+		ids[i] = iss.ID
+	}
+	counts, err := c.repo.CountIssueTasks(ctx, ids)
+	if err != nil {
+		return err
+	}
+	by := make(map[int64]projectrepo.IssueTaskCount, len(counts))
+	for _, n := range counts {
+		by[n.IssueID] = n
+	}
+	for i := range issues {
+		n := by[issues[i].ID]
+		issues[i].Tasks, issues[i].TasksCompleted, issues[i].TasksRejected = n.Total, n.Completed, n.Rejected
+	}
+	return nil
+}
+
+// withCounts counts the issues' sub-issues, their tasks and the open issues
+// each waits on: one grouped query each for the whole page.
 func (c *controller) withCounts(ctx context.Context, issues []projectentity.Issue) error {
 	if err := c.withSubIssues(ctx, issues); err != nil {
+		return err
+	}
+	if err := c.withTasks(ctx, issues); err != nil {
 		return err
 	}
 	return c.withOpenBlockers(ctx, issues)
@@ -528,7 +548,12 @@ func (c *controller) detail(ctx context.Context, userID int64, r projectrepo.Iss
 	if err := c.withSubIssues(ctx, issue); err != nil {
 		return projectentity.IssueDetail{}, err
 	}
-	out.Issue = issue[0]
+	// Its sub-issues' rows show their progress too.
+	counted := append(issue, out.SubIssues...)
+	if err := c.withTasks(ctx, counted); err != nil {
+		return projectentity.IssueDetail{}, err
+	}
+	out.Issue, out.SubIssues = counted[0], counted[1:]
 	// A blocked sub-issue shows its mark on its parent's page.
 	if err := c.withOpenBlockers(ctx, out.SubIssues); err != nil {
 		return projectentity.IssueDetail{}, err
@@ -632,14 +657,15 @@ func (c *controller) CreateIssue(ctx context.Context, req projectentity.CreateIs
 	}
 	row, err := c.repo.CreateIssue(ctx, iss, int64(c.caps.MaxIssuesPerProject))
 	if err != nil {
-		return projectentity.IssueDetail{}, fromRepo(err, "")
+		return projectentity.IssueDetail{}, fromRepo(err)
 	}
 	c.emit(ctx, projectevent.ActionIssueCreate, req.UserID, req.TeamID, iss.ID, 0)
 	return c.detail(ctx, req.UserID, row)
 }
 
 func (c *controller) change(ctx context.Context, userID, teamID, issueID, version int64) projectrepo.IssueChange {
-	return projectrepo.IssueChange{TeamID: teamID, UserID: userID, IssueID: issueID, Version: version, ByWorkspaceID: c.caller(ctx).WorkspaceID, At: c.now()}
+	return projectrepo.IssueChange{TeamID: teamID, UserID: userID, IssueID: issueID, Version: version, ByWorkspaceID: c.caller(ctx).WorkspaceID,
+		ByAgent: c.caller(ctx).FromAgent(), At: c.now()}
 }
 
 func (c *controller) UpdateIssue(ctx context.Context, req projectentity.UpdateIssueRequest) (projectentity.Issue, error) {
@@ -655,7 +681,7 @@ func (c *controller) UpdateIssue(ctx context.Context, req projectentity.UpdateIs
 	}
 	row, err := c.repo.UpdateIssue(ctx, c.change(ctx, req.UserID, req.TeamID, req.IssueID, req.Version), u, int64(c.caps.MaxIssuesPerProject))
 	if err != nil {
-		return projectentity.Issue{}, fromRepo(err, "")
+		return projectentity.Issue{}, fromRepo(err)
 	}
 	c.emit(ctx, projectevent.ActionIssueUpdate, req.UserID, req.TeamID, req.IssueID, 0)
 	out := []projectentity.Issue{issueEntity(row)}
@@ -674,7 +700,7 @@ func (c *controller) DeleteIssue(ctx context.Context, ref projectentity.IssueRef
 	}
 	tctx, touched := projectrepo.WithTouchedIssues(ctx)
 	if err := c.repo.DeleteIssue(tctx, c.change(ctx, ref.UserID, ref.TeamID, ref.IssueID, ref.Version)); err != nil {
-		return fromRepo(err, "")
+		return fromRepo(err)
 	}
 	c.emit(ctx, projectevent.ActionIssueDelete, ref.UserID, ref.TeamID, ref.IssueID, 0)
 	// The issues it waited on, or that waited on it, lost it.
@@ -722,7 +748,7 @@ func (c *controller) WorkOnIssue(ctx context.Context, req projectentity.WorkOnIs
 	work := &projectentity.IssueWork{TeamID: req.Ref.TeamID, IssueID: iss.ID, MaxWorkspaces: int64(c.caps.MaxWorkspacesPerProject)}
 	created, err := c.createTask(ctx, t, c.storeWork(work))
 	if err != nil {
-		return projectentity.WorkOnIssueResponse{}, fromRepo(c.withOwner(ctx, err), iss.Identifier)
+		return projectentity.WorkOnIssueResponse{}, fromRepo(err)
 	}
 	if c.bodies != nil {
 		c.bodies.FromBody(ctx, issuelink.Task{ID: created.ID, UserID: created.UserID, WorkspaceID: created.WorkspaceID, IssueID: iss.ID},
@@ -774,7 +800,7 @@ func (c *controller) storeWork(work *projectentity.IssueWork) func(tx *gorm.DB, 
 
 func (c *controller) UnlinkTask(ctx context.Context, ref projectentity.IssueRef) error {
 	if err := c.repo.UnlinkIssueTask(ctx, c.change(ctx, ref.UserID, ref.TeamID, ref.IssueID, 0), ref.ID); err != nil {
-		return fromRepo(err, "")
+		return fromRepo(err)
 	}
 	c.emit(ctx, projectevent.ActionIssueTaskUnlink, ref.UserID, ref.TeamID, ref.IssueID, 0)
 	return nil
@@ -913,7 +939,7 @@ func (c *controller) AddLink(ctx context.Context, req projectentity.AddIssueLink
 	act := teammodel.TeamManagementActivity{ID: c.nextID(), CreatedAt: now}
 	row, err := c.addLink(ctx, l, share, act, now)
 	if err != nil {
-		return projectentity.IssueLink{}, fromRepo(err, "")
+		return projectentity.IssueLink{}, fromRepo(err)
 	}
 	c.emit(ctx, projectevent.ActionIssueLinkAdd, req.Ref.UserID, req.Ref.TeamID, r.ID, 0)
 	links := []projectrepo.IssueLinkRow{row}

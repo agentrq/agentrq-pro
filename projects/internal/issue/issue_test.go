@@ -295,27 +295,26 @@ func TestIssueRefusalsFromTheRepository(t *testing.T) {
 		{&projectrepo.ProjectCapReached{Cap: projectrepo.CapIssues, Limit: 50, Need: 5}, projectentity.TeamThrottled, "this issue and its 4 sub-issues:"},
 		{&projectrepo.ProjectCapReached{Cap: projectrepo.CapIssueLinks, Limit: 1}, projectentity.TeamThrottled, "this issue has reached its limit of 1 link, and the links removed from it count too"},
 		{&projectrepo.ProjectCapReached{Cap: projectrepo.CapProjectWorkspaces, Limit: 2}, projectentity.TeamThrottled, "this project has reached its limit of 2 workspaces: take one off it first"},
-		{&projectrepo.IssueOpenTask{OwnerName: "Ada", WorkspaceName: "agentrq-code"}, projectentity.TeamConflict, "ENG-6 already has an open task in Ada's agentrq-code"},
 		{projectrepo.ErrProjectArchived, projectentity.TeamConflict, "archived"},
 		{projectrepo.ErrIssueParent, projectentity.TeamInvalid, "top-level issue"},
 		{projectrepo.ErrMilestoneNotInProject, projectentity.TeamInvalid, "milestone"},
-		{projectrepo.ErrIssueTaskOpen, projectentity.TeamConflict, "follows the task"},
+		{projectrepo.ErrIssueTaskOpen, projectentity.TeamConflict, "its status follows its tasks, and only a person sets it meanwhile"},
 		{projectrepo.ErrIssueTasksElsewhere, projectentity.TeamConflict, "add the workspace"},
 		{projectrepo.ErrWorkspaceTasksHidden, projectentity.TeamInvalid, "tasks visible"},
 		{fmt.Errorf("wrapped: %w", projectentity.ErrIssueTaskStatus), projectentity.TeamInvalid, "notstarted"},
 	} {
-		if got := fromRepo(c.in, "ENG-6"); !teamErr(got, c.kind, c.want) {
+		if got := fromRepo(c.in); !teamErr(got, c.kind, c.want) {
 			t.Errorf("fromRepo(%v) = %v, want a %v saying %q", c.in, got, c.kind, c.want)
 		}
 	}
 	var ve *projectentity.TeamVersionError
-	if got := fromRepo(&coredb.TeamVersionConflict{Current: 4, Of: "issue"}, ""); !errors.As(got, &ve) || ve.Version != 4 || ve.Of != "issue" {
+	if got := fromRepo(&coredb.TeamVersionConflict{Current: 4, Of: "issue"}); !errors.As(got, &ve) || ve.Version != 4 || ve.Of != "issue" {
 		t.Errorf("a version conflict became %v", got)
 	}
-	if got := fromRepo(projectrepo.ErrAssigneeNotMember, ""); !errors.Is(got, projectentity.ErrNotFound) {
+	if got := fromRepo(projectrepo.ErrAssigneeNotMember); !errors.Is(got, projectentity.ErrNotFound) {
 		t.Errorf("an assignee not in the team became %v, want not found", got)
 	}
-	if got := fromRepo(other, ""); got != other {
+	if got := fromRepo(other); got != other {
 		t.Errorf("another error became %v", got)
 	}
 }
@@ -557,17 +556,37 @@ func TestIssueWorkOnIt(t *testing.T) {
 	if got := f.events.take(); got != events {
 		t.Errorf("published %s\nwant %s", got, events)
 	}
-	// One open task at a time, named.
-	_, err = f.c.WorkOnIssue(f.ctx, projectentity.WorkOnIssueRequest{Ref: ref(iss.ID), WorkspaceID: backend})
-	if !teamErr(err, projectentity.TeamConflict, "ENG-1 already has an open task in Bob's Docs") {
-		t.Errorf("a second task: %v", err)
+	// Another works beside it, and both are counted, on the issue and in a search.
+	second, err := f.c.WorkOnIssue(f.ctx, projectentity.WorkOnIssueRequest{Ref: ref(iss.ID), WorkspaceID: backend})
+	if err != nil || len(second.Issue.Tasks) != 2 || second.Issue.Issue.Tasks != 2 || second.Issue.Issue.TasksCompleted != 0 {
+		t.Errorf("a second task: %+v, %v", second.Issue, err)
 	}
-	// Its status is not set by hand while the task is open.
-	v := res.Issue.Issue.Version
-	if _, err := f.c.UpdateIssue(f.ctx, projectentity.UpdateIssueRequest{UserID: alice, TeamID: 1, IssueID: iss.ID, Version: v,
-		Fields: projectentity.IssueFields{Status: ptr("completed")}}); !teamErr(err, projectentity.TeamConflict, "follows the task") {
-		t.Errorf("a status by hand: %v", err)
+	if page, err := f.c.SearchIssues(f.ctx, projectentity.SearchIssuesRequest{UserID: alice, TeamID: 1}); err != nil || len(page.Issues) != 1 || page.Issues[0].Tasks != 2 {
+		t.Errorf("searched with two tasks: %+v, %v", page, err)
 	}
+	if err := f.c.UnlinkTask(f.ctx, projectentity.IssueRef{UserID: alice, TeamID: 1, IssueID: iss.ID, ID: second.Task.ID}); err != nil {
+		t.Fatal(err)
+	}
+	// An agent sets no status while a task is open, whichever way it calls; a person does.
+	now, err := f.c.GetIssue(f.ctx, ref(iss.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	byHand := projectentity.UpdateIssueRequest{UserID: alice, TeamID: 1, IssueID: iss.ID, Version: now.Issue.Version, Fields: projectentity.IssueFields{Status: ptr("blocked")}}
+	for _, c := range []addon.Caller{{Origin: "mcp"}, {Origin: "api", AgentID: 7}} {
+		if _, err := f.c.UpdateIssue(withCaller(f.ctx, c), byHand); !teamErr(err, projectentity.TeamConflict, "follows its tasks") {
+			t.Errorf("a status set by %+v: %v", c, err)
+		}
+	}
+	set, err := f.c.UpdateIssue(f.ctx, byHand)
+	if err != nil || set.Status != projectentity.IssueStatusBlocked || !set.StatusByHand {
+		t.Errorf("a status by hand: %+v, %v", set, err)
+	}
+	byHand.Version, byHand.Fields.Status = set.Version, ptr("notstarted")
+	if set, err = f.c.UpdateIssue(f.ctx, byHand); err != nil || set.StatusByHand {
+		t.Errorf("a status set back to its tasks': %+v, %v", set, err)
+	}
+	f.events.take()
 	// Any member unlinks it; the issue keeps what it had.
 	if err := f.c.UnlinkTask(f.ctx, projectentity.IssueRef{UserID: alice, TeamID: 1, IssueID: iss.ID, ID: 424242}); !errors.Is(err, projectentity.ErrNotFound) {
 		t.Errorf("unlinking a task not on it: %v", err)
@@ -664,6 +683,22 @@ func TestIssueRepositoryFailures(t *testing.T) {
 			_, err := c.SearchIssues(ctx, projectentity.SearchIssuesRequest{})
 			return err
 		}},
+		"search, the tasks": {func(m *MockRepository, _ *mockTasks) {
+			m.EXPECT().GetTeamMember(any, any, any).Return(teammodel.TeamMember{}, nil)
+			m.EXPECT().SearchIssues(any, any).Return([]projectrepo.IssueRow{row}, nil)
+			m.EXPECT().CountSubIssues(any, any).Return(nil, nil)
+			m.EXPECT().CountIssueTasks(any, any).Return(nil, errDB)
+		}, func(c Controller) error {
+			_, err := c.SearchIssues(ctx, projectentity.SearchIssuesRequest{})
+			return err
+		}},
+		"get, its count of tasks": {func(m *MockRepository, _ *mockTasks) {
+			m.EXPECT().GetIssue(any, any, any, int64(5)).Return(row, nil)
+			m.EXPECT().GetIssue(any, any, any, int64(4)).Return(projectrepo.IssueRow{}, coredb.ErrNotFound)
+			m.EXPECT().SearchIssues(any, any).Return(nil, nil)
+			m.EXPECT().CountSubIssues(any, any).Return(nil, nil)
+			m.EXPECT().CountIssueTasks(any, any).Return(nil, errDB)
+		}, func(c Controller) error { _, err := c.GetIssue(ctx, r); return err }},
 		"get, its parent": {func(m *MockRepository, _ *mockTasks) {
 			m.EXPECT().GetIssue(any, any, any, int64(5)).Return(row, nil)
 			m.EXPECT().GetIssue(any, any, any, int64(4)).Return(projectrepo.IssueRow{}, errDB)
@@ -684,6 +719,7 @@ func TestIssueRepositoryFailures(t *testing.T) {
 			m.EXPECT().GetIssue(any, any, any, int64(4)).Return(projectrepo.IssueRow{}, coredb.ErrNotFound)
 			m.EXPECT().SearchIssues(any, any).Return([]projectrepo.IssueRow{{}}, nil)
 			m.EXPECT().CountSubIssues(any, any).Return(nil, nil)
+			m.EXPECT().CountIssueTasks(any, any).Return(nil, nil)
 			m.EXPECT().CountOpenBlockers(any, any).Return(nil, errDB)
 		}, func(c Controller) error { _, err := c.GetIssue(ctx, r); return err }},
 		"get, its blockers": {func(m *MockRepository, _ *mockTasks) {
@@ -691,6 +727,7 @@ func TestIssueRepositoryFailures(t *testing.T) {
 			m.EXPECT().GetIssue(any, any, any, int64(4)).Return(projectrepo.IssueRow{}, coredb.ErrNotFound)
 			m.EXPECT().SearchIssues(any, any).Return(nil, nil)
 			m.EXPECT().CountSubIssues(any, any).Return(nil, nil)
+			m.EXPECT().CountIssueTasks(any, any).Return(nil, nil)
 			m.EXPECT().ListIssueBlockers(any, any).Return(nil, nil, errDB)
 		}, func(c Controller) error { _, err := c.GetIssue(ctx, r); return err }},
 		"get, its tasks": {func(m *MockRepository, _ *mockTasks) {
@@ -698,6 +735,7 @@ func TestIssueRepositoryFailures(t *testing.T) {
 			m.EXPECT().GetIssue(any, any, any, int64(4)).Return(projectrepo.IssueRow{}, coredb.ErrNotFound)
 			m.EXPECT().SearchIssues(any, any).Return(nil, nil)
 			m.EXPECT().CountSubIssues(any, any).Return(nil, nil)
+			m.EXPECT().CountIssueTasks(any, any).Return(nil, nil)
 			m.EXPECT().ListIssueBlockers(any, any).Return(nil, nil, nil)
 			m.EXPECT().ListIssueTasks(any, any).Return(nil, errDB)
 		}, func(c Controller) error { _, err := c.GetIssue(ctx, r); return err }},

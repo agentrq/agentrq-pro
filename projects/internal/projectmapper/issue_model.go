@@ -113,8 +113,8 @@ func FromIssueModelToIssueEntity(m projectmodel.Issue, key string) projectentity
 	return projectentity.Issue{
 		ID: m.ID, TeamID: m.TeamID, Number: m.Number, Identifier: IssueIdentifier(key, m.Number), ProjectID: m.ProjectID,
 		MilestoneID: m.MilestoneID, ParentID: m.ParentID, Title: m.Title, Description: m.Description,
-		Status: FromIssueStatusModelToEntity(m.Status), Priority: FromIssuePriorityModelToEntity(m.Priority),
-		SortOrder: m.SortOrder, CreatedBy: projectentity.TeamOwner{UserID: m.CreatorUserID}, CreatedByWorkspaceID: m.CreatedByWorkspaceID,
+		Status: FromIssueStatusModelToEntity(m.Status), StatusByHand: m.HeldOverStatus != projectmodel.IssueStatusUnknown,
+		Priority: FromIssuePriorityModelToEntity(m.Priority), SortOrder: m.SortOrder, CreatedBy: projectentity.TeamOwner{UserID: m.CreatorUserID}, CreatedByWorkspaceID: m.CreatedByWorkspaceID,
 		TriggerID: m.TriggerID, TaskID: m.TaskID, DueDate: FromDayModelToEntity(m.DueDate), StartedAt: m.StartedAt,
 		CompletedAt: m.CompletedAt, Version: m.Version, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
 	}

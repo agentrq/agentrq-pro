@@ -88,6 +88,21 @@ func (mr *MockRepositoryMockRecorder) CountIssueLinks(arg0, arg1 interface{}) *g
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountIssueLinks", reflect.TypeOf((*MockRepository)(nil).CountIssueLinks), arg0, arg1)
 }
 
+// CountIssueTasks mocks base method.
+func (m *MockRepository) CountIssueTasks(arg0 context.Context, arg1 []int64) ([]projectrepo.IssueTaskCount, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CountIssueTasks", arg0, arg1)
+	ret0, _ := ret[0].([]projectrepo.IssueTaskCount)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CountIssueTasks indicates an expected call of CountIssueTasks.
+func (mr *MockRepositoryMockRecorder) CountIssueTasks(arg0, arg1 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountIssueTasks", reflect.TypeOf((*MockRepository)(nil).CountIssueTasks), arg0, arg1)
+}
+
 // CountOpenBlockers mocks base method.
 func (m *MockRepository) CountOpenBlockers(arg0 context.Context, arg1 []int64) ([]projectrepo.OpenBlockerCount, error) {
 	m.ctrl.T.Helper()

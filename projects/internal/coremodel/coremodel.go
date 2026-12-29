@@ -80,9 +80,10 @@ type (
 	// TaskStateTransition is a task's move from one state to another, and
 	// AgentID the agent that made it, 0 for none.
 	TaskStateTransition struct {
-		ID      int64 `gorm:"primaryKey"`
-		TaskID  int64
-		AgentID int64
+		ID        int64 `gorm:"primaryKey"`
+		TaskID    int64
+		AgentID   int64
+		FromState TaskState
 	}
 
 	// Agent and AgentModel name an agent and a model, by their names'
@@ -111,6 +112,17 @@ func (AgentModel) TableName() string          { return "agent_models" }
 func All() []any {
 	return []any{&Workspace{}, &Task{}, &PanoDoc{}, &EventTrigger{}, &TaskStateTransition{}, &Agent{}, &AgentModel{}}
 }
+
+// TaskState is a task's state as its history stores it.
+type TaskState int16
+
+// The states of a task not begun, by AgentRQ's numbers for them: stored, so
+// they never change.
+const (
+	TaskStateNotStarted TaskState = 1
+	TaskStateCron       TaskState = 6
+	TaskStatePaused     TaskState = 8
+)
 
 // TriggerKind is the add-on's trigger target kind, a trigger's target_kind.
 const TriggerKind = "project"

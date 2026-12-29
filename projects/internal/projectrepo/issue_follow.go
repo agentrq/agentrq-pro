@@ -78,7 +78,7 @@ type issueActor struct {
 	At          time.Time
 }
 
-// issueTask is a task working on an issue, as the issue follows it.
+// issueTask is a task working on an issue, its Status as taskStatus reads it.
 type issueTask struct {
 	ID        int64
 	UserID    int64
@@ -91,11 +91,12 @@ func lockIssue(tx *gorm.DB, issueID int64) (projectmodel.Issue, error) {
 	return coredb.First[projectmodel.Issue](tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", issueID))
 }
 
-// lockedTask is a task whose row a change holds, and the issue it works
-// on.
+// lockedTask is a task whose row a change holds, with its status, and the
+// issue it works on.
 type lockedTask struct {
 	ID      int64
 	IssueID int64
+	Status  string `gorm:"-"`
 }
 
 // lockTasks holds the rows of the tasks q selects, in id order, and returns
@@ -104,15 +105,19 @@ type lockedTask struct {
 func lockTasks(tx, q *gorm.DB) ([]lockedTask, error) {
 	var held []coremodel.Task
 	q.Statement.AddClauseIfNotExists(clause.Locking{Strength: "UPDATE"})
-	if err := q.Select("id").Order("id").Find(&held).Error; err != nil || len(held) == 0 {
+	if err := q.Select("id, status").Order("id").Find(&held).Error; err != nil || len(held) == 0 {
 		return nil, err
 	}
 	ids := make([]int64, len(held))
+	statuses := make(map[int64]string, len(held))
 	for i, t := range held {
-		ids[i] = t.ID
+		ids[i], statuses[t.ID] = t.ID, t.Status
 	}
 	var rows []lockedTask
 	err := tx.Model(&projectmodel.IssueTask{}).Select("task_id AS id, issue_id").Where("task_id IN ?", ids).Order("task_id").Scan(&rows).Error
+	for i := range rows {
+		rows[i].Status = statuses[rows[i].ID]
+	}
 	return rows, err
 }
 
@@ -134,8 +139,8 @@ func dropIssueTasks(tx *gorm.DB, taskIDs any) error {
 	return tx.Where("task_id IN (?)", taskIDs).Delete(&projectmodel.IssueTask{}).Error
 }
 
-// taskStatus is a task's status, a paused schedule's still cron: an issue
-// follows neither.
+// taskStatus is a task's status, a paused schedule's still cron: nobody
+// works on either now.
 const taskStatus = "CASE WHEN tasks.status = 'paused' AND COALESCE(tasks.cron_schedule, '') <> '' THEN 'cron' ELSE tasks.status END"
 
 // issueTasks are the tasks working on the issue.
@@ -208,11 +213,28 @@ func updateIssue(tx *gorm.DB, issueID int64, set map[string]any, at time.Time) e
 	return nil
 }
 
-// followTasks works the locked issue out from its tasks: status, current
-// task and worker from the current task, the agent when it is the one that
-// changed (changed is that task's id). With no task left, it keeps its
-// status, worker and agent, and only loses its current task. A status that
-// moves is written to its history.
+// statusOfTasks is the status the issue's tasks ts give it between them,
+// with the completed ones that expired; unknown with none left.
+func statusOfTasks(iss projectmodel.Issue, ts []issueTask) projectmodel.IssueStatus {
+	if len(ts) == 0 {
+		return projectmodel.IssueStatusUnknown
+	}
+	statuses := make([]string, len(ts), len(ts)+1)
+	for i, t := range ts {
+		statuses[i] = t.Status
+	}
+	if iss.ExpiredTasks > 0 {
+		statuses = append(statuses, "completed")
+	}
+	return projectmodel.IssueStatusOfTasks(statuses)
+}
+
+// followTasks works the locked issue out from its tasks: status from them
+// all, current task, worker and agent from the current one; its agent is the
+// one that moved it last (changed is the task that did now). A status set by
+// hand holds until the tasks' own is another. With no task left, the issue keeps
+// its status, worker and agent, and only loses its current task. A status
+// that moves is written to its history.
 func followTasks(tx *gorm.DB, iss projectmodel.Issue, who issueActor, changed int64) error {
 	ts, err := issueTasks(tx, iss.ID)
 	if err != nil {
@@ -225,6 +247,9 @@ func followTasks(tx *gorm.DB, iss projectmodel.Issue, who issueActor, changed in
 		if iss.TaskID != 0 {
 			set["task_id"] = int64(0)
 		}
+		if iss.HeldOverStatus != projectmodel.IssueStatusUnknown {
+			set["held_over_status"] = projectmodel.IssueStatusUnknown
+		}
 	} else {
 		if cur.ID != iss.TaskID {
 			set["task_id"] = cur.ID
@@ -232,10 +257,23 @@ func followTasks(tx *gorm.DB, iss projectmodel.Issue, who issueActor, changed in
 		if cur.UserID != iss.WorkerUserID {
 			set["worker_user_id"] = cur.UserID
 		}
-		if who.AgentID != 0 && changed == cur.ID && who.AgentID != iss.AgentID {
-			set["agent_id"] = who.AgentID
+		agent := iss.AgentID
+		if who.AgentID != 0 && changed == cur.ID {
+			agent = who.AgentID
+		} else if cur.ID != iss.TaskID {
+			if agent, err = lastAgent(tx, cur.ID); err != nil {
+				return err
+			}
 		}
-		moved = setIssueStatus(set, iss, projectmodel.IssueStatusOfTask(cur.Status), who.At)
+		if agent != iss.AgentID {
+			set["agent_id"] = agent
+		}
+		if to := statusOfTasks(iss, ts); to != projectmodel.IssueStatusUnknown && to != iss.HeldOverStatus {
+			moved = setIssueStatus(set, iss, to, who.At)
+			if iss.HeldOverStatus != projectmodel.IssueStatusUnknown {
+				set["held_over_status"] = projectmodel.IssueStatusUnknown
+			}
+		}
 	}
 	if len(set) == 0 {
 		return nil
@@ -247,6 +285,32 @@ func followTasks(tx *gorm.DB, iss projectmodel.Issue, who issueActor, changed in
 		return nil
 	}
 	return writeIssueActivity(tx, iss, who, projectmodel.IssueActionStatusChanged, int64(iss.Status), int64(set["status"].(projectmodel.IssueStatus)))
+}
+
+// lastAgent is the agent that last moved the task, 0 for none.
+func lastAgent(tx *gorm.DB, taskID int64) (int64, error) {
+	var ids []int64
+	err := tx.Model(&coremodel.TaskStateTransition{}).Where("task_id = ? AND agent_id <> 0", taskID).Order("id DESC").Limit(1).Pluck("agent_id", &ids).Error
+	if err != nil || len(ids) == 0 {
+		return 0, err
+	}
+	return ids[0], nil
+}
+
+// pausedOrBack is whether the task's move, which AgentRQ just recorded, is of
+// one not begun into a pause, or of one out of it.
+func pausedOrBack(tx *gorm.DB, t addon.Task) (bool, error) {
+	was := []coremodel.TaskState{coremodel.TaskStatePaused}
+	switch t.Status {
+	case "notstarted", "cron":
+	case "paused":
+		was = append(was, coremodel.TaskStateNotStarted, coremodel.TaskStateCron)
+	default:
+		return false, nil
+	}
+	var from []coremodel.TaskState
+	err := tx.Model(&coremodel.TaskStateTransition{}).Where("task_id = ?", t.ID).Order("id DESC").Limit(1).Pluck("from_state", &from).Error
+	return len(from) == 1 && slices.Contains(was, from[0]), err
 }
 
 // followTaskChange works the task's issue out again after the task, whose
@@ -261,15 +325,12 @@ func (h hooks) followTaskChange(tx *gorm.DB, t addon.Task) error {
 	if err != nil {
 		return err
 	}
-	// Paused, or started again, a task not begun moves nothing. Many are at
-	// once, in their own order: no issue is locked for them, as issues are
-	// locked in id order.
-	if t.Status == "paused" || t.Status == "notstarted" {
-		var still int64
-		if err := tx.Model(&projectmodel.Issue{}).Where("id = ? AND task_id = ? AND status = ?", on.IssueID, t.ID, projectmodel.IssueStatusNotStarted).
-			Count(&still).Error; err != nil || still != 0 {
-			return err
-		}
+	// Paused before it began, or started again, a task says the same of its
+	// issue. Many are at once, in their own order: no issue is locked for
+	// them, as issues are locked in id order. One of somebody who left is also
+	// paused as it is reopened, and that its issue follows.
+	if same, err := pausedOrBack(tx, t); err != nil || same {
+		return err
 	}
 	iss, err := lockIssue(tx, on.IssueID)
 	if errors.Is(err, coredb.ErrNotFound) {
@@ -294,10 +355,14 @@ func unlinkTasks(tx *gorm.DB, q *gorm.DB, who issueActor) ([]int64, error) {
 		return nil, err
 	}
 	byIssue := map[int64][]int64{}
+	completed := map[int64]int64{}
 	taskIDs := make([]int64, len(rows))
 	for i, t := range rows {
 		taskIDs[i] = t.ID
 		byIssue[t.IssueID] = append(byIssue[t.IssueID], t.ID)
+		if projectmodel.IssueStatusOfTask(t.Status) == projectmodel.IssueStatusCompleted {
+			completed[t.IssueID]++
+		}
 	}
 	if err := dropIssueTasks(tx, taskIDs); err != nil {
 		return nil, err
@@ -316,7 +381,7 @@ func unlinkTasks(tx *gorm.DB, q *gorm.DB, who issueActor) ([]int64, error) {
 			return nil, err
 		}
 		if limit.IsExpiring(tx.Statement.Context) {
-			if err := leaveExpired(tx, iss); err != nil {
+			if err := leaveExpired(tx, iss, completed[id]); err != nil {
 				return nil, err
 			}
 			continue
@@ -335,9 +400,10 @@ func unlinkTasks(tx *gorm.DB, q *gorm.DB, who issueActor) ([]int64, error) {
 }
 
 // leaveExpired points the locked issue, whose finished task expired, at the
-// latest one left, or none. Nobody did anything: its status, worker, history
-// and time stay.
-func leaveExpired(tx *gorm.DB, iss projectmodel.Issue) error {
+// latest one left, or none, and counts the completed ones that did. Nobody
+// did anything: its status, worker, history and time stay. With no task left,
+// its status stands over none.
+func leaveExpired(tx *gorm.DB, iss projectmodel.Issue, completed int64) error {
 	ts, err := issueTasks(tx, iss.ID)
 	if err != nil {
 		return err
@@ -345,10 +411,20 @@ func leaveExpired(tx *gorm.DB, iss projectmodel.Issue) error {
 	// Its open page lists the task.
 	TouchIssue(tx.Statement.Context, iss.ID)
 	cur, _ := currentIssueTask(ts)
-	if cur.ID == iss.TaskID {
+	set := map[string]any{}
+	if cur.ID != iss.TaskID {
+		set["task_id"] = cur.ID
+	}
+	if completed != 0 {
+		set["expired_tasks"] = iss.ExpiredTasks + completed
+	}
+	if len(ts) == 0 && iss.HeldOverStatus != projectmodel.IssueStatusUnknown {
+		set["held_over_status"] = projectmodel.IssueStatusUnknown
+	}
+	if len(set) == 0 {
 		return nil
 	}
-	return updateIssue(tx, iss.ID, map[string]any{"task_id": cur.ID}, iss.UpdatedAt)
+	return updateIssue(tx, iss.ID, set, iss.UpdatedAt)
 }
 
 // teamIssues selects the ids of a team's issues, for a subquery.

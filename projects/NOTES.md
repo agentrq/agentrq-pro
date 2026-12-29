@@ -39,10 +39,13 @@ them, which a member's task works on.
 - **A share change is the one exception** (`WorkspaceUnshared`): it holds the
   team and workspace, so it takes the linked tasks with NOWAIT and Teams
   releases both before waiting. Blocking there deadlocks.
-- **A task paused as somebody left is still to be begun**: its issue stays
-  "Not started" and keeps it. `followTaskChange` locks no issue for one, as a
-  removal pauses many in task order, not issue order. A paused schedule reads
-  as `cron` (`taskStatus`), which no issue follows.
+- **A task paused as somebody left is still to be begun**: its issue keeps
+  it. `followTaskChange` locks no issue for one paused before it began, or
+  started again (`pausedOrBack`), as many go in task order, not issue order.
+  One already begun is paused as it is reopened: that one its issue follows.
+- **A scheduled task counts as not started, whichever kind of schedule**: an
+  edit from one kind to the other runs no hook, so a rule that told them apart
+  would leave the status and the progress saying two things.
 - **Each cap is counted under a row lock**: projects under the team row,
   milestones, links and workspaces under the project row, issues under the
   project row, blockers under the key row. A reached cap is 429, naming it.
@@ -54,9 +57,17 @@ them, which a member's task works on.
 - **Only whoever does it is asked, but everybody in the team is held**: the
   project counts for them all. Holding one's own organization alone lets two
   team-mates, each in another team they share, both take the last place.
-- **The issue follows its task in `Hooks.TaskChanged`**, in the task's
-  transaction. A task on no issue costs one read by key of
-  `addon_projects_issue_tasks`: AgentRQ's task row knows no issue.
+- **The issue follows all its tasks in `Hooks.TaskChanged`**, in the task's
+  transaction (`projectmodel.IssueStatusOfTasks` is the rule). A task on no
+  issue costs one read by key of `addon_projects_issue_tasks`: AgentRQ's task
+  row knows no issue.
+- **A status set over the tasks' is kept with the one it stands over**
+  (`held_over_status`), not with a flag: it holds until the tasks' own status
+  is another. 0 is no hold, so issues from before the column need no migration.
+- **A completed task that expires still counts** (`expired_tasks`): without it
+  an issue under way would go back to not started, and its progress with it.
+- **Only a person sets a status over an open task**: an agent would close an
+  issue others still work on.
 - **A task moved leaves its issue in `Hooks.TaskMoved`** unless its new
   workspace, or a fork's parent, is on the issue's project: a fork works for
   its parent, so a merge keeps its tasks on their issues.

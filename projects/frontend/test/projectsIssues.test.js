@@ -18,7 +18,7 @@ import SubIssueRing from '../components/projects/SubIssueRing.vue';
 import { useTooltipStore } from '../../../agentrq/frontend/src/stores/tooltipStore';
 import { resetShortcuts } from '../../../agentrq/frontend/src/composables/useKeyboardShortcuts';
 import {
-  LOCKED_TIP, PEOPLE, bySortOrder, followsTask, lastWorker, moment, nestIssues, orderBetween, shortAgo,
+  PEOPLE, bySortOrder, lastWorker, moment, nestIssues, orderBetween, shortAgo,
 } from '../utils/projects';
 
 const mounted = [];
@@ -75,10 +75,7 @@ describe('issue helpers', () => {
     expect(lastWorker({ assignee: bea })).toBeNull();
   });
 
-  it('locks an issue only while it has an open task', () => {
-    expect(followsTask({ openTaskId: 't1' })).toBe(true);
-    expect(followsTask({ openTaskId: '' })).toBe(false);
-    expect(followsTask({})).toBe(false);
+  it('names the people filter\'s own choices', () => {
     expect(PEOPLE).toEqual({ mine: 'mine', worked: 'worked', unassigned: 'unassigned' });
   });
 
@@ -164,6 +161,25 @@ describe('IssueRow', () => {
     expect($('[data-test=issue-subs]')).toBeNull();
     expect($('[data-test=issue-milestone]')).toBeNull();
     expect($('[data-test=issue-who]').classList.contains('w-[2.375rem]')).toBe(true);
+  });
+
+  it('shows how far its tasks are: in a slot before who is on it when wide, a line under the title on a phone', async () => {
+    const r = mount(IssueRow, { issue: issue(), now: NOW });
+    const slot = r.$('[data-test=issue-tasks]');
+    // Kept when empty, and only when wide.
+    for (const c of ['hidden', '@min-[48rem]:block', 'w-28']) expect(slot.classList.contains(c)).toBe(true);
+    expect(slot.nextElementSibling.getAttribute('data-test')).toBe('issue-who');
+    expect(r.$('[data-test=progress]')).toBeNull();
+    expect(r.$('[data-test=issue-tasks-line]')).toBeNull();
+    r.state.issue = issue({ tasks: { completed: 2, total: 5, rejected: 1 } });
+    await nextTick();
+    expect(slot.querySelector('[data-test=progress]').getAttribute('title')).toBe('2 of 5 tasks completed (1 rejected not counted)');
+    expect(slot.querySelector('[data-test=progress-count]').textContent).toBe('2 / 5');
+    const line = r.$('[data-test=issue-tasks-line]');
+    // Out of the flow, so the title keeps its width.
+    for (const c of ['absolute', '@min-[48rem]:hidden']) expect(line.classList.contains(c)).toBe(true);
+    expect(line.querySelector('[role=progressbar]').getAttribute('aria-valuetext')).toBe('2 of 5 tasks completed (1 rejected not counted)');
+    expect(line.querySelector('[data-test=progress-count]')).toBeNull();
   });
 
   it('keeps a slot after the status for the blocked mark, filled only while an open blocker holds it up', async () => {
@@ -453,12 +469,12 @@ describe('IssueList', () => {
 });
 
 describe('IssueBoard', () => {
-  const locked = () => issue({ id: 'L', identifier: 'PLT-8', status: 'ongoing', openTaskId: 't8', sortOrder: 1, subIssues: { completed: 2, total: 3 }, worker: ada, agent: 'Claude Code' });
+  const worked = () => issue({ id: 'L', identifier: 'PLT-8', status: 'ongoing', tasks: { completed: 2, total: 5, rejected: 0 }, sortOrder: 1, subIssues: { completed: 2, total: 3 }, worker: ada, agent: 'Claude Code' });
   const board = () => [
     issue({ id: 'a', identifier: 'PLT-1', status: 'notstarted', sortOrder: 1 }),
     issue({ id: 'b', identifier: 'PLT-2', status: 'notstarted', sortOrder: 2 }),
     issue({ id: 'c', identifier: 'PLT-3', status: 'notstarted', sortOrder: 3 }),
-    locked(),
+    worked(),
     issue({ id: 'd', identifier: 'PLT-4', status: 'ongoing', sortOrder: 5 }),
   ];
   const col = ($, s) => $(`[data-test=board-col-${s}]`);
@@ -510,44 +526,26 @@ describe('IssueBoard', () => {
     expect(onOpen).toHaveBeenCalledOnce();
   });
 
-  it('never lifts an issue with an open task, and says why on a small lock', async () => {
+  it('says on a card how far its tasks are, and moves it by hand like any other', async () => {
     const onMove = vi.fn();
-    const { $, $$, pinia } = mount(IssueBoard, { issues: board() }, { onMove });
-    const card = cards($$, 'ongoing')[0];
-    expect(card.getAttribute('data-locked')).toBe('true');
+    const list = board();
+    const { $, $$ } = mount(IssueBoard, { issues: list }, { onMove });
+    const [card, plain] = cards($$, 'ongoing');
+    const tasks = card.querySelector('[data-test=card-tasks]');
+    expect(tasks.textContent).toBe('2 of 5 tasks');
+    expect(tasks.querySelector('[role=progressbar]').getAttribute('aria-valuetext')).toBe('2 of 5 tasks completed');
+    expect(plain.querySelector('[data-test=card-tasks]')).toBeNull();
     // The title is never dragged on its own: a link would drag its URL.
     expect(card.querySelector('[data-test=card-open]').getAttribute('draggable')).toBe('false');
-    expect(card.querySelector('[data-test=card-menu]')).toBeNull();
-    const lock = card.querySelector('[data-test=card-lock]');
-    expect(lock.textContent).toBe(LOCKED_TIP);
-    expect(LOCKED_TIP).toBe('Its status follows its task, so it moves on its own');
-    expect(card.querySelector('[data-test=card-open]').getAttribute('aria-describedby')).toBe(lock.id);
 
-    const tooltip = useTooltipStore(pinia);
-    lock.dispatchEvent(new MouseEvent('mouseenter'));
-    expect(tooltip.visible).toBe(true);
-    expect(tooltip.text).toBe(LOCKED_TIP);
-    lock.dispatchEvent(new MouseEvent('mouseleave'));
-    expect(tooltip.visible).toBe(false);
-
-    // A drag is refused, and the lock says why until the pointer leaves the card.
-    const start = drag(card, 'dragstart');
-    expect(start.defaultPrevented).toBe(true);
-    expect(tooltip.visible).toBe(true);
-    expect(tooltip.text).toBe(LOCKED_TIP);
-    card.dispatchEvent(new MouseEvent('mouseleave'));
-    expect(tooltip.visible).toBe(false);
-    // Leaving a card that can move hides no one's tooltip.
-    tooltip.show({ currentTarget: lock }, 'other', 'top');
-    cards($$, 'notstarted')[0].dispatchEvent(new MouseEvent('mouseleave'));
-    expect(tooltip.visible).toBe(true);
-    drag(col($, 'completed'), 'dragover');
-    drag(col($, 'completed'), 'drop');
+    expect(drag(card, 'dragstart').defaultPrevented).toBe(false);
+    drag(col($, 'blocked'), 'dragover');
+    drag(col($, 'blocked'), 'drop');
+    expect(onMove).toHaveBeenLastCalledWith({ issue: list[3], status: 'blocked', sortOrder: 0 });
+    // Its menu offers the same.
+    expect(drag(card, 'contextmenu').defaultPrevented).toBe(true);
     await tick();
-    expect(onMove).not.toHaveBeenCalled();
-    // Nor does a right-click offer to move it.
-    expect(drag(card, 'contextmenu').defaultPrevented).toBe(false);
-    expect(document.querySelector('[role=menu]')).toBeNull();
+    expect(document.querySelector('[role=menu]')).not.toBeNull();
   });
 
   it('drops a card between two others, setting its status and an order between theirs', async () => {
@@ -710,9 +708,6 @@ describe('IssueBoard', () => {
     await tick();
     menu = document.querySelector('[role=menu]');
     expect(menu.textContent).toContain('Here now');
-    // A locked card has no menu: the key is left to the browser.
-    const locked = cards($$, 'ongoing')[0].querySelector('[data-card]');
-    expect(key(locked, 'ContextMenu')).toBe(true);
   });
 
   it('keeps the focus on a card a live update moves to another column', async () => {
