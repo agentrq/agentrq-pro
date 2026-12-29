@@ -266,9 +266,9 @@ func fromRepo(err error) error {
 	return err
 }
 
-// cleanName is a team name trimmed, 1 to maxName characters, on one line: a
+// CleanName is a team name trimmed, 1 to maxName characters, on one line: a
 // team's name goes into the invitation mail sent in its name.
-func cleanName(name string) (string, error) {
+func CleanName(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || utf8.RuneCountInString(name) > maxName {
 		return "", teamErr(teamentity.TeamInvalid, "a team name is 1 to %d characters", maxName)
@@ -306,7 +306,7 @@ func (c *controller) ListTeams(ctx context.Context, userID int64) ([]teamentity.
 }
 
 func (c *controller) CreateTeam(ctx context.Context, userID int64, name string) (teamentity.Team, error) {
-	name, err := cleanName(name)
+	name, err := CleanName(name)
 	if err != nil {
 		return teamentity.Team{}, err
 	}
@@ -374,7 +374,7 @@ func (c *controller) version(ctx context.Context, teamID int64) (int64, error) {
 // RenameTeam answers the team at the version the rename made, which a
 // change landing right after must not move.
 func (c *controller) RenameTeam(ctx context.Context, ch teamentity.TeamChange, name string) (teamentity.Team, error) {
-	name, err := cleanName(name)
+	name, err := CleanName(name)
 	if err != nil {
 		return teamentity.Team{}, err
 	}

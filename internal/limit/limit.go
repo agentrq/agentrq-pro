@@ -124,35 +124,57 @@ func Keep(k Keeper) {
 // accounts whose organizations the thing counts in too: they are not asked for
 // a place, but nobody takes one there meanwhile either.
 func Take(tx *gorm.DB, account int64, k Kind, others ...int64) error {
-	keep := keeper.Load()
-	if keep == nil {
-		return nil
-	}
-	places, over, err := (*keep)(tx, account, others, k)
-	if errors.Is(err, ErrMeanwhile) {
-		return &addon.Refusal{Status: http.StatusConflict, Message: "Something else was being added to your organization at the same moment. Please try again."}
-	}
+	_, no, err := Short(tx, account, k, 0, others...)
 	if err != nil {
-		return fmt.Errorf("limit: %s: %w", k.Key, err)
+		return err
 	}
-	if over > 0 {
-		plan, err := PlanOf(tx, account)
-		if err != nil {
-			return fmt.Errorf("limit: %s: %w", k.Key, err)
-		}
-		way := "ask the admin of this server for more."
-		if plan.ID != 0 {
-			member, err := IsMember(tx, account)
-			if err != nil {
-				return fmt.Errorf("limit: %s: %w", k.Key, err)
-			}
-			if way = "get more under Settings, Billing."; member {
-				way = "ask an admin of your organization for more."
-			}
-		}
-		return &addon.Refusal{Status: http.StatusForbidden, Message: refusal(k, places, over, k.Key == Agents && plan.Extra > 0, way)}
+	if no != nil {
+		return no
 	}
 	return nil
+}
+
+// Short is how many of more things of the kind k there would be no place for,
+// if account got them all, and the refusal that says so; 0 and nil when they
+// all have one. It is for saying beforehand what will not fit: it takes no
+// place, so ask Take as each is made. An error is one of Take's.
+func Short(tx *gorm.DB, account int64, k Kind, more int64, others ...int64) (int64, *addon.Refusal, error) {
+	keep := keeper.Load()
+	if keep == nil {
+		return 0, nil, nil
+	}
+	asked := k
+	if more > 0 {
+		asked.Count = func(tx *gorm.DB, account int64) (int64, error) {
+			n, err := k.Count(tx, account)
+			return n + more, err
+		}
+	}
+	places, over, err := (*keep)(tx, account, others, asked)
+	if errors.Is(err, ErrMeanwhile) {
+		return 0, nil, &addon.Refusal{Status: http.StatusConflict, Message: "Something else was being added to your organization at the same moment. Please try again."}
+	}
+	if err != nil {
+		return 0, nil, fmt.Errorf("limit: %s: %w", k.Key, err)
+	}
+	if over <= 0 {
+		return 0, nil, nil
+	}
+	plan, err := PlanOf(tx, account)
+	if err != nil {
+		return 0, nil, fmt.Errorf("limit: %s: %w", k.Key, err)
+	}
+	way := "ask the admin of this server for more."
+	if plan.ID != 0 {
+		member, err := IsMember(tx, account)
+		if err != nil {
+			return 0, nil, fmt.Errorf("limit: %s: %w", k.Key, err)
+		}
+		if way = "get more under Settings, Billing."; member {
+			way = "ask an admin of your organization for more."
+		}
+	}
+	return over, &addon.Refusal{Status: http.StatusForbidden, Message: refusal(k, places, over, k.Key == Agents && plan.Extra > 0, way)}, nil
 }
 
 // refusal is what the person is told: over is how many have to go before one

@@ -20,6 +20,7 @@ import (
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/teams/team"
 	"github.com/agentrq/agentrq-pro/teams/teamapi"
+	"github.com/agentrq/agentrq-pro/teams/teamdata"
 	"github.com/agentrq/agentrq-pro/teams/teamentity"
 	"github.com/agentrq/agentrq-pro/teams/teamgit"
 	"github.com/agentrq/agentrq-pro/teams/teamlive"
@@ -113,11 +114,13 @@ func build(h addon.Host) (addon.Parts, error) {
 		MaxInvitesPerUserPerDay: cfg.MaxInvitesPerUserPerDay,
 		MaxTeamsPerUser:         cfg.MaxTeamsPerUser,
 	})
+	data := teamdata.New(teamdata.Params{Reader: store, NextID: h.NextID, MaxTeamsPerUser: cfg.MaxTeamsPerUser, Now: time.Now})
 	view := teamview.New(teamview.Params{Teams: teams, Tasks: reads, Reads: reads, Repository: store, Users: h.Users, Count: h.Count})
 
 	parts := teamparts.Parts(store, h.Users)
 	parts.WorkspaceSkills = teamparts.WorkspaceSkills(func() teamparts.TeamSkills { return skills })
 	parts.GitSync = teamparts.GitSync(store, skills.GitFiles, gitSyncPushed(h))
+	parts.AccountData = accountData(store, data)
 	parts.Routes = teamapi.Routes(teamapi.Params{
 		Teams: teams, View: view, Skills: skills, Git: git,
 		// A member is an account here, as is the owner of what is shared with a
