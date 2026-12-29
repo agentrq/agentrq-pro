@@ -27,7 +27,7 @@ type fake struct {
 }
 
 func (f *fake) Limits(context.Context) (entity.Limits, error) {
-	return entity.Limits{Kinds: []entity.Kind{{Key: "agents", Label: "Active agents", Help: "All."}}}, f.errs["list"]
+	return entity.Limits{Kinds: []entity.Kind{{Key: "agents", Label: "Active agent connections", Help: "All."}}}, f.errs["list"]
 }
 
 func (f *fake) Save(_ context.Context, changes ...entity.Change) error {
@@ -73,7 +73,7 @@ func (f *fake) Impact(_ context.Context, plan int16, values map[string]entity.Va
 
 func TestRoutes(t *testing.T) {
 	const (
-		listed = `{"defaults":[],"kinds":[{"key":"agents","label":"Active agents","help":"All.","category":{"title":"","help":""},"least":0,"deletes":false}]}`
+		listed = `{"defaults":[],"kinds":[{"key":"agents","label":"Active agent connections","help":"All.","category":{"title":"","help":""},"least":0,"deletes":false}]}`
 		noPlan = `{"error":{"message":"There is no such plan.","code":404}}`
 		failed = `{"error":{"message":"internal server error","code":500}}`
 	)

@@ -97,8 +97,6 @@ type Billing struct {
 	// said with them, of getting money back.
 	Terms   *Terms `json:"terms,omitempty"`
 	Refunds string `json:"refunds,omitempty"`
-	// Rights is where the terms say who gets money back; "" without terms.
-	Rights string `json:"rights"`
 	// Renewals is what is to be agreed to beside them, by the period.
 	Renewals map[string]string `json:"renewals"`
 	Next     *Next             `json:"next,omitempty"`

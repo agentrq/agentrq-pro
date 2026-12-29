@@ -64,43 +64,43 @@ describe('what a plan allows', () => {
   const says = (plan, more) => lines({ ...active, plan: { ...pro, ...plan }, ...more }, null).slice(2)
   it('says how many agents run of those there may be, and how long finished tasks are kept', () => {
     expect(says({ limits: { agents: '3', data: '365' } }, { activeAgents: 7 })).toEqual([
-      { label: 'Active agents', value: '7 of 15 active', under: '10 included, 5 extra agents for $5 a month' },
+      { label: 'Active agent connections', value: '7 of 15 active', under: '10 included, 5 additional agent connections for $5 a month' },
       { label: 'Finished tasks', value: 'Kept for 365 days' },
     ])
   })
   it('says with others in the organization what each has, and what all share', () => {
-    expect(says({ limits: { agents: '3' } }, { people: 2, seats: 3, extraAgents: 0, activeAgents: undefined })).toEqual([{ label: 'Active agents', value: '10 for each person', under: '' }])
+    expect(says({ limits: { agents: '3' } }, { people: 2, seats: 3, extraAgents: 0, activeAgents: undefined })).toEqual([{ label: 'Active agent connections', value: '10 for each user', under: '' }])
     const many = { people: 2, activeAgents: 7 }
-    expect(says({ limits: { agents: '3' } }, many)).toEqual([{ label: 'Active agents', value: '10 for each person', under: 'You have 7 active. 5 extra agents for $5 a month, shared by everyone.' }])
-    expect(says({ agentsIncluded: 0, limits: { agents: '3' } }, { people: 2, extraAgents: 0 })).toEqual([{ label: 'Active agents', value: '3 for each person', under: '' }])
-    expect(says({ limits: { agents: '3' } }, { people: 2, activeAgents: 0, extraAgents: 0 })).toEqual([{ label: 'Active agents', value: '10 for each person', under: 'You have 0 active.' }])
+    expect(says({ limits: { agents: '3' } }, many)).toEqual([{ label: 'Active agent connections', value: '10 for each user', under: 'You have 7 active. 5 additional agent connections for $5 a month, shared by everyone.' }])
+    expect(says({ agentsIncluded: 0, limits: { agents: '3' } }, { people: 2, extraAgents: 0 })).toEqual([{ label: 'Active agent connections', value: '3 for each user', under: '' }])
+    expect(says({ limits: { agents: '3' } }, { people: 2, activeAgents: 0, extraAgents: 0 })).toEqual([{ label: 'Active agent connections', value: '10 for each user', under: 'You have 0 active.' }])
   })
   it("has the server's number of agents where it says none, whatever the people", () => {
-    expect(says({ agentsIncluded: 0, limits: { agents: '3' } }, { activeAgents: 0, seats: 4 })).toEqual([{ label: 'Active agents', value: '0 of 8 active', under: '3 included, 5 extra agents for $5 a month' }])
+    expect(says({ agentsIncluded: 0, limits: { agents: '3' } }, { activeAgents: 0, seats: 4 })).toEqual([{ label: 'Active agent connections', value: '0 of 8 active', under: '3 included, 5 additional agent connections for $5 a month' }])
     expect(says({ agentsIncluded: 0, limits: { agents: 'unlimited', data: 'unlimited' } }, { activeAgents: 7 })).toEqual([
-      { label: 'Active agents', value: '7 active', under: 'No limit, and 5 extra agents for $5 a month' }, { label: 'Finished tasks', value: 'Kept with no time limit' },
+      { label: 'Active agent connections', value: '7 active', under: 'No limit, and 5 additional agent connections for $5 a month' }, { label: 'Finished tasks', value: 'Kept with no time limit' },
     ])
-    expect(says({ agentsIncluded: 0, limits: { agents: 'unlimited' } })).toEqual([{ label: 'Active agents', value: 'No limit', under: '5 extra agents for $5 a month' }])
-    expect(says({ agentsIncluded: 0, limits: { agents: 'unlimited' } }, { activeAgents: 7, extraAgents: 0 })).toEqual([{ label: 'Active agents', value: '7 active', under: 'There is no limit.' }])
+    expect(says({ agentsIncluded: 0, limits: { agents: 'unlimited' } })).toEqual([{ label: 'Active agent connections', value: 'No limit', under: '5 additional agent connections for $5 a month' }])
+    expect(says({ agentsIncluded: 0, limits: { agents: 'unlimited' } }, { activeAgents: 7, extraAgents: 0 })).toEqual([{ label: 'Active agent connections', value: '7 active', under: 'There is no limit.' }])
   })
   it('says nothing of a plan that does not count while it is not paid', () => {
     const b = { ...active, status: 'unpaid', activeAgents: 1, plan: { ...pro, limits: { agents: '3', data: '30' } } }
     // After the people, as no payment comes by itself.
-    expect(lines(b, null).slice(1)).toEqual([{ label: 'Extra agents', value: '5 extra agents for $5 a month', under: '' }])
+    expect(lines(b, null).slice(1)).toEqual([{ label: 'Additional agent connections', value: '5 additional agent connections for $5 a month', under: '' }])
   })
   it('keeps the extra agents that are paid for in sight while nothing is limited', () => {
-    expect(says({ agentsIncluded: 0 })).toEqual([{ label: 'Extra agents', value: '5 extra agents for $5 a month', under: '' }])
+    expect(says({ agentsIncluded: 0 })).toEqual([{ label: 'Additional agent connections', value: '5 additional agent connections for $5 a month', under: '' }])
     expect(says({ agentsIncluded: 0 }, { extraAgents: 0 })).toEqual([])
   })
   it('shows Free without a payment', () => {
     expect(lines({ status: 'free', plan: { name: 'Free', agentsIncluded: 2, limits: { data: '1' } }, seats: 1, extraAgents: 0, activeAgents: 1 }, null)).toEqual([
-      { label: 'Active agents', value: '1 of 2 active', under: '' }, { label: 'Finished tasks', value: 'Kept for 1 day' },
+      { label: 'Active agent connections', value: '1 of 2 active', under: '' }, { label: 'Finished tasks', value: 'Kept for 1 day' },
     ])
   })
   it.each([
-    [{ limits: { agents: '3', data: '365' } }, ['10 active agents per person', 'More agents for $1 a month each', 'Finished tasks are kept for 365 days']],
-    [{ agentsIncluded: 0, agentMonth: 0, limits: { agents: '1' } }, ['Up to 1 active agent']],
-    [{ agentsIncluded: 0, limits: { agents: 'unlimited' } }, ['As many active agents as you want']],
+    [{ limits: { agents: '3', data: '365' } }, ['10 active agent connections per user', 'Additional agent connections for $1 a month each', 'Finished tasks are kept for 365 days']],
+    [{ agentsIncluded: 0, agentMonth: 0, limits: { agents: '1' } }, ['Up to 1 active agent connection']],
+    [{ agentsIncluded: 0, limits: { agents: 'unlimited' } }, ['As many active agent connections as you want']],
     [{ agentsIncluded: 0, agentMonth: 0 }, []],
   ])('is offered with it: %j', (plan, says) => expect(features({ ...pro, ...plan }, 'month')).toEqual(says))
 })
@@ -110,14 +110,14 @@ describe('what is paid', () => {
     expect(lines(active, { amount: 2500, taxed: true })).toEqual([
       { label: 'Next payment', value: '$25.00 + tax on January 27, 2027', under: '' },
       { label: 'Seats', value: '1 of 1 seat taken', under: '1 seat for $20 a month + tax' },
-      { label: 'Active agents', value: 'Up to 15', under: '10 included, 5 extra agents for $5 a month + tax' },
+      { label: 'Active agent connections', value: 'Up to 15', under: '10 included, 5 additional agent connections for $5 a month + tax' },
     ])
     expect(lines(active, { amount: 2500, taxed: true, currency: 'GBP' })[0].under).toBe('Paid in GBP, at the exchange rate of that day.')
     // None is added: no word about it.
     expect(lines(active, { amount: 2500, taxed: false })).toEqual([
       { label: 'Next payment', value: '$25.00 on January 27, 2027', under: '' },
       { label: 'Seats', value: '1 of 1 seat taken', under: '1 seat for $20 a month' },
-      { label: 'Active agents', value: 'Up to 15', under: '10 included, 5 extra agents for $5 a month' },
+      { label: 'Active agent connections', value: 'Up to 15', under: '10 included, 5 additional agent connections for $5 a month' },
     ])
   })
   it.each([
@@ -132,7 +132,7 @@ describe('what is paid', () => {
     expect(lines({ ...active, status: 'trial', seats: 2, extraAgents: 0 }, null)).toEqual([
       { label: 'First payment', value: 'When the trial ends', under: '' },
       { label: 'Seats', value: '1 of 2 seats taken', under: '2 seats for $40 a month' },
-      { label: 'Active agents', value: 'Up to 20', under: '' },
+      { label: 'Active agent connections', value: 'Up to 20', under: '' },
     ])
   })
   // The day the trial ends stands in the heading's sentence, and only there.
@@ -213,20 +213,20 @@ describe('what is paid', () => {
   })
   it.each([['3', 3], [' 5 ', 5], ['2', null], ['6', null], ['', null], ['3.5', null], ['-4', null], ['four', null]])('reads %j as a number from 3 to 5', (text, n) => expect(whole(text, 3, 5)).toBe(n))
   it('counts the agents of all seats', () => {
-    expect(features(pro, 'month', 3)[0]).toBe('10 active agents per person, 30 with 3 seats')
-    expect(features(pro, 'month')[0]).toBe('10 active agents per person')
+    expect(features(pro, 'month', 3)[0]).toBe('10 active agent connections per user, 30 with 3 seats')
+    expect(features(pro, 'month')[0]).toBe('10 active agent connections per user')
   })
   it('names no payment that does not come', () => {
     expect(lines({ ...active, endsAt: later }, null)[0].label).toBe('Next payment')
-    for (const none of [{ endsAt: at }, { paidUntil: undefined }]) expect(lines({ ...active, ...none }, null).map((l) => l.label)).toEqual(['Seats', 'Active agents'])
-    expect(lines({ ...active, status: 'unpaid' }, null).map((l) => l.label)).toEqual(['Seats', 'Extra agents'])
+    for (const none of [{ endsAt: at }, { paidUntil: undefined }]) expect(lines({ ...active, ...none }, null).map((l) => l.label)).toEqual(['Seats', 'Active agent connections'])
+    expect(lines({ ...active, status: 'unpaid' }, null).map((l) => l.label)).toEqual(['Seats', 'Additional agent connections'])
     for (const nothing of [{ status: 'none' }, { plan: null }, { unknownPrice: true }]) expect(lines({ ...active, ...nothing }, null)).toEqual([])
   })
 })
 
 describe('a change', () => {
   it('says what is to come', () => {
-    expect(nextSays({ from: at, plan: pro, period: 'month', seats: 3, extraAgents: 1 })).toBe('From January 27, 2027 you have Pro with 3 seats and 1 extra agent, paid by the month.')
+    expect(nextSays({ from: at, plan: pro, period: 'month', seats: 3, extraAgents: 1 })).toBe('From January 27, 2027 you have Pro with 3 seats and 1 additional agent connection, paid by the month.')
     expect(nextSays({ from: at, plan: pro, period: 'year', seats: 1, extraAgents: 0 })).toBe('From January 27, 2027 you have Pro with 1 seat, paid by the year.')
     expect(nextSays({ from: at, plan: null })).toContain('set up in Stripe')
   })
@@ -257,9 +257,9 @@ describe('a change', () => {
   })
   it('says what extra agents cost with another plan or period, also to who takes none along', () => {
     const says = (b, change, more) => changeSays({ ...active, extraAgents: 0, ...b }, { extraAgents: 0, ...change }, { atOnce: true, due: 0, recurring: 6000, from: at, agentAmount: 900, ...more }).slice(2)
-    expect(says({}, { planId: 3, period: 'month' }, { recurringTaxed: true })).toEqual(['An extra agent is $9 a month + tax then.'])
-    expect(says({ plan: null }, { planId: 2, period: 'year' })).toEqual(['An extra agent is $9 a year then.'])
-    expect(says({}, { planId: 2, period: 'year' })).toEqual(['An extra agent is $9 a year then.'])
+    expect(says({}, { planId: 3, period: 'month' }, { recurringTaxed: true })).toEqual(['An additional agent connection is $9 a month + tax then.'])
+    expect(says({ plan: null }, { planId: 2, period: 'year' })).toEqual(['An additional agent connection is $9 a year then.'])
+    expect(says({}, { planId: 2, period: 'year' })).toEqual(['An additional agent connection is $9 a year then.'])
     // The page says it beside the number, or the plan sells none.
     expect([says({}, { planId: 2, period: 'month' }), says({}, { planId: 3, period: 'month' }, { agentAmount: 0 })]).toEqual([[], []])
   })
@@ -273,22 +273,22 @@ describe('a change', () => {
     for (const atOnce of [true, false]) expect(changeSays(active, more, { atOnce, due: 155, recurring: 2700, from: at }, 'GBP').at(-1)).toBe('You pay in GBP, each time at the exchange rate of that day.')
     expect(changeSays(active, more, { atOnce: true, due: 0, recurring: 2700, from: at })[0]).toBe('It counts at once, and you pay nothing now.')
     expect(changeSays(active, { planId: 3, period: 'year', extraAgents: 5 }, { atOnce: false, due: 0, recurring: 20000, from: later })).toEqual([
-      'Until February 10, 2027 everything stays as it is. From then on you pay $200.00 a year. You can take it back until then.', 'It comes with your 5 extra agents.'])
+      'Until February 10, 2027 everything stays as it is. From then on you pay $200.00 a year. You can take it back until then.', 'It comes with your 5 additional agent connections.'])
     expect(changeSays({ ...active, plan: null }, { ...more, extraAgents: 0 }, { atOnce: false, recurring: 1, from: at })).toHaveLength(2)
   })
   it('says which extra agents are lost, and for whom else it pays', () => {
     const later1 = { atOnce: false, due: 0, recurring: 1, from: at, seats: 1 }
     const says = (b, change, quote = later1) => changeSays({ ...active, ...b }, { planId: 2, period: 'month', extraAgents: 5, ...change }, quote).slice(1)
-    expect(says({}, { period: 'year', extraAgents: 0 })).toEqual(['Your 5 extra agents do not come along: none are sold with it.'])
-    expect(says({ extraAgents: 1 }, { planId: 3, extraAgents: 0 })).toEqual(['Your 1 extra agent does not come along: none are sold with it.'])
-    expect(says({}, { planId: 3, extraAgents: 3 })).toEqual(['Of your 5 extra agents only 3 can come along.'])
+    expect(says({}, { period: 'year', extraAgents: 0 })).toEqual(['Your 5 additional agent connections do not come along: none are sold with it.'])
+    expect(says({ extraAgents: 1 }, { planId: 3, extraAgents: 0 })).toEqual(['Your 1 additional agent connection does not come along: none are sold with it.'])
+    expect(says({}, { planId: 3, extraAgents: 3 })).toEqual(['Of your 5 additional agent connections only 3 can come along.'])
     expect(says({}, { period: 'year' })).toEqual([])
     expect(says({}, { extraAgents: 2 })).toEqual([])
     expect(says({ extraAgents: 0 }, { planId: 3, extraAgents: 0 })).toEqual([])
     expect(says({}, { extraAgents: 6 }, { ...later1, seats: 3 })).toEqual(['It is for 3 seats, as many as you are people now. You have paid for 1 so far.'])
-    expect(says({}, { seats: 3 }, { ...later1, seats: 3 })).toEqual(['3 seats come with 30 active agents.'])
-    expect(says({}, { seats: 1 })).toEqual(['1 seat comes with 10 active agents.'])
-    expect(says({ people: 2 }, { seats: 3 }, { ...later1, seats: 3 })).toEqual(['Each person has 10 active agents of their own, however many seats there are.'])
+    expect(says({}, { seats: 3 }, { ...later1, seats: 3 })).toEqual(['3 seats come with 30 active agent connections.'])
+    expect(says({}, { seats: 1 })).toEqual(['1 seat comes with 10 active agent connections.'])
+    expect(says({ people: 2 }, { seats: 3 }, { ...later1, seats: 3 })).toEqual(['Each user has 10 active agent connections of their own, however many seats there are.'])
     expect(says({ plan: { ...pro, agentsIncluded: 0 } }, { seats: 3 }, { ...later1, seats: 3 })).toEqual([])
   })
 })

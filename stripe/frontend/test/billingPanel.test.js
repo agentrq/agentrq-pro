@@ -168,7 +168,8 @@ describe('the Billing tab', () => {
 
   it('has a new organization try the plan, by the month or the year', async () => {
     await open()
-    expect(text('billing-offer')[0]).toMatch(/Pro.*For work.*10 active agents per person.*More agents for \$1 a month each.*\$20.*or \$200 per person a year/s)
+    expect(text('billing-offer')[0]).toMatch(/Pro.*For work.*10 active agent connections per user.*Additional agent connections for \$1 a month each.*\$20.*or \$200 per user a year/s)
+    expect(text('billing-own-agents')).toEqual(['You connect your own agents, such as Claude Code or Codex; AgentRQ doesn’t include any.'])
     expect(text('billing-take')).toEqual(['Try it for 7 days'])
     expect([one('billing-portal'), one('billing-details')]).toEqual([undefined, undefined])
     await yearly()
@@ -181,13 +182,14 @@ describe('the Billing tab', () => {
   it('lets nobody pay who has not agreed, to each plan and period and to these terms', async () => {
     const terms = { url: 'https://a.example/terms', version: 'January 2027' }
     const refunds = 'Payments are not refunded, except where the law gives you that right.'
-    await open({ ...none, terms, refunds, rights: 'https://a.example/terms#rights' })
+    await open({ ...none, terms, refunds })
     const boxes = () => [one('billing-agree-terms'), one('billing-agree-renewal')]
     const stands = () => [...boxes().map((b) => b.checked), one('billing-take').disabled]
     const tick = async (box) => { box.click(); await nextTick() }
     expect(stands()).toEqual([false, false, true])
     expect(boxes().map((b) => b.closest('label').textContent.trim())).toEqual(['I agree to the Terms of Service (January 2027). Payments are not refunded, except where the law gives you that right.', renewals.month])
-    expect(one('billing-pays').querySelector('a')).toMatchObject({ href: 'https://a.example/terms#rights', target: '_blank', rel: 'noopener', textContent: 'Full information' })
+    // What stands of getting money back is beside the box alone.
+    expect(one('billing-pays').textContent).not.toContain('Money back')
     expect(boxes()[0].closest('label').querySelector('a')).toMatchObject({ href: terms.url, target: '_blank', rel: 'noopener' })
     for (const [i, blocked] of [[0, true], [1, false], [0, true], [0, false]]) {
       await tick(boxes()[i])
@@ -275,7 +277,7 @@ describe('the Billing tab', () => {
   it('says why there is no trial where the person had theirs in another organization', async () => {
     const says = () => page.querySelector('[data-test="billing-trial-elsewhere"]')?.textContent
     await open({ ...none, trialUsed: true, trialElsewhere: true })
-    expect(says()).toContain('one for each person')
+    expect(says()).toContain('one for each user')
     // Nothing to explain where the organization had its own, or no plan has one.
     for (const b of [{ ...none, trialUsed: true }, { ...none, trialUsed: true, trialElsewhere: true, offers: [studio] }]) {
       app.unmount()
@@ -303,7 +305,7 @@ describe('the Billing tab', () => {
 
   it('says what everybody costs together, and asks for just that', async () => {
     await open({ ...none, people: 3, trialUsed: true })
-    expect(text('billing-offer')[0]).toMatch(/\$20.*per person a month.*\$60 a month for 3 seats.*Due today\$60\.00\.After thatThe same every month, until you cancel\./s)
+    expect(text('billing-offer')[0]).toMatch(/\$20.*per user a month.*\$60 a month for 3 seats.*Due today\$60\.00\.After thatThe same every month, until you cancel\./s)
     server['POST /checkout'] = says(409, 'The plan or its price changed meanwhile. Nothing was charged; look at it again.')
     server['GET '] = { ...none, people: 4, trialUsed: true }
     await click('billing-take')
@@ -318,7 +320,7 @@ describe('the Billing tab', () => {
     await seats('5')
     expect(text('billing-total')).toEqual(['$100 a month for 5 seats'])
     expect(text('billing-offer')[0]).toContain('50 with 5 seats')
-    expect(text('billing-pays')[0]).toMatch(/^Due todayNothing\.First paymentOn .*, if you start today: \$100\.00\.After that.*New priceYou are told\.RemindersBy email\.Money backOnly where the law gives you that right\.$/)
+    expect(text('billing-pays')[0]).toMatch(/^Due todayNothing\.First paymentOn .*, if you start today: \$100\.00\.After that.*New priceYou are told\.RemindersBy email\.$/)
     // While they type another nothing is wrong yet, and nothing moves.
     await seats('')
     expect([text('billing-total')[0], one('billing-take').disabled]).toEqual(['$100 a month for 5 seats', true])
@@ -415,11 +417,11 @@ describe('the Billing tab', () => {
     await open({ ...none, offers: [{ ...pro, seatMonth: 0, agentYear: 0 }] })
     expect(document.querySelectorAll('input[type="radio"]')).toHaveLength(0)
     expect(text('billing-offer')[0]).toContain('$200')
-    expect(text('billing-offer')[0]).not.toMatch(/off|More agents/)
+    expect(text('billing-offer')[0]).not.toMatch(/off|Additional agent connections/)
     app.unmount()
     // No more than what it brings is sold.
     await open({ ...none, offers: [{ ...pro, agentsMost: 10 }] })
-    expect(text('billing-offer')[0]).not.toContain('More agents')
+    expect(text('billing-offer')[0]).not.toContain('Additional agent connections')
     app.unmount()
     await open({ ...none, offers: [{ ...pro, seatYear: 0 }] })
     expect(document.querySelectorAll('input[type="radio"]')).toHaveLength(0)
@@ -429,7 +431,7 @@ describe('the Billing tab', () => {
   it.each([['year', '$200'], ['month', '$20'], ['century', '$20']])('starts with the period of a link to it: %s', async (period, price) => {
     at_(`/billing?period=${period}`)
     await open(none)
-    expect(text('billing-offer')[0]).toContain(`${price}per person`)
+    expect(text('billing-offer')[0]).toContain(`${price}per user`)
   })
 
   // Not on the other one, although their plan is all there is for theirs.
@@ -458,7 +460,7 @@ describe('the Billing tab', () => {
 
   it('shows what is paid, and leads to the page of Stripe', async () => {
     await open(active)
-    expect(text('billing-line')).toEqual(['Next payment$25.00 + tax on January 27, 2027', 'Seats1 of 1 seat taken1 seat for $20 a month + tax', 'Active agentsUp to 1510 included, 5 extra agents for $5 a month + tax'])
+    expect(text('billing-line')).toEqual(['Next payment$25.00 + tax on January 27, 2027', 'Seats1 of 1 seat taken1 seat for $20 a month + tax', 'Active agent connectionsUp to 1510 included, 5 additional agent connections for $5 a month + tax'])
     expect(text('billing-details')).toEqual(["Payment details and invoices are on Stripe's page."])
     expect(text('billing-portal')).toEqual(['Manage subscription'])
     expect(page.textContent).not.toMatch(/\bcard\b/i)
@@ -578,7 +580,7 @@ describe('the Billing tab', () => {
       await ask('6')
       expect(calls('POST /quote')[0][1]).toEqual({ planId: 2, period: 'month', extraAgents: 5, seats: 6 })
       expect(document.body.textContent).toContain('Change to 6 seats?')
-      expect(text('billing-change')[0]).toContain('Each person has 10 active agents of their own, however many seats there are.')
+      expect(text('billing-change')[0]).toContain('Each user has 10 active agent connections of their own, however many seats there are.')
       server['GET '] = { ...active, seats: 6, people: 3 }
       await click('billing-change-confirm')
       expect(field.value).toBe('6')
@@ -586,7 +588,7 @@ describe('the Billing tab', () => {
     it('is not to fewer seats than invitations hold, and says so', async () => {
       await open({ ...active, seats: 4, people: 1, invited: 2 })
       expect(text('billing-line')[1]).toBe('Seats3 of 4 seats taken: 1 person, 2 invited4 seats for $80 a month + tax')
-      expect(document.getElementById('billing-seats-help').textContent).toContain('Each person needs one, and each open invitation holds one.')
+      expect(document.getElementById('billing-seats-help').textContent).toContain('Each user needs one, and each open invitation holds one.')
       const field = document.getElementById('billing-seats')
       const ask = async (value) => { field.value = value; field.dispatchEvent(new Event('input')); await nextTick(); field.form.dispatchEvent(new Event('submit', { cancelable: true })); await settled() }
       await ask('2')
@@ -658,7 +660,7 @@ describe('the Billing tab', () => {
       await open({ ...active, plan: { ...pro, agentsIncluded: 0, agentMonth: 0, agentYear: 0 }, agentAmount: 0, extraAgents: 0 })
       expect(document.getElementById('billing-extra')).toBe(null)
       expect(document.getElementById('billing-amounts').textContent).toBe('Seats')
-      expect(document.getElementById('billing-seats-help').textContent).toBe('Each is $20 a month + tax. Each person needs one.')
+      expect(document.getElementById('billing-seats-help').textContent).toBe('Each is $20 a month + tax. Each user needs one.')
     })
     it('keeps all seats with another plan or period', async () => {
       await open({ ...active, seats: 5, people: 3 })
@@ -684,7 +686,7 @@ describe('the Billing tab', () => {
       await type('0')
       server['GET '] = { ...active, next: planned }
       await save()
-      expect(document.querySelector('[role="dialog"] h3').textContent).toBe('Go on without extra agents?')
+      expect(document.querySelector('[role="dialog"] h3').textContent).toBe('Go on without additional agent connections?')
       expect(text('billing-change-confirm')).toEqual(['Change'])
       await click('billing-change-confirm')
       expect(text('billing-news')).toEqual(['Your change is planned.'])

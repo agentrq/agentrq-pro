@@ -80,7 +80,7 @@ func TestALimitOnTheServer(t *testing.T) {
 			s := start(t, config, true)
 			s.AddUser(ada, "Ada")
 			s.AddUser(bob, "Bob")
-			admin(s, "GET", "/defaults", "", `{"defaults":[],"kinds":[{"key":"agents","label":"Active agents","help":"`)
+			admin(s, "GET", "/defaults", "", `{"defaults":[],"kinds":[{"key":"agents","label":"Active agent connections","help":"`)
 			wantStatus(s, ada, "first", http.StatusCreated)
 			admin(s, "PUT", "/defaults/machines", `{"value":"1"}`, `"defaults":[{"kind":"machines","value":"1"}]`)
 			wantStatus(s, ada, "second", http.StatusForbidden)

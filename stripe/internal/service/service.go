@@ -58,6 +58,9 @@ type (
 		// SaveProduct has Stripe hold p, new or as it is now, and can be done
 		// again. ArchiveProduct has nobody buy it any more.
 		SaveProduct(ctx context.Context, p Product) error
+		// RenameProduct changes what Stripe calls a product and what it counts,
+		// and nothing else; one that is not there is left so.
+		RenameProduct(ctx context.Context, id, name, unit string) error
 		ArchiveProduct(ctx context.Context, id string) error
 		// Price is Stripe's id of p. It is made if it is not there; the same p
 		// is the same price, however often and whenever it is asked for.

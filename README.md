@@ -11,7 +11,7 @@ turns on from the admin config page.
 | [Projects](projects/README.md) | A team's projects and issues: milestones, links, sub-issues and blockers, worked on by its agents' tasks. |
 | [Sign-in](authn/README.md) | Signs people in with Google, GitHub and any OAuth2 or OpenID Connect provider. |
 | [Authorization](authz/README.md) | Checks each request for a workspace, a machine, a document and the like against the organization it belongs to. Needs Sign-in. |
-| [Limits](limits/README.md) | Lets an admin set how many active agents, machines and other things an organization may have. Needs Sign-in. |
+| [Limits](limits/README.md) | Lets an admin set how many active agent connections, machines and other things an organization may have. Needs Sign-in. |
 | [Stripe](stripe/README.md) | Keeps what an organization bought through Stripe. Needs Sign-in. Not finished yet. |
 
 ## Running it

@@ -48,10 +48,10 @@ func TestValues(t *testing.T) {
 }
 
 func TestLimitsToView(t *testing.T) {
-	agents, machines := KindToEntity(limit.Kind{Key: "agents", Label: "Active agents", Help: "All.", Unit: "each", Category: limit.Category{Title: "Agents", Help: "To run."}, Least: 1, Deletes: true}), entity.Kind{Key: "machines", Label: "Machines"}
+	agents, machines := KindToEntity(limit.Kind{Key: "agents", Label: "Active agent connections", Help: "All.", Unit: "each", Category: limit.Category{Title: "Agents", Help: "To run."}, Least: 1, Deletes: true}), entity.Kind{Key: "machines", Label: "Machines"}
 	for want, l := range map[string]entity.Limits{
 		`{"defaults":[],"kinds":[]}`: {},
-		`{"defaults":[{"kind":"agents","value":"3"},{"kind":"machines","value":"unlimited"}],"kinds":[{"key":"agents","label":"Active agents","help":"All.","unit":"each","category":{"title":"Agents","help":"To run."},"least":1,"deletes":true},{"key":"machines","label":"Machines","help":"","category":{"title":"","help":""},"least":0,"deletes":false}]}`: {
+		`{"defaults":[{"kind":"agents","value":"3"},{"kind":"machines","value":"unlimited"}],"kinds":[{"key":"agents","label":"Active agent connections","help":"All.","unit":"each","category":{"title":"Agents","help":"To run."},"least":1,"deletes":true},{"key":"machines","label":"Machines","help":"","category":{"title":"","help":""},"least":0,"deletes":false}]}`: {
 			Set: []entity.Limit{{Kind: agents, Value: 3}, {Kind: machines, Value: entity.Unlimited}}, Kinds: []entity.Kind{agents, machines}},
 	} {
 		if got, err := json.Marshal(LimitsToView(l)); err != nil || string(got) != want {

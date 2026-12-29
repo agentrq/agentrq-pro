@@ -7,8 +7,8 @@ const number = (n) => Number(n).toLocaleString('en-US')
 
 /** What a plan says of a limit, "Default" where it follows the system's. */
 export function planSays(plan, { key, unit }) {
-  // The plan has a number for each person, and more can be paid for.
-  if (key === 'agents' && plan.agentsIncluded) return `${number(plan.agentsIncluded)} per person`
+  // The plan has a number for each user, and more can be paid for.
+  if (key === 'agents' && plan.agentsIncluded) return `${number(plan.agentsIncluded)} per user`
   const value = plan.limits.find((l) => l.kind === key)?.value ?? DEFAULT
   if (value === DEFAULT) return 'Default'
   if (value === 'unlimited') return 'Unlimited'

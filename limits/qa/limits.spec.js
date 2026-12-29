@@ -42,7 +42,7 @@ test.describe('limits', () => {
     const page = await admin.newPage()
     await page.goto(`${server.url}/admin/limits`)
     await expect(page.getByRole('heading', { name: 'Limits', exact: true })).toBeVisible()
-    const field = page.getByRole('group', { name: 'Agents and machines' }).getByLabel('Machines', { exact: true })
+    const field = page.getByRole('group', { name: 'Agent connections and machines' }).getByLabel('Machines', { exact: true })
     await expect(field).toHaveValue('')
     await expect(field).toHaveAttribute('placeholder', 'Unlimited')
     await field.fill('many')

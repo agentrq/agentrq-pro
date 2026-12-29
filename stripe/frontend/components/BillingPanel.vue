@@ -81,19 +81,19 @@
 
       <section v-if="canChange" aria-labelledby="billing-amounts" class="space-y-5">
         <div>
-          <h2 id="billing-amounts" class="text-sm/6 font-bold text-ink">{{ most ? 'Seats and extra agents' : 'Seats' }}</h2>
+          <h2 id="billing-amounts" class="text-sm/6 font-bold text-ink">{{ most ? 'Seats and additional agent connections' : 'Seats' }}</h2>
           <p class="text-xs/5 text-quiet text-pretty">{{ billing.status === 'trial' ? 'A change counts at once, and nothing is paid before the trial is over.' : 'More count at once, and you pay for the rest of this period. Fewer count from the next payment on.' }} You see what it costs before anything changes.</p>
         </div>
         <div class="grid gap-x-8 gap-y-6 sm:grid-cols-2">
-          <AmountForm id="billing-seats" label="Seats" unit="seats" :now="billing.seats" :least="leastSeats(billing)" :most="billing.seatsMost" :why="heldSays(billing)" :busy="busy" @ask="askSeats">Each is {{ money(billing.seatAmount) }} {{ each(billing.period) }}{{ tax }}{{ billing.plan.agentsIncluded ? `, with ${plural(billing.plan.agentsIncluded, 'active agent')}` : '' }}. Each person needs one{{ billing.invited ? ', and each open invitation holds one' : '' }}.</AmountForm>
-          <AmountForm v-if="most" id="billing-extra" label="Extra agents" unit="agents" :now="billing.extraAgents" :most="most" :busy="busy" @ask="askAgents">Each is {{ money(billing.agentAmount) }} {{ each(billing.period) }}{{ tax }}, on top of those that come with the seats.</AmountForm>
+          <AmountForm id="billing-seats" label="Seats" unit="seats" :now="billing.seats" :least="leastSeats(billing)" :most="billing.seatsMost" :why="heldSays(billing)" :busy="busy" @ask="askSeats">Each is {{ money(billing.seatAmount) }} {{ each(billing.period) }}{{ tax }}{{ billing.plan.agentsIncluded ? `, with ${plural(billing.plan.agentsIncluded, 'active agent connection')}` : '' }}. Each user needs one{{ billing.invited ? ', and each open invitation holds one' : '' }}.</AmountForm>
+          <AmountForm v-if="most" id="billing-extra" label="Additional agent connections" unit="" :now="billing.extraAgents" :most="most" :busy="busy" @ask="askAgents">Each is {{ money(billing.agentAmount) }} {{ each(billing.period) }}{{ tax }}, on top of those that come with the seats.</AmountForm>
         </div>
       </section>
 
       <p v-if="billing.canSubscribe && trialElsewhereSays(billing)" data-test="billing-trial-elsewhere" class="text-sm/6 text-quiet text-pretty">{{ trialElsewhereSays(billing) }}</p>
 
       <PlanOffers v-if="(canChange || billing.canSubscribe) && !confirming && offers.length" :key="`${billing.plan?.id} ${billing.period}`" :title="canChange ? 'Change your plan' : 'Choose a plan'"
-        :offers="offers" :label="label" :current="canChange ? { id: billing.plan.id, period: billing.period } : null" :seats="canChange ? seatsNow(billing) : billing.people" :most="billing.seatsMost" :invited="canChange ? 0 : billing.invited" :pays="canChange ? null : (o, period, seats) => orderFacts(o, period, seats, { days: trial(billing, o), tax, now, back: billing.hasCustomer })" :terms="billing.terms" :rights="billing.rights" :refunds="billing.refunds" :renewals="billing.renewals" :busy="busy" :start="wanted" @take="take">
+        :offers="offers" :label="label" :current="canChange ? { id: billing.plan.id, period: billing.period } : null" :seats="canChange ? seatsNow(billing) : billing.people" :most="billing.seatsMost" :invited="canChange ? 0 : billing.invited" :pays="canChange ? null : (o, period, seats) => orderFacts(o, period, seats, { days: trial(billing, o), tax, now, back: billing.hasCustomer })" :terms="billing.terms" :refunds="billing.refunds" :renewals="billing.renewals" :busy="busy" :start="wanted" @take="take">
         <template v-if="canChange">{{ tax && `All prices${tax}. ` }}You see what it costs before anything changes.</template>
         <template v-else>The prices are in US dollars. If you pay in another currency on Stripe's page, each payment follows the exchange rate of its day.</template>
       </PlanOffers>
@@ -383,7 +383,7 @@ function toSeats() {
 
 const ask = (title, amounts) => { change.value = { title, to: { planId: billing.value.plan.id, period: billing.value.period, extraAgents: billing.value.extraAgents, ...amounts } } }
 const askSeats = (seats) => ask(`Change to ${plural(seats, 'seat')}?`, { seats })
-const askAgents = (n) => ask(n ? `Change to ${plural(n, 'extra agent')}?` : 'Go on without extra agents?', { extraAgents: n })
+const askAgents = (n) => ask(n ? `Change to ${plural(n, 'additional agent connection')}?` : 'Go on without additional agent connections?', { extraAgents: n })
 
 function closeChange(seen) {
   change.value = null

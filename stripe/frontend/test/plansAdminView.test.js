@@ -15,7 +15,7 @@ const BASE = '/admin/v1/addons'
 const FREE = { id: 1, name: 'Free', description: '', state: 'given', position: 0, trialDays: 0, agentsIncluded: 0, agentsMost: 0, seatMonth: 0, seatYear: 0, agentMonth: 0, agentYear: 0, revision: 1, organizations: 0, missing: false }
 const PRO = { ...FREE, id: 2, name: 'Pro', description: 'For work.', state: 'onSale', position: 1, trialDays: 7, agentsIncluded: 10, agentsMost: 500, seatMonth: 2000, seatYear: 20000, agentMonth: 100, agentYear: 1000, revision: 4, organizations: 3 }
 const KINDS = [
-  { key: 'agents', label: 'Active agents', help: 'Agents.', least: 0, deletes: false },
+  { key: 'agents', label: 'Active agent connections', help: 'Agents.', least: 0, deletes: false },
   { key: 'machines', label: 'Machines', help: 'Machines.', least: 0, deletes: false },
   { key: 'data', label: 'Data kept', help: 'Tasks.', unit: 'days', least: 1, deletes: true },
 ]
@@ -710,7 +710,7 @@ describe('lower limits of a plan that organizations have', () => {
     await lower()
     expect(sent('GET /limits/plans')).toEqual([['GET /limits/plans/2/impact?agents=4&machines=5']])
     expect(text('plan-lower')).toContain('3 organizations are on Pro, and it counts for them at once.')
-    expect([...one('plan-lower').querySelectorAll('li')].map((l) => [...l.children].map((c) => c.textContent))).toEqual([['Active agents: 10 per person to 4 per person', 'None has more'], ['Machines: 10 to 5', '1 has more']])
+    expect([...one('plan-lower').querySelectorAll('li')].map((l) => [...l.children].map((c) => c.textContent))).toEqual([['Active agent connections: 10 per user to 4 per user', 'None has more'], ['Machines: 10 to 5', '1 has more']])
     expect(text('plan-lower')).toContain('Nothing is stopped or removed.')
     expect(one('plan-deletes')).toBeUndefined()
     await press('Cancel')

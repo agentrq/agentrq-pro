@@ -631,7 +631,9 @@ func (s *Stripe) make(r *http.Request) (int, []byte) {
 		change(r, "description", &product.Description)
 		change(r, "unit_label", &product.Unit)
 		change(r, "tax_code", &product.TaxCode)
-		product.Archived = r.Form.Get("active") == "false"
+		if r.Form.Has("active") {
+			product.Archived = r.Form.Get("active") == "false"
+		}
 	case r.URL.Path == "/v1/products":
 		if id = r.Form.Get("id"); s.products[id].Name != "" {
 			return wrong(http.StatusBadRequest, "resource_already_exists")

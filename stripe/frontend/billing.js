@@ -75,7 +75,7 @@ export const changeable = (b) => ['trial', 'active'].includes(b.status) && !b.un
 
 /** Why there is no trial here, where an offer has one and the person's is elsewhere; '' otherwise. */
 export const trialElsewhereSays = (b) => (b.trialElsewhere && b.offers.some((o) => o.trialDays)
-  ? 'The free trial is one for each person, and yours went to another organization, or a page for it is open there. This one subscribes without it.'
+  ? 'The free trial is one for each user, and yours went to another organization, or a page for it is open there. This one subscribes without it.'
   : '')
 
 /** For how many days nothing is paid: one trial for all time. */
@@ -197,16 +197,16 @@ const endless = (plan) => !plan.agentsIncluded && [undefined, Infinity].includes
 export function features(plan, period, seats = 1) {
   const sells = mostExtra(plan, period, 1), kept = keptFor(plan)
   const most = allowed(plan, 'agents')
-  const agents = plan.agentsIncluded ? `${plural(plan.agentsIncluded, 'active agent')} per person${seats > 1 ? `, ${(plan.agentsIncluded * seats).toLocaleString('en-US')} with ${plural(seats, 'seat')}` : ''}` : most === Infinity ? 'As many active agents as you want' : most !== undefined && `Up to ${plural(most, 'active agent')}`
-  return [agents, sells && `More agents for ${money(agentPrice(plan, period))} ${each(period)} each`, kept && `Finished tasks are kept ${kept}`].filter(Boolean)
+  const agents = plan.agentsIncluded ? `${plural(plan.agentsIncluded, 'active agent connection')} per user${seats > 1 ? `, ${(plan.agentsIncluded * seats).toLocaleString('en-US')} with ${plural(seats, 'seat')}` : ''}` : most === Infinity ? 'As many active agent connections as you want' : most !== undefined && `Up to ${plural(most, 'active agent connection')}`
+  return [agents, sells && `Additional agent connections for ${money(agentPrice(plan, period))} ${each(period)} each`, kept && `Finished tasks are kept ${kept}`].filter(Boolean)
 }
 
 /** The line of the agents: how many may run, or else those paid for on top, or null. counts is whether the plan does. */
 function agentsLine(b, counts, tax) {
   const included = counts ? (b.plan.agentsIncluded ? b.plan.agentsIncluded * b.seats : allowed(b.plan, 'agents')) : undefined
-  const extra = b.extraAgents ? paid(b.extraAgents, 'extra agent', 'extra agents', b.agentAmount, b.period, tax) : ''
-  if (included === undefined) return extra ? { label: 'Extra agents', value: extra, under: '' } : null
-  const label = 'Active agents'
+  const extra = b.extraAgents ? paid(b.extraAgents, 'additional agent connection', 'additional agent connections', b.agentAmount, b.period, tax) : ''
+  if (included === undefined) return extra ? { label: 'Additional agent connections', value: extra, under: '' } : null
+  const label = 'Active agent connections'
   if (included === Infinity) {
     // Extra ones are paid for all the same.
     if (b.activeAgents === undefined) return { label, value: 'No limit', under: extra }
@@ -217,7 +217,7 @@ function agentsLine(b, counts, tax) {
   // of the extra ones are free.
   if (b.people > 1) {
     const own = b.activeAgents !== undefined && `You have ${b.activeAgents.toLocaleString('en-US')} active.`
-    return { label, value: `${(b.plan.agentsIncluded || included).toLocaleString('en-US')} for each person`, under: [own, extra && `${extra}, shared by everyone.`].filter(Boolean).join(' ') }
+    return { label, value: `${(b.plan.agentsIncluded || included).toLocaleString('en-US')} for each user`, under: [own, extra && `${extra}, shared by everyone.`].filter(Boolean).join(' ') }
   }
   const most = (included + b.extraAgents).toLocaleString('en-US')
   return {
@@ -266,7 +266,7 @@ export function lines(b, payment) {
 /** The change that is still to come, for who has `now` seats. */
 export function nextSays({ from, plan, period, seats, extraAgents }, now) {
   if (!plan) return `From ${day(from)} it changes to something that was set up in Stripe.`
-  return `From ${day(from)} you have ${plan.name} with ${plural(seats, 'seat')}${extraAgents ? ` and ${plural(extraAgents, 'extra agent')}` : ''}, paid ${by(period)}.${seats < now ? ' Nobody can be invited to the seats that go.' : ''}`
+  return `From ${day(from)} you have ${plan.name} with ${plural(seats, 'seat')}${extraAgents ? ` and ${plural(extraAgents, 'additional agent connection')}` : ''}, paid ${by(period)}.${seats < now ? ' Nobody can be invited to the seats that go.' : ''}`
 }
 
 /** What says which change is shown, to take back that one. */
@@ -284,7 +284,7 @@ export const mostNow = (b) => Math.max(b.agentAmount ? room(b.plan, seatsNow(b))
 
 // What extra agents cost with another plan or period: they keep that price, also who buys none yet.
 const agentPriceSays = (b, { planId, period }, { agentAmount, recurringTaxed }) =>
-  agentAmount && (planId !== b.plan?.id || period !== b.period) ? [`An extra agent is ${money(agentAmount)} ${each(period)}${recurringTaxed ? ' + tax' : ''} then.`] : []
+  agentAmount && (planId !== b.plan?.id || period !== b.period) ? [`An additional agent connection is ${money(agentAmount)} ${each(period)}${recurringTaxed ? ' + tax' : ''} then.`] : []
 
 // The seats that were asked for, or one more for everybody who joined since.
 // With others in the organization a seat's agents are for the person in it.
@@ -292,17 +292,17 @@ function seatsSay(b, change, { seats }) {
   if (!change.seats) return seats > b.seats ? [`It is for ${plural(seats, 'seat')}, as many as you are people now. You have paid for ${b.seats.toLocaleString('en-US')} so far.`] : []
   const agents = b.plan?.agentsIncluded
   if (!agents) return []
-  if (b.people > 1) return [`Each person has ${plural(agents, 'active agent')} of their own, however many seats there are.`]
-  return [`${plural(seats, 'seat')} ${seats === 1 ? 'comes' : 'come'} with ${plural(agents * seats, 'active agent')}.`]
+  if (b.people > 1) return [`Each user has ${plural(agents, 'active agent connection')} of their own, however many seats there are.`]
+  return [`${plural(seats, 'seat')} ${seats === 1 ? 'comes' : 'come'} with ${plural(agents * seats, 'active agent connection')}.`]
 }
 
 // What becomes of the extra agents with another plan or period.
 function agentsSay(b, { planId, period, extraAgents }) {
   const other = planId !== b.plan?.id
   if (!b.extraAgents || (!other && period === b.period)) return []
-  if (!extraAgents) return [`Your ${plural(b.extraAgents, 'extra agent')} ${b.extraAgents === 1 ? 'does' : 'do'} not come along: none are sold with it.`]
-  if (extraAgents < b.extraAgents) return [`Of your ${plural(b.extraAgents, 'extra agent')} only ${extraAgents.toLocaleString('en-US')} can come along.`]
-  return other ? [`It comes with your ${plural(extraAgents, 'extra agent')}.`] : []
+  if (!extraAgents) return [`Your ${plural(b.extraAgents, 'additional agent connection')} ${b.extraAgents === 1 ? 'does' : 'do'} not come along: none are sold with it.`]
+  if (extraAgents < b.extraAgents) return [`Of your ${plural(b.extraAgents, 'additional agent connection')} only ${extraAgents.toLocaleString('en-US')} can come along.`]
+  return other ? [`It comes with your ${plural(extraAgents, 'additional agent connection')}.`] : []
 }
 
 /** What a quoted change does, one sentence each. */

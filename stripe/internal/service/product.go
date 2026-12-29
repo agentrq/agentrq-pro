@@ -49,6 +49,17 @@ func (s *service) SaveProduct(ctx context.Context, p Product) error {
 	return refused(err)
 }
 
+func (s *service) RenameProduct(ctx context.Context, id, name, unit string) error {
+	if err := s.own(ctx); err != nil {
+		return err
+	}
+	_, err := s.client.V1Products.Update(ctx, id, &stripe.ProductUpdateParams{Name: stripe.String(name), UnitLabel: stripe.String(unit)})
+	if is(err, stripe.ErrorCodeResourceMissing) {
+		return nil
+	}
+	return refused(err)
+}
+
 func (s *service) ArchiveProduct(ctx context.Context, id string) error {
 	_, err := s.client.V1Products.Update(ctx, id, &stripe.ProductUpdateParams{Active: stripe.Bool(false)})
 	if is(err, stripe.ErrorCodeResourceMissing) {

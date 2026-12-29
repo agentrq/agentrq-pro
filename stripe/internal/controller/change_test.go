@@ -1031,7 +1031,7 @@ func TestLessByWhatIsAllowed(t *testing.T) {
 	}
 }
 
-// Extra agents allow nothing more where there is no limit: none are sold, and
+// Additional agent connections allow nothing more where there is no limit: none are sold, and
 // who has some can give them up.
 func TestNoExtraAgentsWithoutALimit(t *testing.T) {
 	var wrong entity.WrongError
@@ -1039,7 +1039,7 @@ func TestNoExtraAgentsWithoutALimit(t *testing.T) {
 	w.make(t, pro(5))
 	must(t, w.change(t, studio, func(p *entity.Plan) { p.AgentsIncluded = 0 }))
 	w.agents = map[int16]int64{studio: -1}
-	if _, err := w.Quote(ctx, ada, entity.Change{PlanID: studio, Period: entity.PeriodMonth, ExtraAgents: 5}); !errors.As(err, &wrong) || wrong.Text != "Studio has no limit of agents, so there are no extra ones to buy." {
+	if _, err := w.Quote(ctx, ada, entity.Change{PlanID: studio, Period: entity.PeriodMonth, ExtraAgents: 5}); !errors.As(err, &wrong) || wrong.Text != "Studio has no limit of agent connections, so there are no additional ones to buy." {
 		t.Errorf("taken along: %v", err)
 	}
 	must(t, w.change(t, entity.PlanPro, func(p *entity.Plan) { p.AgentsIncluded = 0 }))

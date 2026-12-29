@@ -20,8 +20,9 @@
       <!-- In one place, so that nothing moves while they type. -->
       <!-- Said for every number, so that nothing moves while they type. -->
       <p v-if="invited" data-test="billing-start-invited" aria-live="polite" class="order-last basis-full text-sm/6 text-pretty" :class="count < seats + invited ? 'text-amber-800 dark:text-amber-200' : 'text-quiet'">{{ joinSays({ people: seats, invited }, count) }}</p>
-      <p id="billing-start-help" data-test="billing-start-help" aria-live="polite" class="basis-full sm:basis-64 sm:flex-1 text-xs/5 text-pretty" :class="wrong ? 'text-red-600 dark:text-red-400' : 'text-quiet'">{{ wrong ? wrongNumber(seats, most) : `One for each person. You are ${plural(seats, 'person', 'people')} now, and can add seats later.` }}</p>
+      <p id="billing-start-help" data-test="billing-start-help" aria-live="polite" class="basis-full sm:basis-64 sm:flex-1 text-xs/5 text-pretty" :class="wrong ? 'text-red-600 dark:text-red-400' : 'text-quiet'">{{ wrong ? wrongNumber(seats, most) : `One for each user. You are ${plural(seats, 'person', 'people')} now, and can add seats later.` }}</p>
     </div>
+    <p data-test="billing-own-agents" class="text-xs/5 text-quiet text-pretty">You connect your own agents, such as Claude Code or Codex; AgentRQ doesn’t include any.</p>
     <ul v-if="shown.length" class="border-t border-line">
       <li v-for="o in shown" :key="o.id" data-test="billing-offer" class="py-5 border-b border-line grid gap-x-8 gap-y-4 sm:grid-cols-[minmax(0,1fr)_auto]">
         <div class="min-w-0">
@@ -37,7 +38,7 @@
         <div class="sm:w-56 sm:text-right flex flex-col gap-3 sm:items-end">
           <p>
             <span class="text-2xl/8 font-black text-ink tabular-nums">{{ money(seatPrice(o, period)) }}</span>
-            <span class="block text-xs/5 text-quiet">per person {{ each(period) }}</span>
+            <span class="block text-xs/5 text-quiet">per user {{ each(period) }}</span>
             <span v-if="pays || count > 1" data-test="billing-total" class="block text-sm/6 text-ink tabular-nums">{{ money(count * seatPrice(o, period)) }} {{ each(period) }} for {{ plural(count, 'seat') }}</span>
             <span v-if="other(o)" class="block text-xs/5 text-quiet">{{ other(o) }}</span>
           </p>
@@ -50,8 +51,6 @@
               <dt class="text-quiet">{{ name }}</dt>
               <dd class="text-pretty" :class="cost && 'font-semibold'">{{ says }}</dd>
             </template>
-            <dt class="text-quiet">Money back</dt>
-            <dd class="text-pretty">Only where the law gives you that right. <a v-if="terms" :href="rights" target="_blank" rel="noopener" class="underline">Full information</a></dd>
           </dl>
           <div class="flex flex-col sm:flex-row sm:items-end gap-x-8 gap-y-3">
             <div class="flex-1 min-w-0">
@@ -95,8 +94,6 @@ const props = defineProps({
   pays: { type: Function, default: null },
   // Those to accept, { url, version }; null for none.
   terms: { type: Object, default: null },
-  // rights is where they say who gets money back.
-  rights: { type: String, default: '' },
   // What is said with them of getting money back: the server keeps it as shown.
   refunds: { type: String, default: '' },
   // What the second box says, by the period; kept as shown too.
@@ -146,12 +143,12 @@ const count = computed(() => (props.pays ? Math.max(kept.value, props.seats) : p
 const agreements = computed(() => (props.terms ? ['terms', 'renewal'] : ['renewal']))
 const ticked = ref([])
 const order = computed(() => JSON.stringify([
-  period.value, count.value, props.terms, props.rights, props.refunds, props.renewals[period.value],
+  period.value, count.value, props.terms, props.refunds, props.renewals[period.value],
   shown.value.map((o) => [o.id, o.name, seatPrice(o, period.value), agentPrice(o, period.value), props.pays?.(o, period.value, count.value)]),
 ]))
 watch(order, () => { ticked.value = [] }, { flush: 'sync' })
 const agreed = (o) => agreements.value.every((a) => ticked.value.includes(`${a} ${o.id}`))
 
 // The price of the other period, or what the year saves.
-const other = (o) => (period.value === 'year' ? yearOff(o) : o.seatYear && `or ${money(o.seatYear)} per person a year`)
+const other = (o) => (period.value === 'year' ? yearOff(o) : o.seatYear && `or ${money(o.seatYear)} per user a year`)
 </script>

@@ -912,14 +912,15 @@ func TestToldWhatTheyAgreedTo(t *testing.T) {
 		not    string
 	}{
 		"in a trial": {entity.PeriodMonth, func(*stripetest.Subscription) {}, nil, now, []string{
-			"began on " + whole(now), "- Pro with 1 seat, for $20.00 a month each\n- no extra agents; one that you add costs $1.00 a month\n", "- nothing to pay for the first 14 days, and nothing at all if you cancel before they are over\n",
+			"began on " + whole(now), "- Pro with 1 seat, for $20.00 a month each\n- no additional agent connections; one that you add costs $1.00 a month\n", "- nothing to pay for the first 14 days, and nothing at all if you cancel before they are over\n",
 			"- then $20.00 + tax where it applies every month, until you cancel\n", "- New price: You are told 30 days before it changes.\n- Reminders: By email 3 days before the first payment. In the United Kingdom also about every six months, 7 days before a payment.\n",
+			"The sentence about renewing that you ticked:\n- \"" + entity.Renewal(entity.PeriodMonth) + "\"\n",
 			"You have paid nothing yet. The next payment is on " + date(paid) + ": $21.75, tax included.\n\nIf you do not want that, cancel before then. Open this page and choose \"Manage subscription\":\nhttps://",
 			"from " + whole(now) + " until the end of " + whole(paid) + ".\n", again + "the first payment. You get an email", "less the share for the days until you cancel, within 14 days",
 			"To do it, write to help@example.com,", "- The whole text about this right: https://agentrq.example/terms\n", "the terms that you accepted (January 2027):\nhttps://agentrq.example/terms\n",
 		}, "about $"},
 		"a trial of a year": {entity.PeriodYear, func(*stripetest.Subscription) {}, nil, now, []string{
-			"- Pro with 1 seat, for $200.00 a year each\n- no extra agents; one that you add costs $10.00 a year\n", "- then $200.00 + tax where it applies every year, until you cancel; that is about $16.67 a month, before tax\n", again + "the first payment, and of each for another year.",
+			"- Pro with 1 seat, for $200.00 a year each\n- no additional agent connections; one that you add costs $10.00 a year\n", "- then $200.00 + tax where it applies every year, until you cancel; that is about $16.67 a month, before tax\n", again + "the first payment, and of each for another year.",
 		}, "nothing to pay for the first 1 "},
 		"a year at once": {entity.PeriodYear, func(s *stripetest.Subscription) {
 			s.Status, s.Trial, s.Paid = "active", false, []stripetest.Invoice{{Total: 20175, Tax: 175, At: now.Unix(), PaidAt: now.Unix()}}
@@ -934,7 +935,7 @@ func TestToldWhatTheyAgreedTo(t *testing.T) {
 			w.stripe.Tax(0)
 			w.db.Exec("UPDATE addon_stripe_consents SET adds_tax = ?, agent_amount = 0, new_price = '', reminders = ''", false)
 		}, now, []string{
-			"- Pro with 1 seat, for $20.00 a month each\n- $20.00 every month, until you cancel\n\nThe sentences", "You paid $20.00 on " + whole(now) + ". The next payment is on " + date(paid) + ": $20.00.\n",
+			"- Pro with 1 seat, for $20.00 a month each\n- $20.00 every month, until you cancel\n\nThe sentence about renewing", "You paid $20.00 on " + whole(now) + ". The next payment is on " + date(paid) + ": $20.00.\n",
 		}, "tax"},
 		"cancelled at once": {entity.PeriodMonth, func(s *stripetest.Subscription) { s.CancelAt = now.Add(5 * day).Unix() }, func(w *world) {
 			w.stripe.Break("/v1/invoices/create_preview", http.StatusBadRequest, false) // Stripe has none to come
@@ -1006,6 +1007,10 @@ func TestToldWhatTheyAgreedTo(t *testing.T) {
 			if mail == bought {
 				body += w.bodies[i]
 			}
+		}
+		// Kept with the consent, and not said again here.
+		if strings.Contains(body, entity.Refunds) {
+			t.Errorf("%s: %s", name, body)
 		}
 		if strings.Count(body, "Please keep this email.") != min(len(tc.says), 1) || tc.not != "" && strings.Contains(body, tc.not) {
 			t.Errorf("%s: %s", name, body)
