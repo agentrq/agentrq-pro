@@ -103,3 +103,7 @@ type Impact struct {
 	Over          map[string]int64
 	All           bool
 }
+
+// Membership is an account that somebody works on, and the organization that it
+// is in.
+type Membership struct{ ID, OrganizationID int64 }

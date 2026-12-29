@@ -10,9 +10,9 @@ import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts'
 import addOn from '../index.js'
 import NoPlanView from '../views/NoPlanView.vue'
 
-const { fetchUser, fetchAccounts } = vi.hoisted(() => ({ fetchUser: vi.fn(), fetchAccounts: vi.fn() }))
+const { fetchUser, fetchAccounts, fetchOrganization } = vi.hoisted(() => ({ fetchUser: vi.fn(), fetchAccounts: vi.fn(), fetchOrganization: vi.fn() }))
 vi.mock('../../../agentrq/frontend/src/api', async (original) => ({ ...await original(), fetchUser }))
-vi.mock('../../../authn/frontend/api', async (original) => ({ ...await original(), fetchAccounts }))
+vi.mock('../../../authn/frontend/api', async (original) => ({ ...await original(), fetchAccounts, fetchOrganization }))
 
 // Bob's own organization, and Ada's, which he is a member of.
 const OWN = { accountId: 'bob', name: 'Bob', role: 'admin' }
@@ -79,11 +79,12 @@ describe('Billing and who is a member', () => {
   it('tells who an email sends here as a member of another organization where to look', async () => {
     on('hers')
     const { toasts } = useToasts()
-    for (const account of ['hers', 'gone']) {
-      expect(await goes('/settings', { ...BILLING.query, account })).toEqual(ORGANIZATION)
-    }
+    fetchOrganization.mockRejectedValue(new Error('away'))
+    expect(await goes('/settings', { ...BILLING.query, organization: 'bobs' })).toEqual(ORGANIZATION)
+    fetchOrganization.mockResolvedValue({ id: 'adas' })
+    expect(await goes('/settings', { ...BILLING.query, organization: 'adas' })).toEqual(ORGANIZATION)
     expect(toasts.value).toEqual([])
-    expect(await goes('/settings', { ...BILLING.query, account: 'bob' })).toEqual(ORGANIZATION)
+    expect(await goes('/settings', { ...BILLING.query, organization: 'bobs' })).toEqual(ORGANIZATION)
     expect(toasts.value.map((t) => t.message)).toEqual(['Your email was about another organization. Switch to it in your profile menu to see its Billing.'])
   })
 

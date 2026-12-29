@@ -17,11 +17,11 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
-func (b *broken) IsStillDue(ctx context.Context, claim model.Subscription, readings int64, at time.Time) (bool, error) {
-	if err := b.fail("IsStillDue"); err != nil {
+func (b *broken) SaveEmptying(ctx context.Context, claim model.Subscription, readings int64, at time.Time) (bool, error) {
+	if err := b.fail("SaveEmptying"); err != nil {
 		return false, err
 	}
-	return b.Repository.IsStillDue(ctx, claim, readings, at)
+	return b.Repository.SaveEmptying(ctx, claim, readings, at)
 }
 
 // shared is dying, where 111 is a second person's account in organization 1,
@@ -65,19 +65,20 @@ func TestEveryAccountIsEmptied(t *testing.T) {
 	}
 }
 
-// What stops the deletion in between leaves the rest for another time, and an
-// account that is gone meanwhile stops nothing.
+// What stops the deletion in between leaves the rest for another time, when it
+// is finished, and until then no plan is sold.
 func TestADeletionThatStopsBetweenAccounts(t *testing.T) {
 	for name, c := range map[string]struct {
 		second  func(w *world)
 		emptied int
 		done    bool
 	}{
-		"not due any more": {second: func(w *world) {
+		// A look at the Billing page, a webhook or a checkout that is refused.
+		"somebody reads the subscription": {second: func(w *world) {
 			must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET readings = readings + 1").Error)
-		}, emptied: 1},
-		"it cannot be asked": {second: func(w *world) { w.repo.fails = "IsStillDue" }, emptied: 1},
-		"an account is gone": {second: func(w *world) { w.unemptied = addon.ErrNotFound }, emptied: 2, done: true},
+		}, emptied: 3, done: true},
+		"it cannot be written": {second: func(w *world) { w.repo.fails = "SaveEmptying" }, emptied: 1},
+		"an account is gone":   {second: func(w *world) { w.unemptied = addon.ErrNotFound }, emptied: 2, done: true},
 	} {
 		w := shared(t)
 		n := 0
@@ -92,6 +93,29 @@ func TestADeletionThatStopsBetweenAccounts(t *testing.T) {
 		w.repo.fails = ""
 		if len(w.emptied) != c.emptied || w.deletedAt(t).IsZero() == c.done {
 			t.Errorf("%s: emptied %v at %v", name, w.emptied, w.deletedAt(t))
+		}
+		if c.done {
+			if _, err := w.canSubscribe(ctx, 1, checkout{}); err != nil {
+				t.Errorf("%s: once it is deleted: %v", name, err)
+			}
+			continue
+		}
+		// One account is gone: no plan is sold until the others are too, also
+		// long after the claim.
+		w.at = now.Add(theDay + 2*later)
+		if _, err := w.canSubscribe(ctx, 1, checkout{}); !errors.Is(err, entity.ErrDeleting) {
+			t.Errorf("%s: a plan in between: %v", name, err)
+		}
+		w.Deletes = false
+		if _, err := w.canSubscribe(ctx, 1, checkout{}); err != nil {
+			t.Errorf("%s: on a server that deletes nothing: %v", name, err)
+		}
+		w.Deletes, w.emptying, w.emptied = true, nil, nil
+		w.told(t, theDay+2*later)
+		row, err := w.repo.Repository.GetByOrganization(ctx, 1)
+		must(t, err)
+		if len(w.emptied) != 3 || w.deletedAt(t).IsZero() || row.CanceledEmptiedAt != nil {
+			t.Errorf("%s: finished: emptied %v at %v, %+v", name, w.emptied, w.deletedAt(t), row.CanceledEmptiedAt)
 		}
 	}
 }

@@ -390,11 +390,17 @@ func (c *controller) canSubscribe(ctx context.Context, organizationID int64, mad
 	return s, c.beingDeleted(ctx, s)
 }
 
-// beingDeleted is ErrDeleting while a server empties the accounts of the
-// organization of s, where there are several: a plan that is paid for in
-// between would leave some of them emptied. A claim lasts no longer than later.
+// beingDeleted is ErrDeleting while the accounts of the organization of s are
+// emptied, where there are several: a plan that is paid for in between would
+// leave some of them emptied. A claim lasts no longer than later. Once an
+// account is emptied it holds until all are, for as long as the deletion is due
+// and this server deletes.
 func (c *controller) beingDeleted(ctx context.Context, s entity.Subscription) error {
-	if s.Canceled.DeletingAt.IsZero() || c.Now().Sub(s.Canceled.DeletingAt) >= later {
+	now := c.Now()
+	if due := s.Canceled.DeletesAt; c.Deletes && !s.Canceled.EmptiedAt.IsZero() && !due.IsZero() && !due.After(now) {
+		return entity.ErrDeleting
+	}
+	if s.Canceled.DeletingAt.IsZero() || now.Sub(s.Canceled.DeletingAt) >= later {
 		return nil
 	}
 	accounts, err := c.Repository.ListAccountsIn(ctx, s.OrganizationID)

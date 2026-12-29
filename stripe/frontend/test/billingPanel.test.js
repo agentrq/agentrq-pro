@@ -565,7 +565,7 @@ describe('the Billing tab', () => {
       await ask('6')
       expect(calls('POST /quote')[0][1]).toEqual({ planId: 2, period: 'month', extraAgents: 5, seats: 6 })
       expect(document.body.textContent).toContain('Change to 6 seats?')
-      expect(text('billing-change')[0]).toContain('6 seats come with 60 active agents.')
+      expect(text('billing-change')[0]).toContain('Each person has 10 active agents of their own, however many seats there are.')
       server['GET '] = { ...active, seats: 6, people: 3 }
       await click('billing-change-confirm')
       expect(field.value).toBe('6')

@@ -27,6 +27,9 @@ type (
 		// default says, and Extra those bought on top, which the organization's
 		// accounts share.
 		Agents, Extra int64
+		// Times is how often the plan's number is in Agents: the seats of who is
+		// alone in the organization, 0 where it is there once.
+		Times int64
 		// Seats are how many people may be in the organization, 0 for as many as
 		// they want. They are fewer than are paid for once some are to go with
 		// the next payment.

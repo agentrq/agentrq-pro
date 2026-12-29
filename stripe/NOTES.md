@@ -99,8 +99,9 @@
   frozen ones of who left too (`ListAccountsIn`), and never by another one of
   the same person. Root's organization is open in every account.
 - **The deletion takes the founder's account last, with `SaveDeleted`**: it
-  marks the organization done, and a failure before it is tried again. No plan
-  is sold while it runs where there are several accounts (`beingDeleted`).
+  marks the organization done, and a failure before it is tried again. The first
+  account emptied is the point of no return (`canceled_emptied_at`): a reading
+  stops nothing from then on, and no plan is sold until all are.
 - **`canceled_deleted_at` outlives whatever else is forgotten** (`goneColumns`):
   only a server that saw data again (`hasData`), or a new end, drops it. Without
   it an email says that data is there which was deleted.

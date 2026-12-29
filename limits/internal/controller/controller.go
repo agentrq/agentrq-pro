@@ -321,7 +321,8 @@ func (c *controller) Impact(ctx context.Context, plan int16, values map[string]e
 		if err != nil || has.ID != plan {
 			return true, err
 		}
-		of, err := c.Repository.ListMemberships(waits, []int64{account})
+		rowsOf, err := c.Repository.ListMemberships(waits, []int64{account})
+		of := mapper.MembershipsToEntity(rowsOf)
 		if err != nil || len(of) == 0 {
 			return err == nil, err // Nothing runs in a frozen account.
 		}
@@ -330,7 +331,7 @@ func (c *controller) Impact(ctx context.Context, plan int16, values map[string]e
 		out.Organizations = int64(len(on))
 		for key, v := range values {
 			if key == limit.Agents {
-				has.Agents = max(int64(v), 0)
+				has.Agents = max(int64(v), 0) * max(has.Times, 1)
 			}
 			most, _ := allowed(then, has, key)
 			if most == entity.Unlimited {

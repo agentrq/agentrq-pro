@@ -205,6 +205,18 @@ func TestImpact(t *testing.T) {
 			t.Errorf("at %d: %+v, %v", agents, got, err)
 		}
 	}
+	// Who is alone with three seats has the number three times, as it would
+	// be then too.
+	alone := params(&fake{rows: rows, organizations: []int64{7}})
+	alone.PlanOf = func(context.Context, int64) (limit.Plan, error) {
+		return limit.Plan{ID: 2, Agents: 30, Times: 3}, nil
+	}
+	for agents, want := range map[entity.Value]map[string]int64{5: {}, 4: {"agents": 1}} {
+		got, err := New(alone).Impact(ctx, 2, map[string]entity.Value{"agents": agents})
+		if err != nil || !reflect.DeepEqual(got.Over, want) {
+			t.Errorf("14 agents, three times %d: %+v, %v", agents, got, err)
+		}
+	}
 	// Agents where the plan says no number any more are the system's.
 	p := params(&fake{rows: rows, organizations: []int64{7}})
 	if got, err := New(p).Impact(ctx, 2, map[string]entity.Value{"agents": 0}); err != nil || got.Over["agents"] != 0 || got.Organizations != 1 {

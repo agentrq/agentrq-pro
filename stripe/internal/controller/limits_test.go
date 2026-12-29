@@ -66,8 +66,8 @@ func TestPlanOf(t *testing.T) {
 	for organization, account := range map[int64]int64{1: 7, 2: 9} {
 		must(t, w.db.Create(&model.Subscription{OrganizationID: organization, CreatedAt: now, UpdatedAt: now, Status: model.StatusActive, PlanID: entity.PlanPro, PlanSince: &since, SyncedAt: &since, Seats: 3}).Error)
 		got, err := PlanOf(ctx, w.repo, w.Terms, account, now)
-		if want := int64(map[int64]int{7: 10, 9: 30}[account]); err != nil || got.Agents != want {
-			t.Errorf("of %d: %d agents, %v, want %d", account, got.Agents, err, want)
+		if want := int64(map[int64]int{7: 10, 9: 30}[account]); err != nil || got.Agents != want || got.Times != int64(map[int64]int{9: 3}[account]) {
+			t.Errorf("of %d: %d agents %d times, %v, want %d", account, got.Agents, got.Times, err, want)
 		}
 	}
 	w.repo.fails = "CountPeople"

@@ -131,13 +131,14 @@ func PlanOf(ctx context.Context, r repository.Repository, terms entity.Terms, ac
 	out := mapper.PlanToLimit(mapper.PlanToEntity(plan), s, seats)
 	// Each person has the plan's agents for themselves. Who is alone in the
 	// organization has those of every seat they pay for.
-	if s.Status != entity.StatusFree && out.Agents > 0 {
+	if s.Status != entity.StatusFree {
 		people, err := r.CountPeople(ctx, organization)
 		if err != nil {
 			return limit.Plan{}, err
 		}
 		if people == 1 {
-			out.Agents *= max(s.Seats, 1)
+			out.Times = max(s.Seats, 1)
+			out.Agents *= out.Times
 		}
 	}
 	out.KeepsData = out.KeepsData || unsure(s, now)

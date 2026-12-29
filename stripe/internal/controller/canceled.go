@@ -305,6 +305,7 @@ func (c *controller) tellCanceled(ctx context.Context, s entity.Subscription, cl
 // first, so that no other server begins, and that it did in the transaction
 // that empties the last of its accounts, the founder's: a server that is stopped
 // in the middle has that one as it was, and begins again with what is left.
+// The first account emptied is the point of no return (SaveEmptying).
 func (c *controller) deleteData(ctx context.Context, s entity.Subscription, claim model.Subscription, r *round) error {
 	accounts, err := c.accounts(ctx, s.OrganizationID)
 	if err != nil {
@@ -360,7 +361,7 @@ func (c *controller) deleteData(ctx context.Context, s entity.Subscription, clai
 			var due bool
 			var err error
 			if i < last {
-				due, err = r.IsStillDue(ctx, claim, is.Readings, at)
+				due, err = r.SaveEmptying(ctx, claim, is.Readings, at)
 			} else {
 				due, err = r.SaveDeleted(ctx, mapper.CanceledToModel(done, time.Time{}, at), claim, is.Readings)
 			}

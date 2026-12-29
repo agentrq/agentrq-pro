@@ -160,22 +160,23 @@ func TestDeletions(t *testing.T) {
 		is := model.Subscription{UpdatedAt: now, CanceledEndedAt: &ended, CanceledTold: model.CanceledDeleted, CanceledDeletedAt: &now}
 		claim := model.Subscription{OrganizationID: 1, CanceledEndedAt: &ended, CanceledNoticeAt: claimed.Unix()}
 		for why, change := range map[string]func(*model.Subscription){
-			"it runs":             func(s *model.Subscription) { s.Status = model.StatusActive },
-			"an admin decides":    func(s *model.Subscription) { s.Reopened = true },
-			"of an unknown price": func(s *model.Subscription) { s.UnknownPrice = true },
-			"another end":         func(s *model.Subscription) { s.EndedAt = &before },
-			"read since":          func(s *model.Subscription) { s.Readings = 6 },
-			"a page can be paid":  func(s *model.Subscription) { s.PayableUntil = &claimed },
-			"another one's claim": func(s *model.Subscription) { s.CanceledNoticeAt++ },
-			"nobody was about to": func(s *model.Subscription) { s.CanceledDeletingAt = nil },
+			"it runs":                                   func(s *model.Subscription) { s.Status = model.StatusActive },
+			"an admin decides":                          func(s *model.Subscription) { s.Reopened = true },
+			"of an unknown price":                       func(s *model.Subscription) { s.UnknownPrice = true },
+			"another end":                               func(s *model.Subscription) { s.EndedAt = &before },
+			"read since":                                func(s *model.Subscription) { s.Readings = 6 },
+			"read since one account was emptied":        func(s *model.Subscription) { s.Readings, s.CanceledEmptiedAt = 6, &before },
+			"a page can be paid":                        func(s *model.Subscription) { s.PayableUntil = &claimed },
+			"another one's claim":                       func(s *model.Subscription) { s.CanceledNoticeAt++ },
+			"nobody was about to":                       func(s *model.Subscription) { s.CanceledDeletingAt = nil },
 			"its answer is of before the page was over": func(s *model.Subscription) { s.CheckoutPlanID = 2 },
-			"not warned":              func(s *model.Subscription) { s.CanceledTold = model.CanceledToldDate },
-			"told no date any more":   func(s *model.Subscription) { s.CanceledDeletesAt = nil },
-			"told a later date":       func(s *model.Subscription) { s.CanceledDeletesAt = &claimed },
-			"told of another end":     func(s *model.Subscription) { s.CanceledEndedAt = &before },
-			"of no organization here": func(s *model.Subscription) { s.OrganizationID = 9 },
-			"":                        func(s *model.Subscription) {},
-			"no page was ever made":   func(s *model.Subscription) { s.PayableUntil = nil },
+			"not warned":                                func(s *model.Subscription) { s.CanceledTold = model.CanceledToldDate },
+			"told no date any more":                     func(s *model.Subscription) { s.CanceledDeletesAt = nil },
+			"told a later date":                         func(s *model.Subscription) { s.CanceledDeletesAt = &claimed },
+			"told of another end":                       func(s *model.Subscription) { s.CanceledEndedAt = &before },
+			"of no organization here":                   func(s *model.Subscription) { s.OrganizationID = 9 },
+			"":                                          func(s *model.Subscription) {},
+			"no page was ever made":                     func(s *model.Subscription) { s.PayableUntil = nil },
 		} {
 			row := due
 			change(&row)
@@ -183,16 +184,17 @@ func TestDeletions(t *testing.T) {
 			claim.OrganizationID = row.OrganizationID
 			// What holds before the data of the last account goes holds before
 			// that of each other one.
-			still, serr := r.IsStillDue(ctx, claim, 5, now)
+			still, serr := r.SaveEmptying(ctx, claim, 5, now)
+			marked, _ := r.GetByOrganization(ctx, row.OrganizationID)
 			deleted, err := r.SaveDeleted(ctx, is, claim, 5)
-			if serr != nil || still != deleted {
-				t.Errorf("%q: still due %v, %v", why, still, serr)
+			if serr != nil || still != deleted || still && marked.CanceledEmptiedAt == nil {
+				t.Errorf("%q: still due %v, %v; %v", why, still, serr, marked.CanceledEmptiedAt)
 			}
 			got, _ := r.GetByOrganization(ctx, row.OrganizationID)
-			if deleted && got.Readings != 6 {
+			if deleted && (got.Readings != row.Readings+1 || got.CanceledEmptiedAt != nil) {
 				t.Errorf("%q: a reading from before is still saved", why)
 			}
-			if want := why == "" || why == "no page was ever made"; err != nil || deleted != want || (got.CanceledTold == model.CanceledDeleted) != want {
+			if want := why == "" || why == "no page was ever made" || why == "read since one account was emptied"; err != nil || deleted != want || (got.CanceledTold == model.CanceledDeleted) != want {
 				t.Errorf("%q: deleted %v, %v; %+v", why, deleted, err, got)
 			}
 		}

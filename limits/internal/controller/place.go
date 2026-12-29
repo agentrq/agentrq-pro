@@ -64,7 +64,8 @@ func Place(ctx context.Context, r repository.Repository, account int64, others [
 	// only an account being deleted has none. Always held in the order of the
 	// organizations, or two people who share a team would each wait for the
 	// other.
-	of, err := r.ListMemberships(ctx, append([]int64{account}, others...))
+	rowsOf, err := r.ListMemberships(ctx, append([]int64{account}, others...))
+	of := mapper.MembershipsToEntity(rowsOf)
 	if err != nil {
 		return 0, 0, err
 	}

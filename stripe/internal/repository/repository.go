@@ -230,9 +230,9 @@ type (
 		// the organization's a claim says are under way at now.
 		HoldDeletions(ctx context.Context, plan int16) error
 		CountDeletions(ctx context.Context, organizationID int64, since, now time.Time) (model.Deletions, error)
-		// IsStillDue is whether SaveDeleted would write, at the time at: it asks
-		// in the transaction that empties one of the accounts before the last.
-		IsStillDue(ctx context.Context, claim model.Subscription, readings int64, at time.Time) (bool, error)
+		// SaveEmptying writes, where SaveDeleted would at the time at, that an
+		// account of several is being emptied.
+		SaveEmptying(ctx context.Context, claim model.Subscription, readings int64, at time.Time) (bool, error)
 		// SaveDeleted writes that the data is deleted, in the transaction that
 		// deletes it, and holds the row until its end. It is false, and nothing
 		// is written, unless it is still due: the claim stands, of this end,

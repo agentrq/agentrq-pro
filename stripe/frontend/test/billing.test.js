@@ -288,6 +288,7 @@ describe('a change', () => {
     expect(says({}, { extraAgents: 6 }, { ...later1, seats: 3 })).toEqual(['It is for 3 seats, as many as you are people now. You have paid for 1 so far.'])
     expect(says({}, { seats: 3 }, { ...later1, seats: 3 })).toEqual(['3 seats come with 30 active agents.'])
     expect(says({}, { seats: 1 })).toEqual(['1 seat comes with 10 active agents.'])
+    expect(says({ people: 2 }, { seats: 3 }, { ...later1, seats: 3 })).toEqual(['Each person has 10 active agents of their own, however many seats there are.'])
     expect(says({ plan: { ...pro, agentsIncluded: 0 } }, { seats: 3 }, { ...later1, seats: 3 })).toEqual([])
   })
 })

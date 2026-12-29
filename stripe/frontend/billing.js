@@ -282,10 +282,13 @@ const agentPriceSays = (b, { planId, period }, { agentAmount, recurringTaxed }) 
   agentAmount && (planId !== b.plan?.id || period !== b.period) ? [`An extra agent is ${money(agentAmount)} ${each(period)}${recurringTaxed ? ' + tax' : ''} then.`] : []
 
 // The seats that were asked for, or one more for everybody who joined since.
+// With others in the organization a seat's agents are for the person in it.
 function seatsSay(b, change, { seats }) {
   if (!change.seats) return seats > b.seats ? [`It is for ${plural(seats, 'seat')}, as many as you are people now. You have paid for ${b.seats.toLocaleString('en-US')} so far.`] : []
   const agents = b.plan?.agentsIncluded
-  return agents ? [`${plural(seats, 'seat')} ${seats === 1 ? 'comes' : 'come'} with ${plural(agents * seats, 'active agent')}.`] : []
+  if (!agents) return []
+  if (b.people > 1) return [`Each person has ${plural(agents, 'active agent')} of their own, however many seats there are.`]
+  return [`${plural(seats, 'seat')} ${seats === 1 ? 'comes' : 'come'} with ${plural(agents * seats, 'active agent')}.`]
 }
 
 // What becomes of the extra agents with another plan or period.

@@ -104,24 +104,24 @@ func (r *repository) CountDeletions(ctx context.Context, organizationID int64, s
 }
 
 // stillDue is the row of claim, if the data of its organization is still to be
-// deleted at the time at: nobody has read it since it had readings.
+// deleted at the time at: nobody has read it since it had readings. Once one of
+// its accounts is emptied a reading stops nothing.
 func stillDue(db *gorm.DB, claim model.Subscription, readings int64, at time.Time) *gorm.DB {
 	return canceled(db).
 		Where("addon_stripe_subscriptions.organization_id = ? AND canceled_notice_at = ? AND canceled_ended_at = ? AND ended_at = canceled_ended_at", claim.OrganizationID, claim.CanceledNoticeAt, claim.CanceledEndedAt).
 		Where("canceled_told = ? AND canceled_deletes_at <= ? AND canceled_deleting_at IS NOT NULL", model.CanceledWarned, at).
-		Where("readings = ? AND checkout_plan_id = 0 AND (payable_until IS NULL OR payable_until < ?)", readings, at)
+		Where("(readings = ? OR canceled_emptied_at IS NOT NULL) AND checkout_plan_id = 0 AND (payable_until IS NULL OR payable_until < ?)", readings, at)
 }
 
-func (r *repository) IsStillDue(ctx context.Context, claim model.Subscription, readings int64, at time.Time) (bool, error) {
-	var n int64
-	err := stillDue(r.conn(ctx), claim, readings, at).Count(&n).Error
-	return n == 1, err
+func (r *repository) SaveEmptying(ctx context.Context, claim model.Subscription, readings int64, at time.Time) (bool, error) {
+	res := stillDue(r.conn(ctx), claim, readings, at).UpdateColumn("canceled_emptied_at", at)
+	return res.RowsAffected == 1, res.Error
 }
 
 func (r *repository) SaveDeleted(ctx context.Context, is, claim model.Subscription, readings int64) (bool, error) {
 	set := canceledColumns(is)
 	// A reading that is under way read the row before: it is overtaken.
-	set["readings"] = gorm.Expr("readings + 1")
+	set["readings"], set["canceled_emptied_at"] = gorm.Expr("readings + 1"), nil
 	res := stillDue(r.conn(ctx), claim, readings, is.UpdatedAt).UpdateColumns(set)
 	return res.RowsAffected == 1, res.Error
 }
@@ -153,8 +153,10 @@ func (r *repository) ForgetCanceled(ctx context.Context, organizationID int64, n
 	row := func() *gorm.DB {
 		return r.conn(ctx).Model(&model.Subscription{}).Where("organization_id = ?", organizationID)
 	}
+	forgotten := canceledColumns(model.Subscription{UpdatedAt: now})
+	forgotten["canceled_emptied_at"] = nil
 	return errors.Join(
-		row().Where("canceled_deleted_at IS NULL").UpdateColumns(canceledColumns(model.Subscription{UpdatedAt: now})).Error,
+		row().Where("canceled_deleted_at IS NULL").UpdateColumns(forgotten).Error,
 		row().Where("canceled_deleted_at IS NOT NULL").UpdateColumns(goneColumns(now)).Error,
 	)
 }

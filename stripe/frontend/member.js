@@ -8,7 +8,7 @@
 import { fetchUser } from '../../agentrq/frontend/src/api'
 import { closedAccount } from '../../agentrq/frontend/src/utils/closedAccount'
 import { useToasts } from '../../agentrq/frontend/src/composables/useToasts'
-import { fetchAccounts } from '../../authn/frontend/api'
+import { fetchAccounts, fetchOrganization } from '../../authn/frontend/api'
 
 const BILLING_TAB = 'addon-stripe-billing'
 
@@ -41,10 +41,14 @@ export async function memberLanding(to) {
   }
   if (to.path === '/no-plan') return closedAccount.value ? undefined : '/'
   if (!billing) return
-  // An email about another of their organizations leads here with its account.
-  const meant = to.query.account
-  if (meant && meant !== current && accounts.some((a) => a.accountId === meant && a.role === 'admin')) {
-    useToasts().addToast('Your email was about another organization. Switch to it in your profile menu to see its Billing.', 'info')
+  // An email goes to admins and names its organization, in the address: one
+  // other than this.
+  const meant = to.query.organization
+  if (meant) {
+    const here = await fetchOrganization().catch(() => null)
+    if (here && here.id !== meant) {
+      useToasts().addToast('Your email was about another organization. Switch to it in your profile menu to see its Billing.', 'info')
+    }
   }
   return closedAccount.value ? '/no-plan' : { path: '/settings', query: { tab: 'addon-authn-organization' } }
 }
