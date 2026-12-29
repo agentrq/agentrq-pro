@@ -152,8 +152,9 @@ func TestDataIsDeletedAfterTheDays(t *testing.T) {
 		}
 		kept := func(r string) bool {
 			// What each start of a server writes, and what it writes a little
-			// later than it happens.
-			for _, table := range []string{"telemetries ", "_app_configurations ", "addon_stripe_plans ", "cluster_", "addon_migrations "} {
+			// later than it happens: telemetry_aggregations is which of its
+			// jobs a server has claimed, that nobody's data is in.
+			for _, table := range []string{"telemetries ", "telemetry_aggregations ", "_app_configurations ", "addon_stripe_plans ", "cluster_", "addon_migrations "} {
 				if strings.HasPrefix(r, table) {
 					return true
 				}
