@@ -44,21 +44,29 @@ func allowed(rows []model.Limit, plan limit.Plan, kind string) (v entity.Value, 
 	return max(v, entity.Unlimited), set
 }
 
-// Place is how many places of kind account has, whose organization has plan,
+// Place is how many places of kind account has, whose organization has the plan of planOf,
 // and by how many it is over them with what was made last: r is on the
 // transaction that made it, and count how many there are in it. Who takes a
 // place in the same organization, or in that of one of others, meanwhile waits
 // until that transaction ends, on every server on the database, and then
 // counts what it made too.
-func Place(ctx context.Context, r repository.Repository, account int64, others []int64, plan limit.Plan, kind string, count func() (int64, error)) (places, over int64, err error) {
+func Place(ctx context.Context, r repository.Repository, account int64, others []int64, planOf func() (limit.Plan, error), kind string, count func() (int64, error)) (places, over int64, err error) {
 	// Read at each time, so an admin's change counts at once and everywhere.
-	rows, err := r.ListLimitsOf(ctx, kind, []int16{model.SystemDefault, plan.ID})
-	if err != nil {
-		return 0, 0, err
+	read := func() (plan limit.Plan, most entity.Value, _ error) {
+		plan, err := planOf()
+		if err != nil {
+			return plan, most, err
+		}
+		rows, err := r.ListLimitsOf(ctx, kind, []int16{model.SystemDefault, plan.ID})
+		if err != nil {
+			return plan, most, err
+		}
+		most, _ = allowed(rows, plan, kind)
+		return plan, most, nil
 	}
-	most, _ := allowed(rows, plan, kind)
-	if most == entity.Unlimited {
-		return 0, 0, nil
+	// Where nothing is limited nobody has to wait.
+	if _, most, err := read(); err != nil || most == entity.Unlimited {
+		return 0, 0, err
 	}
 	// Everyone gets an organization before their first request is answered, so
 	// only an account being deleted has none. Always held in the order of the
@@ -85,6 +93,11 @@ func Place(ctx context.Context, r repository.Repository, account int64, others [
 	}
 	if organization == 0 {
 		return 0, 0, nil
+	}
+	// Again, as whoever held it may have changed the plan or how many are in it.
+	plan, most, err := read()
+	if err != nil || most == entity.Unlimited {
+		return 0, 0, err
 	}
 	n, err := count()
 	if err != nil {

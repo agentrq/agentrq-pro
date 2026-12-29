@@ -14,6 +14,8 @@ import (
 
 	"github.com/mustafaturan/monoflake"
 
+	"github.com/agentrq/agentrq-pro/internal/again"
+	"github.com/agentrq/agentrq-pro/internal/logtest"
 	"github.com/agentrq/agentrq-pro/projects/internal/linkclass"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectevent"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
@@ -214,23 +216,80 @@ func TestNothingToCopy(t *testing.T) {
 	off := task
 	off.IssueID = 0
 	c.FromBody(context.Background(), off, 0, "https://github.com/o/r/pull/1")
-	// The issue unread: the message is left.
-	repo.issueErr = errors.New("down")
-	c.FromMessage(context.Background(), message(addon.Message{Text: "https://github.com/o/r/pull/1"}))
 	// No link in it.
-	repo.issues, repo.issueErr = map[int64]int64{50: 30}, nil
+	repo.issues = map[int64]int64{50: 30}
 	c.FromMessage(context.Background(), message(addon.Message{Text: "no links"}))
-	if repo.reads != 3 || len(repo.calls) != 0 || len(ps.events) != 0 {
+	if repo.reads != 2 || len(repo.calls) != 0 || len(ps.events) != 0 {
 		t.Errorf("reads %d, calls %v, events %v", repo.reads, repo.calls, ps.events)
 	}
 }
 
-func TestACopyThatFailsIsLogged(t *testing.T) {
+// told passes each event on: the last step of a copy.
+type told chan projectevent.Event
+
+func (c told) Publish(_ context.Context, e projectevent.Event) { c <- e }
+
+// A copy that fails holds up nothing and is made again, by the same writer,
+// though the request is over.
+func TestACopyThatFailsIsMadeAgain(t *testing.T) {
+	const text = "https://github.com/o/r/pull/1"
+	for name, c := range map[string]struct {
+		repo fakeRepo
+		do   func(ctx context.Context, c *Copier)
+	}{
+		"the task's issue": {fakeRepo{issueErr: errors.New("down")}, func(ctx context.Context, c *Copier) {
+			c.FromMessage(ctx, message(addon.Message{Sender: "agent", Text: text}))
+		}},
+		"a message's copy": {fakeRepo{err: errors.New("down")}, func(ctx context.Context, c *Copier) {
+			c.FromMessage(ctx, message(addon.Message{Sender: "agent", Text: text}))
+		}},
+		"a body's copy": {fakeRepo{err: errors.New("down")}, func(ctx context.Context, c *Copier) { c.FromBody(ctx, task, 23, text) }},
+	} {
+		repo, ps := c.repo, make(told, 9)
+		repo.issues, repo.added = onIssue().issues, 1
+		cp := newCopier(&repo, ps, 0)
+		waits := 0
+		cp.retries = again.NewGroup(func(context.Context, time.Duration) bool {
+			if waits++; waits == 3 {
+				repo.issueErr, repo.err, repo.calls = nil, nil, nil
+			}
+			return true
+		})
+		ctx, cancel := context.WithCancel(withCaller(context.Background(), addon.Caller{Origin: "mcp", WorkspaceID: 23, AgentID: 8}))
+		cancel()
+		c.do(ctx, cp)
+		select {
+		case e := <-ps:
+			if len(repo.calls) != 1 || repo.calls[0].Links[0].ByWorkspaceID != 23 || e.ResourceID != 30 || len(ps) != 0 ||
+				repo.calls[0].Again != (c.repo.err != nil) || c.repo.err != nil && repo.calls[0].Links[0].ID != 101 {
+				t.Errorf("%s: copied %+v, told %+v", name, repo.calls, e)
+			}
+		case <-time.After(5 * time.Second):
+			t.Errorf("%s: never copied", name)
+		}
+	}
+}
+
+// A copy that never works is given up; one onto an issue that is gone, or
+// that finds every link there, is done.
+func TestACopyGivenUpOrDone(t *testing.T) {
+	log := logtest.Of(t, "were not copied")
 	repo, ps := onIssue(), &fakeEvents{}
-	repo.added, repo.err = 1, errors.New("down")
-	newCopier(repo, ps, 0).FromMessage(context.Background(), message(addon.Message{Text: "https://github.com/o/r/pull/1"}))
-	if len(repo.calls) != 1 || len(ps.events) != 0 {
-		t.Errorf("calls %d, events %d", len(repo.calls), len(ps.events))
+	repo.err = errors.New("down")
+	c := newCopier(repo, ps, 0)
+	c.retries = again.NewGroup(func(context.Context, time.Duration) bool { return true })
+	c.FromBody(context.Background(), task, 0, "https://github.com/o/r/pull/1")
+	for deadline := time.Now().Add(5 * time.Second); log.Next() == ""; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("nothing is logged")
+		}
+	}
+	for _, err := range []error{addon.ErrNotFound, nil} {
+		repo.calls, repo.err = nil, err
+		c.FromBody(context.Background(), task, 0, "https://github.com/o/r/pull/1")
+		if len(repo.calls) != 1 || len(ps.events) != 0 {
+			t.Errorf("%v: %d copies, told %v", err, len(repo.calls), ps.events)
+		}
 	}
 }
 

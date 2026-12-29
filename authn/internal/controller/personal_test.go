@@ -113,6 +113,8 @@ func (m *memory) SnapshotTransaction(_ context.Context, steps func(repository.Re
 	return m.transaction("SnapshotTransaction", steps)
 }
 
+func (m *memory) HoldPerson(context.Context, int64) error { return nil }
+
 func (m *memory) HoldWrites(context.Context) error { return m.call("HoldWrites") }
 
 func (m *memory) GetPersonalID(_ context.Context, userID int64) (int64, error) {

@@ -32,6 +32,39 @@ type state string
 func (s state) Error() string    { return "state " + string(s) }
 func (s state) SQLState() string { return string(s) }
 
+// always is an organization that keeps the plan.
+func always(plan limit.Plan) func() (limit.Plan, error) {
+	return func() (limit.Plan, error) { return plan, nil }
+}
+
+// Who held the organization before may have changed its plan: what it is once
+// it is held counts.
+func TestPlaceWithAPlanChangedMeanwhile(t *testing.T) {
+	const ada = int64(7)
+	was := limit.Plan{ID: 2, Agents: 2, Extra: 5}
+	for name, c := range map[string]struct {
+		is           limit.Plan
+		err          error
+		places, over int64
+	}{
+		"those on top went": {is: limit.Plan{ID: 2, Agents: 2}, places: 2, over: 1},
+		"no limit any more": {is: limit.Plan{ID: 1}},
+		"not read again":    {err: down},
+	} {
+		f := &fake{organizations: []int64{ada}}
+		planOf := func() (limit.Plan, error) {
+			if f.held == nil {
+				return was, nil
+			}
+			return c.is, c.err
+		}
+		places, over, err := Place(ctx, f, ada, nil, planOf, "agents", func() (int64, error) { return 3, nil })
+		if places != c.places || over != c.over || !errors.Is(err, c.err) {
+			t.Errorf("%s: %d places, %d over, %v", name, places, over, err)
+		}
+	}
+}
+
 func TestPlace(t *testing.T) {
 	const ada, bob, nobody = int64(7), int64(8), int64(9)
 	machines := func(value int64) []model.Limit { return []model.Limit{{Kind: "machines", Value: value}} }
@@ -60,7 +93,7 @@ func TestPlace(t *testing.T) {
 		"a deadlock with whoever took one": {fake{rows: machines(1), organizations: []int64{ada}, fail: map[string]error{"organization": state("40P01")}}, ada, nil, 5, 0, 0, limit.ErrMeanwhile, held[:1]},
 	} {
 		counted := false
-		places, over, err := Place(ctx, &c.f, c.account, c.others, limit.Plan{}, "machines", func() (int64, error) {
+		places, over, err := Place(ctx, &c.f, c.account, c.others, always(limit.Plan{}), "machines", func() (int64, error) {
 			counted = true
 			return c.have, nil
 		})
@@ -72,7 +105,7 @@ func TestPlace(t *testing.T) {
 		}
 	}
 	f := &fake{rows: machines(1), organizations: []int64{ada}}
-	if _, _, err := Place(ctx, f, ada, nil, limit.Plan{}, "machines", func() (int64, error) { return 0, down }); !errors.Is(err, down) {
+	if _, _, err := Place(ctx, f, ada, nil, always(limit.Plan{}), "machines", func() (int64, error) { return 0, down }); !errors.Is(err, down) {
 		t.Errorf("not counted: %v", err)
 	}
 }
@@ -100,7 +133,7 @@ func TestPlaceWithAPlan(t *testing.T) {
 		"nobody has one":          {nil, pro, "machines", 0},
 	} {
 		f := &fake{rows: c.rows, organizations: []int64{7}, each: map[int64][]int64{7: {30}}}
-		if places, over, err := Place(ctx, f, 7, nil, c.plan, c.kind, func() (int64, error) { return 30, nil }); err != nil || places != c.places || places > 0 && over != 30-places {
+		if places, over, err := Place(ctx, f, 7, nil, always(c.plan), c.kind, func() (int64, error) { return 30, nil }); err != nil || places != c.places || places > 0 && over != 30-places {
 			t.Errorf("%s: %d places, %d over, %v", name, places, over, err)
 		}
 	}
@@ -124,13 +157,13 @@ func TestPlaceWithExtraAgents(t *testing.T) {
 		"fewer than are taken": {4, []int64{4, 6}, 2, 2},
 	} {
 		f := &fake{organizations: []int64{ada}, of: map[int64]int64{ada: org}, each: map[int64][]int64{org: c.others}}
-		places, over, err := Place(ctx, f, ada, nil, plan, "agents", func() (int64, error) { return c.have, nil })
+		places, over, err := Place(ctx, f, ada, nil, always(plan), "agents", func() (int64, error) { return c.have, nil })
 		if err != nil || places != c.places || over != c.over {
 			t.Errorf("%s: %d places, %d over, %v", name, places, over, err)
 		}
 	}
 	f := &fake{organizations: []int64{ada}, fail: map[string]error{"each": down}}
-	if _, _, err := Place(ctx, f, ada, nil, plan, "agents", func() (int64, error) { return 3, nil }); !errors.Is(err, down) {
+	if _, _, err := Place(ctx, f, ada, nil, always(plan), "agents", func() (int64, error) { return 3, nil }); !errors.Is(err, down) {
 		t.Errorf("the others are not counted: %v", err)
 	}
 }

@@ -241,7 +241,7 @@ func TestTaskChanged_Failures(t *testing.T) {
 	p.opens(bob)
 	repo.err = errors.New("database unavailable")
 	TaskChanged(context.Background(), repo, p.live(fixedTask(updated, nil, &reads)), ev)
-	if got := p.drain(t, bob); repo.listCalls != 1 || len(got) != 0 || reads != 0 {
+	if got := p.drain(t, bob); repo.listCalls < 100 || len(got) != 0 || reads != 0 {
 		t.Errorf("a failed read of the readers sent %v", got)
 	}
 
@@ -275,8 +275,13 @@ func TestTaskChanged_Failures(t *testing.T) {
 	repo.infoErr = errors.New("database unavailable")
 	repo.readers = []teamrepo.TeamReader{{TeamID: 10, UserID: bob}, {TeamID: 20, UserID: bob}}
 	TaskChanged(context.Background(), repo, p.live(fixedTask(updated, nil, &reads)), ev)
+	if got := p.drain(t, bob); len(got) != 0 || repo.infoCalls < 100 {
+		t.Errorf("a failed read of the workspace sent %v after %d reads", got, repo.infoCalls)
+	}
+	repo.infoErr, repo.infoCalls = addon.ErrNotFound, 0
+	TaskChanged(context.Background(), repo, p.live(fixedTask(updated, nil, &reads)), ev)
 	if got := p.drain(t, bob); len(got) != 0 || repo.infoCalls != 1 {
-		t.Errorf("a failed read of the workspace sent %v after %d reads, want nothing after one", got, repo.infoCalls)
+		t.Errorf("a workspace deleted since sent %v after %d reads, want nothing after one", got, repo.infoCalls)
 	}
 
 	// Readers in two teams read the workspace once; one with no stream open
@@ -302,6 +307,33 @@ func TestTaskChanged_Failures(t *testing.T) {
 	TaskChanged(context.Background(), repo, p.live(fixedTask(unreadable, nil, &reads)), ev)
 	if b, c := p.drain(t, bob), p.drain(t, carol); len(b) != 0 || len(c) != 0 {
 		t.Errorf("a task whose files cannot be read sent Bob %v and Carol %v", b, c)
+	}
+}
+
+// A read that fails is made again, and then each page is told once, of the
+// task as it is by then.
+func TestTaskChanged_ReadsAgain(t *testing.T) {
+	down := errors.New("database unavailable")
+	ev := addon.Event{Type: "task.updated", WorkspaceID: 100, Resource: "task", ResourceID: 1}
+	for name, fail := range map[string]func(r *teamReadersStub, taskErr *error, err error){
+		"the readers":   func(r *teamReadersStub, _ *error, err error) { r.err = err },
+		"the task":      func(_ *teamReadersStub, taskErr *error, err error) { *taskErr = err },
+		"the workspace": func(r *teamReadersStub, _ *error, err error) { r.infoErr = err },
+	} {
+		repo, p := &teamReadersStub{readers: []teamrepo.TeamReader{{TeamID: 10, UserID: 2}, {TeamID: 10, UserID: 4}}}, newPages()
+		p.opens(2, 4)
+		var taskErr error
+		title := "before"
+		fail(repo, &taskErr, down)
+		p.recover = func() { title = "after"; fail(repo, &taskErr, nil) }
+		TaskChanged(context.Background(), repo, p.live(func(context.Context, addon.Event) (addon.LiveTask, error) {
+			return addon.LiveTask{Type: "task.updated", WorkspaceID: 100, Payload: []byte(`{"title":"` + title + `"}`)}, taskErr
+		}), ev)
+		for _, user := range []int64{2, 4} {
+			if got := p.drain(t, user); len(got) != 1 || got[0].Payload["title"] != "after" {
+				t.Errorf("%s: user %d got %v", name, user, got)
+			}
+		}
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq-pro/internal/accountid"
+	"github.com/agentrq/agentrq-pro/internal/again"
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/projects/internal/issue"
 	"github.com/agentrq/agentrq-pro/projects/internal/issuelink"
@@ -108,10 +109,11 @@ func build(h addon.Host) (addon.Parts, error) {
 		return addon.Parts{}, err
 	}
 	repo := projectrepo.New(h.DB, h.Caller)
+	retries := again.NewGroup(nil)
 	live := projectlive.New(repo, projectlive.Host{Count: h.Count, Live: h.Live, Listening: h.Listening,
-		AnyListening: h.AnyListening, Events: h.Events})
+		AnyListening: h.AnyListening, Events: h.Events, Retries: retries})
 	links := issuelink.New(issuelink.Params{Repository: repo, Events: live, Caller: h.Caller, NextID: h.NextID,
-		Origin: h.Origin, Origins: h.Origins, MaxLinksPerIssue: cfg.MaxLinksPerIssue})
+		Origin: h.Origin, Origins: h.Origins, MaxLinksPerIssue: cfg.MaxLinksPerIssue, Retries: retries})
 	limits := createLimits{projects: ratelimit.NewBudget(cfg.MaxCreatesPerMinute), issues: ratelimit.NewBudget(cfg.MaxCreatesPerMinute)}
 	projects := project.New(project.Params{Repository: repo, NextID: h.NextID, Events: live, Caller: h.Caller,
 		Limiter: limits, Origin: h.Origin, Origins: h.Origins, Caps: projectconfig.ProjectCaps(cfg), Users: h.Users})
@@ -122,6 +124,7 @@ func build(h addon.Host) (addon.Parts, error) {
 	return addon.Parts{
 		Routes:                 projectapi.Routes(projects, issues, h.AccountID, h.Request),
 		Start:                  live.Follow,
+		Stop:                   retries.Stop,
 		Messages:               links.FromMessage,
 		WorkspaceTools:         workspacetools.Tools(ws),
 		WorkspaceGet:           workspacetools.Get(ws),

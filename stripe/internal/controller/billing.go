@@ -350,7 +350,7 @@ func (c *controller) forgetOrder(ctx context.Context, organizationID int64, made
 func (c *controller) endFormerAdmins(ctx context.Context) error {
 	pages, err := c.Repository.ListConsentsOfNoAdmin(ctx, c.Now().Add(-open))
 	for _, page := range pages {
-		err = errors.Join(err, c.Service.EndCheckout(ctx, page.CheckoutID))
+		err = errors.Join(err, guard("closing a payment page", func() error { return c.Service.EndCheckout(ctx, page.CheckoutID) }))
 	}
 	return err
 }
@@ -582,7 +582,7 @@ func (c *controller) endGone(ctx context.Context) error {
 			zlog.Warn().Int64("organization_id", s.OrganizationID).Msg("[stripe] a deleted account has a customer in another Stripe account: what it bought there must be cancelled there")
 			continue
 		}
-		if err := c.end(ctx, s); err != nil {
+		if err := guard("ending what a deleted account bought", func() error { return c.end(ctx, s) }); err != nil {
 			c.tried = s.OrganizationID
 			failed = append(failed, fmt.Errorf("organization %d: %w", s.OrganizationID, err))
 			if len(failed) > 1 {

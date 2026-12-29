@@ -242,6 +242,27 @@ func TestDeletions(t *testing.T) {
 				t.Errorf("missed is not %v: %+v", c.missed, got)
 			}
 		}
+		// Nobody is told anew that all is there once an account is emptied, which
+		// is forgotten with the end that it was emptied for.
+		must(t, db.Exec("UPDATE addon_stripe_subscriptions SET canceled_told = 3, canceled_deletes_at = ?, canceled_due_at = NULL, canceled_notice_at = 5, canceled_ended_at = ?, canceled_emptied_at = ? WHERE organization_id = 2", before, before, before).Error)
+		must(t, r.SaveCanceledMissed(ctx, now, true))
+		row, err := r.GetByOrganization(ctx, 2)
+		if must(t, err); row.CanceledTold != model.CanceledWarned || row.CanceledNoticeAt != 5 {
+			t.Errorf("warned anew: %+v", row)
+		}
+		for _, c := range []struct {
+			end  *time.Time
+			kept bool
+		}{{&before, true}, {&now, false}} {
+			is := row
+			is.CanceledEndedAt = c.end
+			if mine, err := r.ClaimCanceled(ctx, row, is); !mine || err != nil {
+				t.Errorf("claimed: %v, %v", mine, err)
+			}
+			if got, _ := r.GetByOrganization(ctx, 2); (got.CanceledEmptiedAt != nil) != c.kept {
+				t.Errorf("of the end at %v: emptied at %v", c.end, got.CanceledEmptiedAt)
+			}
+		}
 		must(t, db.Exec("UPDATE addon_stripe_subscriptions SET canceled_told = 2, canceled_deletes_at = NULL, canceled_due_at = NULL, canceled_notice_at = ? WHERE organization_id = 2", now.Unix()).Error)
 		must(t, r.SaveDeletedAgain(ctx, now))
 		stand(1, model.CanceledToldEnd, false, false)

@@ -53,6 +53,7 @@ func (b *broken) SaveFreeUntoldDue(ctx context.Context, now, after time.Time) er
 	if err := b.fail("SaveFreeUntoldDue"); err != nil {
 		return err
 	}
+	b.anew = after
 	return b.Repository.SaveFreeUntoldDue(ctx, now, after)
 }
 
@@ -474,17 +475,20 @@ func TestFreeWithASilentMailServer(t *testing.T) {
 		t.Errorf("five minutes later: %v", got)
 	}
 	hangs.Delete(int64(20))
-	if got := w.after(t, 8*day+later+soon); !slices.Equal(got, []string{"20"}) {
+	if got := w.after(t, 8*day+later+soon); got != nil {
+		t.Errorf("what hung may have gone, and went again after an hour: %v", got)
+	}
+	if got := w.after(t, 9*day+later); !slices.Equal(got, []string{"20"}) {
 		t.Errorf("one address hangs: %v", got)
 	}
 	// So it is with two admins of one organization.
 	w.member(t, 1, 15, 1)
-	if got := w.after(t, 9*day); !slices.Equal(got, []string{"15"}) {
+	if got := w.after(t, 10*day+2*later); !slices.Equal(got, []string{"15"}) {
 		t.Errorf("the other admin: %v", got)
 	}
 	// A server that stops does not wait for it either.
 	w.end(t, entity.EndFree{EndsAt: now.Add(40 * day), OrganizationID: 1})
-	w.mailTime, w.Grace, w.at = time.Hour, 20*time.Millisecond, now.Add(9*day)
+	w.mailTime, w.Grace, w.at = time.Hour, 20*time.Millisecond, now.Add(11*day)
 	stopping, stop := context.WithCancel(ctx)
 	w.Email = func(context.Context, int64, string, string) error { stop(); <-forever; return nil }
 	if err := w.seeToFree(stopping); !errors.Is(err, context.Canceled) && err != nil {

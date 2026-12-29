@@ -69,6 +69,10 @@ type broken struct {
 	between func()
 	// telling is what happens right before an organization is told of anything.
 	telling func()
+	// anew is from when on a claim of the end of Free was taken for none.
+	anew time.Time
+	// reading is what happens right before the row of an organization is read.
+	reading func()
 	// asking is what happens once, right before a person's trial is looked for.
 	asking func()
 }
@@ -393,6 +397,9 @@ func (b *broken) Create(ctx context.Context, rows []model.Subscription) (int, er
 }
 
 func (b *broken) GetByOrganization(ctx context.Context, id int64) (model.Subscription, error) {
+	if b.reading != nil {
+		b.reading()
+	}
 	if err := b.fail("GetByOrganization"); err != nil {
 		return model.Subscription{}, err
 	}

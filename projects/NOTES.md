@@ -92,7 +92,8 @@ them, which a member's task works on.
   one whose project or owner goes meanwhile is deleted when it next fires,
   since no later delete can find it.
 - **The links a task's messages hold are copied onto its issue after the
-  message commits**, best effort: a failure is logged, never returned. A
+  message commits**: a failure is never returned, and the copy is tried again
+  in the background for 10 minutes (`internal/again`), then logged. A
   removed link keeps its row, so the next mention does nothing.
   `linkclass` mirrors `classifyLink` in AgentRQ's
   `frontend/src/composables/useTaskLinks.js`; both are tested against

@@ -367,6 +367,43 @@ func TestFreezeLeavesATeamWithOthers(t *testing.T) {
 	})
 }
 
+// Of the last two members closed at once, on two servers, one stays: a team
+// with nobody in it could be opened and deleted by no one.
+func TestFreezeOfTheLastTwoAtOnce(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
+		if db.Name() != "postgres" {
+			t.Skip("SQLite has one writer at a time")
+		}
+		seedAccounts(t, db)
+		for i, id := range []int64{tsAlice, tsBob} {
+			if err := errors.Join(db.Where("user_id = ?", id).Delete(&teammodel.TeamMember{}).Error, db.Create(&teammodel.TeamMember{ID: int64(50 + i), TeamID: 1, UserID: id}).Error); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := db.Where("team_id = 1 AND user_id NOT IN ?", []int64{tsAlice, tsBob}).Delete(&teammodel.TeamMember{}).Error; err != nil {
+			t.Fatal(err)
+		}
+		first := db.Begin()
+		defer first.Rollback()
+		if err := New(nil, noTeamHooks).Freeze(first, tsAlice, teamT0); err != nil {
+			t.Fatal(err)
+		}
+		second := make(chan error, 1)
+		go func() { second <- freeze(db, noTeamHooks, tsBob) }()
+		select {
+		case err := <-second:
+			t.Fatalf("it did not wait: %v", err)
+		case <-time.After(500 * time.Millisecond):
+		}
+		if err := errors.Join(first.Commit().Error, <-second); err != nil {
+			t.Fatal(err)
+		}
+		if n := countTeamRows(db, &teammodel.TeamMember{}, "team_id = 1"); n != 1 {
+			t.Errorf("%d are in the team", n)
+		}
+	})
+}
+
 // A team it is alone in stays, for when it is opened again, with nobody
 // invited into it.
 func TestFreezeKeepsATeamItIsAloneIn(t *testing.T) {

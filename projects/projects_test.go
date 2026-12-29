@@ -448,7 +448,7 @@ func TestBuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if parts.Routes == nil || parts.Start == nil || parts.Messages == nil || parts.Triggers == nil ||
+	if parts.Routes == nil || parts.Start == nil || parts.Stop == nil || parts.Messages == nil || parts.Triggers == nil ||
 		len(parts.WorkspaceTools) != 2 || len(parts.SupervisorTools) != 2 || parts.SupervisorInstructions == "" || parts.WorkspaceGet.Text == nil {
 		t.Fatalf("parts = %+v", parts)
 	}

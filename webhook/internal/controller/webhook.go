@@ -152,6 +152,13 @@ type controller struct {
 	lanesMu sync.Mutex
 	lanes   map[int64]*lane
 	sends   chan struct{}
+	// lines are the events not yet queued, by their workspace, each in the
+	// order they came: room has a slot for each of them, and dispatching one
+	// for each being worked on.
+	linesMu     sync.Mutex
+	lines       map[int64][]waiting
+	room        chan struct{}
+	dispatching chan struct{}
 	// sleep waits for d or ctx; tests replace it.
 	sleep func(ctx context.Context, d time.Duration) bool
 	wg    sync.WaitGroup
@@ -174,6 +181,7 @@ func New(p Params) Controller {
 		limiter: limiter, checks: hourly{m: map[int64]window{}},
 		held: newHeld(p.Held), lanes: map[int64]*lane{}, sends: make(chan struct{}, maxSends),
 		slot: p.Slot, openQueue: p.OpenQueue,
+		lines: map[int64][]waiting{}, room: make(chan struct{}, maxWaiting), dispatching: make(chan struct{}, dispatchers),
 	}
 	c.cache = newHookCache(cacheTTL, now, c.loadHooks)
 	for i := range c.wake {
