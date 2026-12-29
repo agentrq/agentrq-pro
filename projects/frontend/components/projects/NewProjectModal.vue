@@ -76,10 +76,10 @@
           </PropertyMenu>
         </div>
         <FormField label="Start date" optional>
-          <template #default="f"><input :id="f.id" v-model="startDate" type="date" data-test="project-start" :class="fieldClass(false)" /></template>
+          <template #default="f"><input :id="f.id" v-model="startDate" v-closes-on-pick type="date" data-test="project-start" :class="fieldClass(false)" /></template>
         </FormField>
         <FormField label="Target date" optional :error="dateError">
-          <template #default="f"><input :id="f.id" v-model="targetDate" type="date" data-test="project-target" :min="startDate || undefined" :class="fieldClass(f.invalid)" /></template>
+          <template #default="f"><input :id="f.id" v-model="targetDate" v-closes-on-pick type="date" data-test="project-target" :min="startDate || undefined" :class="fieldClass(f.invalid)" /></template>
         </FormField>
       </div>
 
@@ -110,6 +110,7 @@ import { HELP, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON, fieldClass } from '../..
 import { PRIORITIES, PROJECT_ICONS, PROJECT_STATUSES } from '../../utils/projects';
 import { KEY_PATTERN, capReached, limitOf, projectProblem, suggestKey, typedKey } from '../../composables/useProjects';
 import { issueKeyKeeper, issueKeyOf, loadIssueKey } from '../../composables/useIssueKey';
+import { vClosesOnPick } from '../../utils/datePicker';
 
 const props = defineProps({
   show: Boolean,

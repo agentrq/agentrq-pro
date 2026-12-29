@@ -128,6 +128,23 @@ const pickKind = async (test) => {
   input.dispatchEvent(new Event('change'));
   await flush();
 };
+// A day picked in the browser's calendar: the field leaves, which closes
+// Safari's, and comes back with the day.
+const picksAndCloses = async (test, value) => {
+  const vendor = vi.spyOn(navigator, 'vendor', 'get').mockReturnValue('Apple Computer, Inc.');
+  const field = $(`[data-test=${test}]`);
+  const left = vi.fn();
+  field.addEventListener('blur', left);
+  field.focus();
+  field.value = value;
+  field.dispatchEvent(new Event('input'));
+  field.dispatchEvent(new Event('change'));
+  await flush();
+  expect(left).toHaveBeenCalledTimes(1);
+  expect(document.activeElement).toBe(field);
+  expect(field.value).toBe(value);
+  vendor.mockRestore();
+};
 // Opens a PropertyMenu and picks the option labeled `label`.
 const pickOption = async (test, label) => {
   $(`[data-test=${test}]`).click();
@@ -543,6 +560,11 @@ describe('MilestoneModal', () => {
     expect(emitted.saved).toEqual([{ id: 'm2', name: 'Beta' }]);
   });
 
+  it('closes the target day\'s calendar once a day is picked', async () => {
+    await mount(MilestoneModal, props({ milestone }));
+    await picksAndCloses('milestone-target', '2027-03-01');
+  });
+
   it('changes one with the version it read', async () => {
     api.updateMilestone.mockResolvedValue({ id: 'm1', version: 3 });
     const { emitted } = await mount(MilestoneModal, props({ milestone }));
@@ -720,6 +742,12 @@ describe('NewProjectModal', () => {
     expect(text($('[data-test=project-status] [data-test=property-value]'))).toBe('Ongoing');
     expect(text($('[data-test=project-priority] [data-test=property-value]'))).toBe('Urgent');
     expect(text($('[data-test=project-lead] [data-test=property-value]'))).toBe('bob@x.io');
+  });
+
+  it('closes a date\'s calendar once a day is picked', async () => {
+    await mount(NewProjectModal, props({ me: 'u9' }));
+    await picksAndCloses('project-start', '2027-02-01');
+    await picksAndCloses('project-target', '2027-03-01');
   });
 
   it('a team with a key sends none, and its picks of status, priority, lead and dates', async () => {
