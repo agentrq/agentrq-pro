@@ -9,13 +9,15 @@ import (
 	"errors"
 	"reflect"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/mustafaturan/monoflake"
+	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
 
-	"github.com/agentrq/agentrq-pro/internal/logtest"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectevent"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -283,14 +285,30 @@ func TestAFailedReadIsMadeAgain(t *testing.T) {
 	}
 }
 
+// logged passes on each line logged.
+type logged chan string
+
+func (l logged) Write(b []byte) (int, error) {
+	l <- string(b)
+	return len(b), nil
+}
+
 // A read that never works is given up, with nobody told.
 func TestAReadThatNeverWorksIsGivenUp(t *testing.T) {
-	log := logtest.Of(t, "were not told")
+	old := zlog.Logger
+	t.Cleanup(func() { zlog.Logger = old })
+	lines := make(logged, 9)
+	zlog.Logger = zerolog.New(lines)
 	h := &host{}
 	New(&repo{membersErr: errBoom}, untilRead(h, func() {})).PartsDropped(context.Background(), 1)
-	for deadline := time.Now().Add(5 * time.Second); log.Next() == ""; time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("nothing is logged")
+	for _, want := range []string{"it is read again", "were not told"} {
+		select {
+		case got := <-lines:
+			if !strings.Contains(got, want) {
+				t.Errorf("logged %s, want %q", got, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%q is not logged", want)
 		}
 	}
 	if got := h.took(); len(got) != 0 {
