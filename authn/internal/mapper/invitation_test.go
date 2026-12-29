@@ -6,14 +6,10 @@ package mapper
 
 import (
 	"encoding/json"
-	"slices"
 	"testing"
-	"time"
 
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
-	"github.com/agentrq/agentrq-pro/authn/internal/view"
-	"github.com/agentrq/agentrq/backend/addon"
 )
 
 func TestInvitations(t *testing.T) {
@@ -80,22 +76,5 @@ func TestOffers(t *testing.T) {
 	}
 	if body, _ := json.Marshal(InvitedListToView(nil)); string(body) != `{"invitations":[]}` {
 		t.Errorf("none: %s", body)
-	}
-}
-
-func TestRemoveRequestToConnections(t *testing.T) {
-	since := time.Date(2026, 1, 2, 3, 4, 5, 123456789, time.UTC)
-	got, ok := RemoveRequestToConnections(view.RemoveRequest{RenewMachines: []view.ShownMachine{{ID: "00000000005", ConnectedSince: since}, {ID: "00000000006"}}})
-	if !ok || !slices.Equal(got, []addon.Connection{{MachineID: 5, Since: since}, {MachineID: 6}}) {
-		t.Errorf("%v, %v", got, ok)
-	}
-	if got, ok := RemoveRequestToConnections(view.RemoveRequest{}); !ok || len(got) != 0 {
-		t.Errorf("none named: %v, %v", got, ok)
-	}
-	// An id is as the server lists it.
-	for _, id := range []string{"", "old-mac", "00000000005!", "5", "00000000000"} {
-		if got, ok := RemoveRequestToConnections(view.RemoveRequest{RenewMachines: []view.ShownMachine{{ID: "00000000005"}, {ID: id}}}); ok || got != nil {
-			t.Errorf("%q: %v, %v", id, got, ok)
-		}
 	}
 }

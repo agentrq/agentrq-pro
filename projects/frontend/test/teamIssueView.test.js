@@ -102,7 +102,7 @@ import * as api from '../api';
 import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts';
 import TeamIssueView from '../views/TeamIssueView.vue';
 
-// The server marks the account worked on: `me` is that row, whoever is signed in.
+// The server marks your own row: `me` is that row, not the signed-in id.
 const alice = { userId: 'u1', name: 'Alice', picture: 'https://x/a.png', you: true };
 const bob = { userId: 'u2', name: 'Bob' };
 const BANNER = 'Changed by someone else: reload to see it';

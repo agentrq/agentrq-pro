@@ -74,9 +74,6 @@ func TestCreateRefusesWhatCannotBeSent(t *testing.T) {
 		{entity.WebhookRequest{URL: ptr("https://x.io/" + strings.Repeat("a", maxURLLength)), Events: &events}, "1 to"},
 		{entity.WebhookRequest{URL: ptr("://nope"), Events: &events}, "not a valid URL"},
 		{entity.WebhookRequest{URL: ptr("https:///path"), Events: &events}, "not a valid URL"},
-		{entity.WebhookRequest{URL: ptr("https://….x.io/…"), Events: &events}, "shortened"},
-		{entity.WebhookRequest{URL: ptr("https://....x.io/..."), Events: &events}, "shortened"},
-		{entity.WebhookRequest{URL: ptr("https://x.io/..."), Events: &events}, "shortened"},
 		{entity.WebhookRequest{URL: ptr("https://u:p@x.io"), Events: &events}, "user name"},
 		{entity.WebhookRequest{URL: ptr("https://x.io/#frag"), Events: &events}, "fragment"},
 		{entity.WebhookRequest{URL: ptr("http://x.io"), Events: &events}, "https://"},
@@ -171,24 +168,6 @@ func TestUpdateChangesWhatItSets(t *testing.T) {
 	}
 	if f.host.counted(ActionUpdate) == 0 {
 		t.Errorf("counted %v", f.host.counts)
-	}
-}
-
-// A webhook that is off is not checked again, so nothing else would refuse
-// the URL it was shown as, sent back.
-func TestAShortenedURLSentBackDoesNotReplaceTheURL(t *testing.T) {
-	f, ctx := setup(t), context.Background()
-	const whole = "https://s3cret.hooks.example.com/s3cret"
-	w := f.create(t, whole, "*")
-	if _, err := f.c.Update(ctx, owner, wsID, w.ID, entity.WebhookRequest{Enabled: ptr(false)}); err != nil {
-		t.Fatal(err)
-	}
-	for _, shown := range []string{"https://….example.com/…", "https://....example.com/...", "https://....example.com/…"} {
-		_, err := f.c.Update(ctx, owner, wsID, w.ID, entity.WebhookRequest{URL: ptr(shown)})
-		wantWebhookError(t, err, "shortened")
-	}
-	if got := f.webhook(t, w.ID).URL; got != whole {
-		t.Errorf("URL = %q", got)
 	}
 }
 

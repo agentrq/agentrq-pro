@@ -37,7 +37,7 @@ type Invitees interface {
 	ReadAs(ctx context.Context, personID int64, token string) (entity.Invited, bool, error)
 	// InvitedTo are the open invitations to a person, the oldest first.
 	InvitedTo(ctx context.Context, personID int64) ([]entity.Invited, error)
-	// Accept is a person's yes, and answers the account they work on with it.
+	// Accept is a person's yes, and answers their account in the organization.
 	// Decline is their no, which ends the invitation. ErrNoInvitation when it
 	// is not to them, or not open; ErrFull and ErrSeatsChange for a yes that
 	// has to wait for a seat.
@@ -165,36 +165,40 @@ func (m *members) Accept(ctx context.Context, personID, id int64) (int64, error)
 	if err != nil {
 		return 0, err
 	}
-	in, err := m.accept(ctx, personID, o)
-	if err == nil && !in {
+	account, err := m.accept(ctx, personID, o)
+	if err == nil && account == 0 {
 		err = ErrNoInvitation
+	}
+	return account, err
+}
+
+// accept has a person be in the organization of the invitation o, which is to
+// them, and answers their account there: 0 when it was taken back meanwhile.
+func (m *members) accept(ctx context.Context, personID int64, o model.Offer) (int64, error) {
+	i := o.Invitation
+	account, again, err := join(ctx, m.Repository, o.AccountID, i.ID, model.Member{ID: m.NextID(), CreatedAt: time.Now().UTC(), OrganizationID: i.OrganizationID, UserID: personID, Role: i.Role})
+	if errors.Is(err, ErrBusy) {
+		zlog.Warn().Err(err).Int64("organization_id", i.OrganizationID).Msg("[authn] a person could not join, as others held the organization")
+		return 0, ErrNotNow
 	}
 	if err != nil {
 		return 0, err
 	}
-	return o.AccountID, nil
-}
-
-// accept has a person be in the organization of the invitation o, which is to
-// them, and is whether they are: not when it was taken back meanwhile.
-func (m *members) accept(ctx context.Context, personID int64, o model.Offer) (bool, error) {
-	i := o.Invitation
-	joined, err := join(ctx, m.Repository, o.AccountID, i.ID, model.Member{ID: m.NextID(), CreatedAt: time.Now().UTC(), OrganizationID: i.OrganizationID, UserID: personID, Role: i.Role})
-	if errors.Is(err, ErrBusy) {
-		zlog.Warn().Err(err).Int64("organization_id", i.OrganizationID).Msg("[authn] a person could not join, as others held the organization")
-		return false, ErrNotNow
-	}
-	if err != nil {
-		return false, err
-	}
-	if !joined {
+	if account == 0 {
 		// They may have been in already.
-		return m.Repository.HasMember(ctx, personID, o.AccountID)
+		member, err := m.Repository.GetMember(ctx, i.OrganizationID, personID)
+		if errors.Is(err, repository.ErrNotFound) {
+			return 0, nil
+		}
+		return member.ID, err
+	}
+	if again {
+		m.closedChanged(ctx)
 	}
 	m.Count(ctx, addon.Count{Action: ActionInvitationAccept, UserID: personID, Actor: "human"})
 	line(ctx, AuditInvitationAccept, i.OrganizationID).Str("user_id", monoflake.ID(personID).String()).
 		Str("invitation_id", monoflake.ID(i.ID).String()).Msg("an invited person joined an organization")
-	return true, nil
+	return account, nil
 }
 
 func (m *members) Decline(ctx context.Context, personID, id int64) error {
@@ -248,12 +252,9 @@ func (m *members) AcceptSigningIn(ctx context.Context, userID int64, email strin
 		if o.Invitation.Email != entity.FoldEmail(email) {
 			continue
 		}
-		in, err := m.accept(ctx, userID, o)
-		if err != nil {
-			return 0, err
-		}
-		if in {
-			return o.AccountID, nil
+		account, err := m.accept(ctx, userID, o)
+		if err != nil || account != 0 {
+			return account, err
 		}
 	}
 	return 0, ErrGone

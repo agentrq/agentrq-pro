@@ -29,7 +29,8 @@ type person struct {
 	email  string
 	id     int64
 	cookie string
-	// page is the account the person's page is loaded for, when not their own.
+	// page is the account the person's page is loaded for, when not their own,
+	// and id is then that account's.
 	page string
 }
 
@@ -290,17 +291,21 @@ func (s *site) make(p *person, tag string) things {
 	of["$milestone"] = m.pick(ms, "version")
 	of["$issue"] = m.pick(m.call("GET", is, ""), "issue.version")
 
-	// The organization: somebody in it, somebody asked into it, and somebody
-	// else's that asks p in.
+	// The organization, of whoever is on their own page: somebody in it and
+	// somebody asked into it. An account somebody has in another's is no
+	// founder's.
 	name, at, _ := strings.Cut(p.email, "@")
-	colleague := s.signIn(n + "_colleague@" + at)
-	s.enter(p, colleague)
-	of["member"] = b62(colleague.id)
 	// Only so many invitations are open at once, and sent in a day: all but
 	// the latest go, and the count of the day starts again.
 	must(s.t, s.DB().Exec("UPDATE addon_authn_organizations SET sends = 0").Error)
 	must(s.t, s.DB().Exec(`DELETE FROM addon_authn_invitations WHERE id NOT IN (SELECT id FROM addon_authn_invitations ORDER BY id DESC LIMIT 4)`).Error)
-	of["orgInvitation"] = m.invite(p, n+"-org@"+at)
+	if p.page == "" {
+		colleague := s.signIn(n + "_colleague@" + at)
+		s.enter(p, colleague)
+		of["member"] = b62(colleague.id)
+		of["orgInvitation"] = m.invite(p, n+"-org@"+at)
+	}
+	// And somebody else's that asks p in.
 	host := s.signIn(n + "_" + name + "_host@" + at)
 	of["myInvitation"] = m.invite(host, p.email)
 	of["myTeamInvitation"] = s.teamInvitation(host, p.email, n+" host team")
@@ -317,6 +322,11 @@ func (s *site) teammate(p *person) *person {
 	s.t.Helper()
 	if s.mates[p.id] == nil {
 		name, at, _ := strings.Cut(p.email, "@")
+		// A person has another teammate in the account they have in an
+		// organization than in their own.
+		if p.page != "" {
+			name += "_there"
+		}
 		s.mates[p.id] = s.signIn(name + "_mate@" + at)
 	}
 	return s.mates[p.id]
@@ -385,6 +395,31 @@ func (s *site) enter(by, who *person) {
 	if got := s.send(who, request{method: http.MethodPost, path: "/api/v1/organization-invitations/" + id + "/accept"}); got.status != http.StatusOK {
 		s.t.Errorf("%s does not join: %d %s", who.email, got.status, got.body)
 	}
+}
+
+// member is who as a member of founder's organization: their browser turned
+// to their account there, and the same person's on their own account.
+func (s *site) member(founder *person) (working, own *person) {
+	s.t.Helper()
+	own = s.signIn(memberTag + "@example.net")
+	s.enter(founder, own)
+	return s.inOrganizationOf(own, founder), own
+}
+
+// inOrganizationOf is who, in the browser turned to their account in the
+// organization founder made.
+func (s *site) inOrganizationOf(who, founder *person) *person {
+	s.t.Helper()
+	var id int64
+	must(s.t, s.DB().Table("addon_authn_members AS m").
+		Joins("JOIN addon_authn_members AS f ON f.organization_id = m.organization_id AND f.id = ?", founder.id).
+		Where("m.user_id = ?", who.id).Pluck("m.id", &id).Error)
+	if id == 0 || id == who.id {
+		s.t.Fatalf("%s has no account in the organization of %s", who.email, founder.email)
+	}
+	p := s.workingOn(who, id)
+	p.id = id
+	return p
 }
 
 // workingOn is p's browser, turned to account's things.

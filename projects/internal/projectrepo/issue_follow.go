@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/agentrq/agentrq-pro/internal/byperson"
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
 	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
@@ -193,7 +192,7 @@ func setIssueStatus(set map[string]any, iss projectmodel.Issue, to projectmodel.
 // writeIssueActivity adds a row to the issue's history.
 func writeIssueActivity(tx *gorm.DB, iss projectmodel.Issue, who issueActor, action projectmodel.IssueAction, from, to int64) error {
 	return tx.Create(&projectmodel.IssueActivity{
-		TeamID: iss.TeamID, IssueID: iss.ID, ActorUserID: who.UserID, ByUserID: byperson.Of(tx.Statement.Context), ByWorkspaceID: who.WorkspaceID, AgentID: who.AgentID,
+		TeamID: iss.TeamID, IssueID: iss.ID, ActorUserID: who.UserID, ByWorkspaceID: who.WorkspaceID, AgentID: who.AgentID,
 		Action: action, FromValue: from, ToValue: to, CreatedAt: who.At,
 	}).Error
 }

@@ -203,6 +203,7 @@ func (s *store) fail(op string, nth int) (stop func()) {
 		"row":    func() error { return c.Row().Before("gorm:row").Register(name, f) },
 		"update": func() error { return c.Update().Before("gorm:update").Register(name, f) },
 		"delete": func() error { return c.Delete().Before("gorm:delete").Register(name, f) },
+		"raw":    func() error { return c.Raw().Before("gorm:raw").Register(name, f) },
 	}[op]())
 	return func() { on = false }
 }
@@ -275,8 +276,9 @@ func TestOrganization(t *testing.T) {
 	})
 }
 
-// Who may work on an account is who is in its organization now, on every
-// instance at once, and a read that failed is no answer.
+// A person works on the accounts of their own memberships and nobody else's,
+// as the database has them now, on every instance at once. A read that failed
+// is no answer.
 func TestWhereAPersonWorks(t *testing.T) {
 	onEach(t, func(t *testing.T, s *store) {
 		p, q, r := personal(7), personal(8), personal(9)
@@ -302,39 +304,22 @@ func TestWhereAPersonWorks(t *testing.T) {
 				}
 			}
 		}
-		admin := func(user, account int64, want bool) {
-			t.Helper()
-			if got, err := s.HasAdmin(ctx, user, account); got != want || err != nil {
-				t.Errorf("%d is an admin on %d: %v, %v", user, account, got, err)
-			}
-		}
-		admin(8, 7, false)
-		admin(8, 9, true)
-		admin(8, 8, true)
-		admin(9, 7, false)
-		may(8, 7, true)
-		may(8, 9, true)
+		may(7, 7, true)
 		may(8, 8, true)
+		may(8, 3, true)
+		may(8, 4, true)
+		may(8, 7, false) // the founder's account is the founder's alone
+		may(8, 9, false)
 		may(7, 8, false)
-		may(9, 7, false)
+		may(7, 3, false) // and a member's is the member's
 		may(8, 5, false) // no such account
 		may(5, 7, false)
-		may(8, 3, false) // a membership's own id is no account
-		shared := func(account int64, want bool) {
-			t.Helper()
-			for _, on := range []*store{s, other} {
-				if got, err := on.HasOthers(ctx, account); got != want || err != nil {
-					t.Errorf("others in %d's: %v, %v", account, got, err)
-				}
-			}
-		}
-		shared(7, true)
-		shared(9, true)
-		shared(8, false) // 8 works on others, nobody on theirs
-		shared(5, false) // no organization
-		shared(3, false) // a membership's own id is no account
 		joined, err := s.ListJoined(ctx, 8)
-		want := []model.Joined{{AccountID: 8, Name: "Personal", Role: model.RoleAdmin}, {AccountID: 9, Name: "Personal", Role: model.RoleAdmin}, {AccountID: 7, Name: "Acme", Role: model.RoleMember}}
+		want := []model.Joined{
+			{AccountID: 8, OwnerID: 8, Name: "Personal", Role: model.RoleAdmin},
+			{AccountID: 4, OwnerID: 9, Name: "Personal", Role: model.RoleAdmin},
+			{AccountID: 3, OwnerID: 7, Name: "Acme", Role: model.RoleMember},
+		}
 		if err != nil || !slices.Equal(joined, want) {
 			t.Errorf("8 works on %+v, %v, want %+v", joined, err, want)
 		}
@@ -342,22 +327,67 @@ func TestWhereAPersonWorks(t *testing.T) {
 			t.Errorf("nobody works on %+v, %v", joined, err)
 		}
 		s.must(s.db.Exec("DELETE FROM addon_authn_members WHERE id = 3").Error)
-		may(8, 7, false)
-		may(8, 9, true)
-		shared(7, false)
+		may(8, 3, false)
+		may(8, 4, true)
 		s.fail("query", 1)
 		s.fail("row", 1)
-		if got, err := s.HasMember(ctx, 8, 9); got || !errors.Is(err, errDown) {
-			t.Errorf("not read: %v, %v", got, err)
-		}
-		if got, err := s.HasAdmin(ctx, 8, 9); got || !errors.Is(err, errDown) {
-			t.Errorf("not read: %v, %v", got, err)
-		}
-		if got, err := s.HasOthers(ctx, 9); got || !errors.Is(err, errDown) {
+		if got, err := s.HasMember(ctx, 8, 4); got || !errors.Is(err, errDown) {
 			t.Errorf("not read: %v, %v", got, err)
 		}
 		if got, err := s.ListJoined(ctx, 8); len(got) != 0 || !errors.Is(err, errDown) {
 			t.Errorf("not read: %v, %v", got, err)
+		}
+	})
+}
+
+// Who is out leaves their account behind, one in each organization, until they
+// are in again.
+func TestFrozen(t *testing.T) {
+	onEach(t, func(t *testing.T, s *store) {
+		s.must(s.db.Create(&[]model.Member{
+			{ID: 7, OrganizationID: 70, UserID: 7, Role: model.RoleAdmin},
+			{ID: 90, OrganizationID: 70, UserID: 8, Role: model.RoleMember},
+			{ID: 91, OrganizationID: 80, UserID: 8, Role: model.RoleMember},
+		}).Error)
+		frozen := func(organization, user, want int64) {
+			t.Helper()
+			got, err := s.GetFrozen(ctx, organization, user)
+			if got != want || (want == 0) != errors.Is(err, ErrNotFound) || want != 0 && err != nil {
+				t.Errorf("%d left %d in %d, %v, want %d", user, got, organization, err, want)
+			}
+		}
+		listed := func(want ...int64) {
+			t.Helper()
+			if ids, err := s.ListFrozen(ctx); err != nil || !slices.Equal(ids, want) {
+				t.Errorf("frozen are %v, %v, want %v", ids, err, want)
+			}
+		}
+		listed()
+		frozen(70, 8, 0)
+		s.must(s.SaveFrozen(ctx, model.Frozen{ID: 92, CreatedAt: at, OrganizationID: 60, UserID: 8}))
+		s.must(s.FreezeMemberships(ctx, 8))
+		listed(90, 91, 92)
+		frozen(70, 8, 90)
+		frozen(80, 8, 91)
+		frozen(70, 7, 0)
+		s.must(s.DeleteFrozen(ctx, 90))
+		listed(91, 92)
+		frozen(70, 8, 0)
+
+		s.fail("query", 1)
+		s.fail("raw", 1)
+		s.fail("create", 1)
+		s.fail("delete", 1)
+		for name, step := range map[string]func() error{
+			"one not read": func() error { _, err := s.GetFrozen(ctx, 70, 8); return err },
+			"not listed":   func() error { _, err := s.ListFrozen(ctx); return err },
+			"not frozen":   func() error { return s.FreezeMemberships(ctx, 8) },
+			"not saved":    func() error { return s.SaveFrozen(ctx, model.Frozen{ID: 93}) },
+			"not let go":   func() error { return s.DeleteFrozen(ctx, 91) },
+		} {
+			if err := step(); !errors.Is(err, errDown) {
+				t.Errorf("%s: %v", name, err)
+			}
 		}
 	})
 }
@@ -431,9 +461,12 @@ func TestOrganizationAccounts(t *testing.T) {
 				t.Errorf("after the move, account %d is of %d, %v", account, person, err)
 			}
 		}
-		s.fail("update", 2)
-		if err := s.SaveMemberUser(ctx, 8, 9); !errors.Is(err, errDown) {
-			t.Errorf("frozen accounts not moved: %v", err)
+		for nth, what := range map[int]string{2: "frozen accounts", 1: "memberships"} {
+			stop := s.fail("update", nth)
+			if err := s.SaveMemberUser(ctx, 8, 9); !errors.Is(err, errDown) {
+				t.Errorf("%s not moved: %v", what, err)
+			}
+			stop()
 		}
 		s.fail("row", 1)
 		if _, _, err := AccountOf(s.db, 7); !errors.Is(err, errDown) {
@@ -458,51 +491,6 @@ func TestHoldPersonal(t *testing.T) {
 		s.must(s.db.Take(&after).Error)
 		if after != before {
 			t.Errorf("holding made %+v of %+v", after, before)
-		}
-	})
-}
-
-// The server hears who left and who came in the transaction, and its error
-// undoes that.
-func TestMembershipIsToldInTheTransaction(t *testing.T) {
-	t.Cleanup(func() { OnMembership(nil, nil) })
-	onEach(t, func(t *testing.T, s *store) {
-		left := addon.MemberLeft{AccountID: 7, PersonID: 8, Ask: []int64{5}}
-		OnMembership(nil, nil)
-		s.must(s.MemberLeft(ctx, left))
-		s.must(s.MemberAdded(ctx, 7, 8))
-		there := func(db *gorm.DB) (n int64) { s.must(Organizations(db).Count(&n).Error); return n }
-		var refuse error
-		var seen []string
-		OnMembership(func(tx *gorm.DB, left addon.MemberLeft) error {
-			seen = append(seen, fmt.Sprint("left ", left, there(tx)))
-			return refuse
-		}, func(tx *gorm.DB, accountID, personID int64) error {
-			seen = append(seen, fmt.Sprint("added ", accountID, personID, there(tx)))
-			return refuse
-		})
-		org := personal(7).Organization
-		for said, tell := range map[string]func(r Repository) error{
-			"left {7 8 [5] <nil>} 1": func(r Repository) error { return r.MemberLeft(ctx, left) },
-			"added 7 8 1":            func(r Repository) error { return r.MemberAdded(ctx, 7, 8) },
-		} {
-			change := func() error {
-				return s.Transaction(ctx, func(r Repository) error {
-					if err := r.CreateOrganization(ctx, org); err != nil {
-						return err
-					}
-					return tell(r)
-				})
-			}
-			seen, refuse = nil, errDown
-			if err := change(); !errors.Is(err, errDown) || there(s.db) != 0 {
-				t.Errorf("%s, refused: %v, %d there", said, err, there(s.db))
-			}
-			refuse = nil
-			if err := change(); err != nil || there(s.db) != 1 || !slices.Equal(seen, []string{said, said}) {
-				t.Errorf("%s: %v, %d there, seen %q", said, err, there(s.db), seen)
-			}
-			s.must(s.DeleteOrganization(ctx, org.ID))
 		}
 	})
 }

@@ -25,7 +25,6 @@ func TestEveryAccountColumnMoves(t *testing.T) {
 			"addon_projects_issues.assignee_user_id",
 			"addon_projects_issues.worker_user_id",
 			"addon_projects_issue_activities.actor_user_id",
-			"addon_projects_issue_activities.by_user_id",
 			"addon_projects_issue_links.added_by_user_id",
 			"addon_projects_issue_blockers.created_by_user_id",
 		},

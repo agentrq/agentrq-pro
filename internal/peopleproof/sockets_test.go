@@ -73,56 +73,55 @@ func (s *site) answered(p *person, r request) map[string]string {
 	return text
 }
 
-// A terminal a member watches, and an ACP connection their token opened, are
-// ended when they are removed. The founder's go on.
+// A removed member's machine, their terminal and the ACP connection their
+// token opened are ended. The founder's go on.
 func TestARemovedMembersSocketsAreEnded(t *testing.T) {
 	s := serve(t)
 	founder := s.signIn(founderTag + "@example.com")
-	member, _ := s.member(founder)
-	theirs := s.make(founder, founderTag)
+	member, own := s.member(founder)
 
-	// A machine of the organization's, connected, with a session on it.
-	code := s.answered(founder, request{method: http.MethodPost, path: "/api/v1/machines/codes"})["code"]
-	machine := s.answered(nil, request{method: http.MethodPost, path: "/api/v1/machines/enroll",
-		body: `{"code":"` + code + `","name":"walk","hostname":"walk","os":"linux","arch":"amd64","version":"99.0.0"}`})
-	status, daemon := s.dial("/api/v1/daemon/connect", map[string]string{"Authorization": "Bearer " + machine["machineToken"],
-		"X-AgentRQ-Machine-Id": machine["machineId"], "X-AgentRQ-User-Id": machine["userId"]})
-	isOpen(t, "the machine's socket", status, daemon)
-	m := &maker{s: s, p: founder, of: things{}, next: time.Now().UnixNano() / 1000}
-	session := m.id()
-	now := time.Now()
-	m.row("sessions", map[string]any{"id": session, "user_id": founder.id, "machine_id": num(machine["machineId"]), "workspace_id": num(theirs["workspace"]), "kind": "claude-code", "status": "running", "created_at": now, "updated_at": now})
+	// A machine of each one's, connected, with a session on it.
+	type held struct {
+		theirs            things
+		session           string
+		again             string
+		lent              map[string]string
+		daemon, term, acp <-chan struct{}
+	}
+	holding := func(p *person, tag string) held {
+		h := held{theirs: s.make(p, tag)}
+		code := s.answered(p, request{method: http.MethodPost, path: "/api/v1/machines/codes"})["code"]
+		machine := s.answered(nil, request{method: http.MethodPost, path: "/api/v1/machines/enroll",
+			body: `{"code":"` + code + `","name":"walk-` + tag + `","hostname":"walk","os":"linux","arch":"amd64","version":"99.0.0"}`})
+		status, daemon := s.dial("/api/v1/daemon/connect", map[string]string{"Authorization": "Bearer " + machine["machineToken"],
+			"X-AgentRQ-Machine-Id": machine["machineId"], "X-AgentRQ-User-Id": machine["userId"]})
+		isOpen(t, "the machine's socket", status, daemon)
+		h.daemon = daemon
+		m := &maker{s: s, p: p, of: things{}, next: time.Now().UnixNano() / 1000}
+		session := m.id()
+		now := time.Now()
+		m.row("sessions", map[string]any{"id": session, "user_id": p.id, "machine_id": num(machine["machineId"]), "workspace_id": num(h.theirs["workspace"]), "kind": "claude-code", "status": "running", "created_at": now, "updated_at": now})
 
-	terminal := func(p *person) (string, int, <-chan struct{}) {
 		path := "/api/v1/sessions/" + b62(session) + "/terminal"
-		ticket := s.answered(p, request{method: http.MethodPost, path: path + "/ticket"})["ticket"]
-		status, ended := s.dial(path+"?ticket="+ticket, nil)
-		return path + "?ticket=" + ticket, status, ended
-	}
-	acp := func(p *person) (map[string]string, int, <-chan struct{}) {
-		token := s.answered(p, request{method: http.MethodGet, path: "/api/v1/workspaces/" + theirs["workspace"] + "/token"})["token"]
-		header := map[string]string{"Authorization": "Bearer " + token, "Sec-WebSocket-Protocol": "agentrq.bridge.1"}
-		status, ended := s.dial("/api/acp/v1", header)
-		return header, status, ended
-	}
-	_, status, ownTerminal := terminal(founder)
-	isOpen(t, "the founder's terminal", status, ownTerminal)
-	again, status, lentTerminal := terminal(member)
-	isOpen(t, "the member's terminal", status, lentTerminal)
-	_, status, ownACP := acp(founder)
-	isOpen(t, "the founder's ACP connection", status, ownACP)
-	lent, status, lentACP := acp(member)
-	isOpen(t, "the member's ACP connection", status, lentACP)
+		h.again = path + "?ticket=" + s.answered(p, request{method: http.MethodPost, path: path + "/ticket"})["ticket"]
+		status, h.term = s.dial(h.again, nil)
+		isOpen(t, "the terminal", status, h.term)
 
-	if got := s.send(founder, request{method: http.MethodDelete, path: "/api/v1/organization/members/" + b62(member.id)}); got.status >= 300 {
-		t.Fatalf("the member is not removed: %d %s", got.status, got.body)
+		token := s.answered(p, request{method: http.MethodGet, path: "/api/v1/workspaces/" + h.theirs["workspace"] + "/token"})["token"]
+		h.lent = map[string]string{"Authorization": "Bearer " + token, "Sec-WebSocket-Protocol": "agentrq.bridge.1"}
+		status, h.acp = s.dial("/api/acp/v1", h.lent)
+		isOpen(t, "the ACP connection", status, h.acp)
+		return h
 	}
+	kept, lost := holding(founder, founderTag), holding(member, lentTag)
+
+	s.remove(founder, own)
 	// Waited for before anything else is asked: a request of the token's could
 	// end a connection by itself.
 	// Shorter than the server gives a silent connection, 60 seconds, after
 	// which an ACP connection ends whoever's it is.
 	deadline := time.Now().Add(30 * time.Second)
-	for name, ended := range map[string]<-chan struct{}{"the removed member's terminal": lentTerminal, "the removed member's ACP connection": lentACP} {
+	for name, ended := range map[string]<-chan struct{}{"machine": lost.daemon, "terminal": lost.term, "ACP connection": lost.acp} {
 		select {
 		case <-ended:
 		case <-time.After(time.Until(deadline)):
@@ -130,20 +129,20 @@ func TestARemovedMembersSocketsAreEnded(t *testing.T) {
 			select {
 			case <-ended:
 			default:
-				t.Errorf("%s has not ended", name)
+				t.Errorf("the removed member's %s has not ended", name)
 			}
 		}
 	}
-	if status, _ := s.dial(again, nil); status == http.StatusSwitchingProtocols {
+	if status, _ := s.dial(lost.again, nil); status == http.StatusSwitchingProtocols {
 		t.Error("the removed member's ticket opens a terminal")
 	}
-	if status, _ := s.dial("/api/acp/v1", lent); status == http.StatusSwitchingProtocols {
+	if status, _ := s.dial("/api/acp/v1", lost.lent); status == http.StatusSwitchingProtocols {
 		t.Error("the removed member's token opens an ACP connection")
 	}
-	for name, ended := range map[string]<-chan struct{}{"the founder's terminal": ownTerminal, "the founder's ACP connection": ownACP} {
+	for name, ended := range map[string]<-chan struct{}{"terminal": kept.term, "ACP connection": kept.acp} {
 		select {
 		case <-ended:
-			t.Errorf("%s has ended", name)
+			t.Errorf("the founder's %s has ended", name)
 		default:
 		}
 	}

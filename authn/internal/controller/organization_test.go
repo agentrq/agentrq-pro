@@ -106,14 +106,6 @@ func (f *fakeRepository) CreateOrganization(_ context.Context, o model.Organizat
 
 func (f *fakeRepository) TellNew(context.Context, int64) error { return nil }
 
-func (f *fakeRepository) MemberLeft(context.Context, addon.MemberLeft) error { return nil }
-
-func (f *fakeRepository) MemberAdded(context.Context, int64, int64) error { return nil }
-
-func (f *fakeRepository) HasAdmin(_ context.Context, userID, accountID int64) (bool, error) {
-	return userID == 7 && accountID == 9, f.list
-}
-
 func (f *fakeRepository) ListAccountsWithoutPersonal(context.Context) ([]int64, error) {
 	return []int64{8}, nil
 }
@@ -158,10 +150,6 @@ func (f *fakeRepository) ListMembers(_ context.Context, id int64) ([]model.Membe
 
 func (f *fakeRepository) HasMember(_ context.Context, userID, accountID int64) (bool, error) {
 	return userID == 7 && accountID == 8, f.list
-}
-
-func (f *fakeRepository) HasOthers(_ context.Context, accountID int64) (bool, error) {
-	return accountID == 8, f.list
 }
 
 func (f *fakeRepository) ListJoined(context.Context, int64) ([]model.Joined, error) {
@@ -272,7 +260,7 @@ func TestIDOfFails(t *testing.T) {
 func TestOf(t *testing.T) {
 	o, _ := orgsOn(&fakeRepository{}, nil, nil)
 	org, err := o.Of(context.Background(), 7)
-	want := []entity.Member{{Account: entity.Account{ID: 7, Name: "Ada"}, Role: entity.RoleAdmin}, {Account: entity.Account{ID: 5}, Role: entity.RoleMember}}
+	want := []entity.Member{{Account: entity.Account{ID: 7, Name: "Ada"}, Role: entity.RoleAdmin, Founder: true}, {Account: entity.Account{ID: 5}, Role: entity.RoleMember}}
 	for i := range org.Members {
 		org.Members[i].JoinedAt = time.Time{} // TestOrganizationToEntity
 	}
@@ -301,29 +289,8 @@ func TestWorksOn(t *testing.T) {
 			t.Errorf("on %d: %v, %v", account, may, err)
 		}
 	}
-	for account, want := range map[int64]bool{8: false, 9: true} {
-		if is, err := o.Admin(context.Background(), 7, account); is != want || err != nil {
-			t.Errorf("an admin on %d: %v, %v", account, is, err)
-		}
-	}
 	o, _ = orgsOn(&fakeRepository{list: errDown}, nil, nil)
 	if _, err := o.WorksOn(context.Background(), 7, 8); !errors.Is(err, errDown) {
-		t.Errorf("not read, it answers %v", err)
-	}
-	if _, err := o.Admin(context.Background(), 7, 9); !errors.Is(err, errDown) {
-		t.Errorf("not read, it answers %v", err)
-	}
-}
-
-func TestShared(t *testing.T) {
-	o, _ := orgsOn(&fakeRepository{}, nil, nil)
-	for account, want := range map[int64]bool{8: true, 9: false} {
-		if shared, err := o.Shared(context.Background(), account); shared != want || err != nil {
-			t.Errorf("%d: %v, %v", account, shared, err)
-		}
-	}
-	o, _ = orgsOn(&fakeRepository{list: errDown}, nil, nil)
-	if _, err := o.Shared(context.Background(), 8); !errors.Is(err, errDown) {
 		t.Errorf("not read, it answers %v", err)
 	}
 }
@@ -331,11 +298,12 @@ func TestShared(t *testing.T) {
 // Where a person can work: their own is there from the first, and one whose
 // account is gone is not.
 func TestWorkplaces(t *testing.T) {
-	joined := []model.Joined{{AccountID: 8, Name: "Personal", Role: model.RoleAdmin}, {AccountID: 7, Name: "Personal", Role: model.RoleMember}, {AccountID: 5, Name: "Personal", Role: model.RoleMember}}
+	// Their own, and their accounts in the organizations of 7 and of 5.
+	joined := []model.Joined{{AccountID: 8, OwnerID: 8, Name: "Personal", Role: model.RoleAdmin}, {AccountID: 90, OwnerID: 7, Name: "Personal", Role: model.RoleMember}, {AccountID: 50, OwnerID: 5, Name: "Personal", Role: model.RoleMember}}
 	f := &fakeRepository{joined: joined}
 	o, counted := orgsOn(f, nil, nil)
 	got, err := o.Workplaces(context.Background(), 8)
-	want := []entity.Workplace{{AccountID: 8, Name: "Personal", Role: entity.RoleAdmin}, {AccountID: 7, Name: "Ada", Role: entity.RoleMember}}
+	want := []entity.Workplace{{AccountID: 8, Name: "Personal", Role: entity.RoleAdmin}, {AccountID: 90, Name: "Ada", Role: entity.RoleMember}}
 	if err != nil || !slices.Equal(got, want) || len(*counted) != 1 {
 		t.Errorf("answered %+v, %v, counted %v, want %+v", got, err, *counted, want)
 	}

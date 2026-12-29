@@ -63,17 +63,15 @@
         <svg class="w-4 h-4 shrink-0 mt-px" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495ZM10 5a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 10 5Zm0 9a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z" clip-rule="evenodd" /></svg>
         <span>
           <strong>Turned off after failing for a day.</strong>
-          Every delivery failed<template v-if="webhook.failingSince"> from {{ when(webhook.failingSince) }}</template>, so AgentRQ stopped sending and emailed {{ elsewhere ? 'the account’s owner' : 'you' }}.
-          <template v-if="elsewhere">Only somebody working in their own account can turn it back on.</template>
-          <template v-else>Fix the endpoint, then turn it back on: that checks the endpoint again.</template>
-          The log below shows what it answered.
+          Every delivery failed<template v-if="webhook.failingSince"> from {{ when(webhook.failingSince) }}</template>, so AgentRQ stopped sending and emailed you.
+          Fix the endpoint, then turn it back on: that checks the endpoint again. The log below shows what it answered.
         </span>
       </div>
       <div v-else-if="state === 'failing'" data-test="webhook-failing-banner" :class="[BANNER, 'bg-amber-50 dark:bg-amber-500/10 border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-200']">
         <svg class="w-4 h-4 shrink-0 mt-px" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495ZM10 5a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 10 5Zm0 9a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z" clip-rule="evenodd" /></svg>
         <span>
           <strong>Failing since {{ when(webhook.failingSince) }}.</strong>
-          Deliveries are retried. If none succeeds within a day of then, the webhook is turned off and {{ elsewhere ? 'the account’s owner is' : 'you are' }} emailed.
+          Deliveries are retried. If none succeeds within a day of then, the webhook is turned off and you are emailed.
         </span>
       </div>
 
@@ -99,8 +97,7 @@
         <p :class="HELP">
           Check each delivery's <code class="font-mono">webhook-signature</code> with it.
           <template v-if="rotatedUntil"> The previous secret also signs every delivery until <span data-test="webhook-previous-expires" class="font-semibold text-gray-700 dark:text-zinc-200">{{ when(rotatedUntil) }}</span>.</template>
-          <template v-if="elsewhere"> Only somebody working in their own account can reveal it.</template>
-          <template v-else-if="readOnly"> Reveal it on the parent workspace's settings.</template>
+          <template v-if="readOnly"> Reveal it on the parent workspace's settings.</template>
         </p>
       </section>
 
@@ -111,7 +108,7 @@
         </div>
       </section>
 
-      <WebhookDeliveries ref="log" :workspace-id="workspaceId" :webhook-id="webhook.id" :read-only="readOnly" />
+      <WebhookDeliveries ref="log" :workspace-id="workspaceId" :webhook-id="webhook.id" />
 
       <DeleteModal :show="confirmDelete" title="Delete webhook" confirm-label="Delete"
                    :message="`Delete the webhook to ${webhook.url}? It stops being sent events at once, and its delivery log is deleted.`"
@@ -139,8 +136,6 @@ const props = defineProps({
   workspaceId: { type: String, required: true },
   webhookId: { type: String, required: true },
   readOnly: Boolean,
-  // Read only because the person works in another account than their own.
-  elsewhere: Boolean,
   // The secret the create answered, shown at once with a notice to copy it.
   freshSecret: { type: String, default: '' },
 })

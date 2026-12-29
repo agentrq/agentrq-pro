@@ -120,8 +120,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		Teams: teams, View: view, Skills: skills, Git: git,
 		// A member is an account here, as is the owner of what is shared with a
 		// team: the two are joined, and the server asks by a workspace's owner.
-		PersonID:     h.PersonID,
-		AccountID:    h.AccountID,
+		UserID:       h.AccountID,
 		Request:      h.Request,
 		Audit:        h.Audit,
 		AuditRefused: h.AuditRefused,

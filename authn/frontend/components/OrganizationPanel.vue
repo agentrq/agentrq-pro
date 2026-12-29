@@ -36,7 +36,7 @@
       </div>
 
       <PeopleSection :organization="organization" :invitations="invitations" :unread="unread" :me="user?.id"
-                     :account="user?.accountId || user?.id" :refresh="refresh" />
+                     :refresh="refresh" />
 
       <div v-if="organization.deletable" data-test="organization-deletion" class="p-6 border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-900/10 rounded-sm flex flex-col md:flex-row md:items-center justify-between gap-6 shadow-sm">
         <div class="flex-1 min-w-0">

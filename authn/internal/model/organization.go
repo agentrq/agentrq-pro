@@ -102,12 +102,12 @@ type Personal struct {
 }
 
 // Joined is a person's membership with the organization it is of: AccountID is
-// the account whose Personal organization that is, which what is made there
-// belongs to.
+// the account it has them work on, the membership's id, and OwnerID the person
+// whose organization it is.
 type Joined struct {
-	AccountID int64
-	Name      string
-	Role      Role
+	AccountID, OwnerID int64
+	Name               string
+	Role               Role
 }
 
 // Deleted is a deleted organization with the account it was of.

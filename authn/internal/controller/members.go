@@ -13,6 +13,7 @@ import (
 
 	"github.com/mustafaturan/monoflake"
 	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/authn/internal/mapper"
@@ -89,8 +90,9 @@ const (
 
 type (
 	// Members changes who is in an organization. Only its admins do, but for
-	// leaving. The founder, whose account it is, always stays an admin of it,
-	// so there is always one.
+	// leaving. The founder, whose organization it is, always stays an admin of
+	// it, so there is always one. Who is out leaves their account there behind,
+	// frozen: closed, and theirs again when they join once more.
 	Members interface {
 		Invitees
 		// Organization is the one by works on, with its people and places, as
@@ -111,14 +113,8 @@ type (
 		TakeBack(ctx context.Context, by entity.Acting, id int64) error
 		// SetRole gives a member a role.
 		SetRole(ctx context.Context, by entity.Acting, userID int64, role entity.Role) error
-		// Remove has a member work there no longer; by themselves, they leave.
-		// renew are the connections the one who removes was shown, which alone
-		// may renew; it says nothing of one who leaves.
-		Remove(ctx context.Context, by entity.Acting, userID int64, renew []addon.Connection) error
-		// Waiting is how much is paused when a member works there no longer:
-		// their schedules, and their agents' tasks not begun. An admin asks it
-		// of anybody, a member of themselves.
-		Waiting(ctx context.Context, by entity.Acting, userID int64) (int64, error)
+		// Remove has a member be in it no longer; by themselves, they leave.
+		Remove(ctx context.Context, by entity.Acting, userID int64) error
 		// ReservedEmails are the invited addresses, which hold a seat of the
 		// server's license.
 		ReservedEmails(ctx context.Context, now time.Time) ([]string, error)
@@ -135,17 +131,15 @@ type (
 		Origin string
 		// Mail is addon.Host's.
 		Mail func(ctx context.Context, to, subject, body string) error
-		// Leavers is told of whoever leaves.
-		Leavers *Leavers
+		// ClosedChanged is the server's ClosedAccountsChanged, which hears of
+		// an account frozen or thawed.
+		ClosedChanged func(ctx context.Context) error
 		// NextID, Count, Seats and UserByEmail are the server's, as addon.Host
 		// has them.
 		NextID      func() int64
 		Count       func(ctx context.Context, c addon.Count)
 		Seats       func(ctx context.Context) (addon.Seats, error)
 		UserByEmail func(ctx context.Context, email string) (addon.User, error)
-		// ToPause and Paused are its CountWorkToPause and CountPausedWork.
-		ToPause func(ctx context.Context, accountID, personID int64) (int64, error)
-		Paused  func(ctx context.Context, accountID int64) (int64, error)
 	}
 
 	members struct{ MembersParams }
@@ -175,8 +169,8 @@ func (m *members) change(ctx context.Context, by entity.Acting, steps func(tx re
 
 // admin is ErrNotAdmin unless the person is an admin of the organization.
 func admin(ctx context.Context, r repository.Repository, organizationID, personID int64) error {
-	role, err := r.GetRole(ctx, organizationID, personID)
-	if errors.Is(err, repository.ErrNotFound) || err == nil && mapper.RoleToEntity(role) != entity.RoleAdmin {
+	member, err := r.GetMember(ctx, organizationID, personID)
+	if errors.Is(err, repository.ErrNotFound) || err == nil && mapper.RoleToEntity(member.Role) != entity.RoleAdmin {
 		return ErrNotAdmin
 	}
 	return err
@@ -198,28 +192,7 @@ func (m *members) Organization(ctx context.Context, by entity.Acting) (entity.Or
 	if org.Places, err = m.places(ctx, org.ID, by.AccountID); err != nil {
 		return entity.Organization{}, err
 	}
-	if org.IsAdmin(by.PersonID) {
-		if org.PausedWork, err = m.Paused(ctx, by.AccountID); err != nil {
-			return entity.Organization{}, err
-		}
-	}
-	return org.NamedFor(by.PersonID, by.AccountID), nil
-}
-
-func (m *members) Waiting(ctx context.Context, by entity.Acting, userID int64) (int64, error) {
-	organizationID, err := m.Organizations.IDOf(ctx, by.AccountID)
-	if err != nil {
-		return 0, err
-	}
-	if userID != by.PersonID {
-		if err := admin(ctx, m.Repository, organizationID, by.PersonID); err != nil {
-			return 0, err
-		}
-	}
-	if _, err := roleOf(ctx, m.Repository, organizationID, userID); err != nil {
-		return 0, err
-	}
-	return m.ToPause(ctx, by.AccountID, userID)
+	return org.NamedFor(by.PersonID), nil
 }
 
 // places are how many are in the organization or invited to it, and how many
@@ -335,7 +308,7 @@ func invite(ctx context.Context, tx repository.Repository, by entity.Acting, inv
 	if org.Name == entity.PersonalName {
 		return ErrUnnamed
 	}
-	if _, err := tx.GetRole(ctx, inv.OrganizationID, invitee); err == nil {
+	if _, err := tx.GetMember(ctx, inv.OrganizationID, invitee); err == nil {
 		return ErrAlreadyIn
 	} else if !errors.Is(err, repository.ErrNotFound) {
 		return err
@@ -437,29 +410,37 @@ func (m *members) TakeBack(ctx context.Context, by entity.Acting, id int64) erro
 	return nil
 }
 
-// roleOf is a member's role in the transaction tx; ErrNoMember for nobody.
-func roleOf(ctx context.Context, tx repository.Repository, organizationID, userID int64) (entity.Role, error) {
-	role, err := tx.GetRole(ctx, organizationID, userID)
+// memberOf is a person's membership in the transaction tx; ErrNoMember for
+// nobody.
+func memberOf(ctx context.Context, tx repository.Repository, organizationID, userID int64) (model.Member, error) {
+	member, err := tx.GetMember(ctx, organizationID, userID)
 	if errors.Is(err, repository.ErrNotFound) {
-		return entity.RoleUnknown, ErrNoMember
+		return model.Member{}, ErrNoMember
 	}
-	return mapper.RoleToEntity(role), err
+	return member, err
 }
+
+// founder is whether the membership is that of whose organization it is.
+func founder(m model.Member) bool { return m.ID == m.UserID }
 
 func (m *members) SetRole(ctx context.Context, by entity.Acting, userID int64, role entity.Role) error {
 	if role == entity.RoleUnknown {
 		return ErrRole
 	}
 	var was entity.Role
-	organizationID, err := m.change(ctx, by, func(tx repository.Repository, organizationID int64) (err error) {
+	organizationID, err := m.change(ctx, by, func(tx repository.Repository, organizationID int64) error {
 		if err := admin(ctx, tx, organizationID, by.PersonID); err != nil {
 			return err
 		}
-		if userID == by.AccountID {
+		member, err := memberOf(ctx, tx, organizationID, userID)
+		if err != nil {
+			return err
+		}
+		if founder(member) {
 			return ErrFounder
 		}
-		if was, err = roleOf(ctx, tx, organizationID, userID); err != nil || was == role {
-			return err
+		if was = mapper.RoleToEntity(member.Role); was == role {
+			return nil
 		}
 		if err := tx.SaveRole(ctx, organizationID, userID, mapper.RoleToModel(role)); err != nil || role == entity.RoleAdmin {
 			return err
@@ -473,31 +454,25 @@ func (m *members) SetRole(ctx context.Context, by entity.Acting, userID int64, r
 	return nil
 }
 
-func (m *members) Remove(ctx context.Context, by entity.Acting, userID int64, renew []addon.Connection) error {
+func (m *members) Remove(ctx context.Context, by entity.Acting, userID int64) error {
 	leaves := userID == by.PersonID
-	// Who removes somebody has only what they were shown renew. The machines
-	// are the account's, so whoever leaves says nothing of them.
-	shown := &renew
-	if leaves {
-		shown = nil
-	}
 	organizationID, err := m.change(ctx, by, func(tx repository.Repository, organizationID int64) error {
 		if !leaves {
 			if err := admin(ctx, tx, organizationID, by.PersonID); err != nil {
 				return err
 			}
 		}
-		if userID == by.AccountID {
-			return ErrFounder
-		}
-		if _, err := roleOf(ctx, tx, organizationID, userID); err != nil {
+		member, err := memberOf(ctx, tx, organizationID, userID)
+		if err != nil {
 			return err
+		}
+		if founder(member) {
+			return ErrFounder
 		}
 		if err := tx.DeleteMember(ctx, organizationID, userID); err != nil {
 			return err
 		}
-		// They may have copied a token, and have work waiting here.
-		if err := tx.MemberLeft(ctx, addon.MemberLeft{AccountID: by.AccountID, PersonID: userID, Renew: shown}); err != nil {
+		if err := tx.SaveFrozen(ctx, model.Frozen{ID: member.ID, CreatedAt: time.Now().UTC(), OrganizationID: organizationID, UserID: userID}); err != nil {
 			return err
 		}
 		// Or they come back by one they made to another address of theirs.
@@ -506,21 +481,30 @@ func (m *members) Remove(ctx context.Context, by entity.Acting, userID int64, re
 	if err != nil {
 		return err
 	}
+	m.closedChanged(ctx)
 	m.Count(ctx, addon.Count{Action: ActionMemberRemove, UserID: by.PersonID, Actor: "human"})
 	if leaves {
 		line(ctx, AuditLeave, organizationID).Msg("a member left an organization")
-		m.Leavers.Tell(ctx, by.AccountID, by.PersonID, "")
 		return nil
 	}
 	line(ctx, AuditMemberRemove, organizationID).Str("member_id", monoflake.ID(userID).String()).Msg("a member was removed from an organization")
 	return nil
 }
 
-// join puts member in the place of the invitation, and reports whether it did:
-// not when that was taken back or ended meanwhile, or its organization is gone.
-// Without a seat for them in the plan of accountID, which the organization is
-// worked on as, it is ErrNotNow, and nothing changes.
-func join(ctx context.Context, r repository.Repository, accountID, invitationID int64, member model.Member) (joined bool, err error) {
+// closedChanged has the server read the closed accounts again. It reads them
+// by itself soon after, so a failure is no failure of the change.
+func (m *members) closedChanged(ctx context.Context) {
+	if err := m.ClosedChanged(context.WithoutCancel(ctx)); err != nil {
+		zlog.Warn().Err(err).Msg("[authn] a frozen or thawed account is closed or opened only when the list is next read")
+	}
+}
+
+// join puts member in the place of the invitation, and answers the account it
+// has them work on: 0 when that was taken back or ended meanwhile, or its
+// organization is gone. again is whether it is one they had before, frozen
+// until now. Without a seat for them in the plan of accountID, the owner's, it
+// is ErrNotNow, and nothing changes.
+func join(ctx context.Context, r repository.Repository, accountID, invitationID int64, member model.Member) (account int64, again bool, err error) {
 	err = r.Transaction(ctx, func(tx repository.Repository) error {
 		there, err := tx.HoldOrganization(ctx, member.OrganizationID)
 		if err != nil {
@@ -530,16 +514,28 @@ func join(ctx context.Context, r repository.Repository, accountID, invitationID 
 		if err != nil || !invited || !there {
 			return err
 		}
-		if joined, err = tx.CreateMember(ctx, member); err != nil {
+		// Who was in it before has all they had there.
+		old, err := tx.GetFrozen(ctx, member.OrganizationID, member.UserID)
+		if err != nil && !errors.Is(err, repository.ErrNotFound) {
+			return err
+		}
+		if err == nil {
+			member.ID, again = old, true
+		}
+		joined, err := tx.CreateMember(ctx, member)
+		if err != nil {
 			return err
 		}
 		// Who was in already takes no seat more.
 		if joined {
+			account = member.ID
 			if err := hasSeat(ctx, tx, accountID, member.OrganizationID); err != nil {
 				return err
 			}
-			if err := tx.MemberAdded(ctx, accountID, member.UserID); err != nil {
-				return err
+			if again {
+				if err := tx.DeleteFrozen(ctx, member.ID); err != nil {
+					return err
+				}
 			}
 		}
 		// A guest has answered then, and needs none of their own.
@@ -553,7 +549,10 @@ func join(ctx context.Context, r repository.Repository, accountID, invitationID 
 		}
 		return err
 	})
-	return joined && err == nil, err
+	if err != nil {
+		return 0, false, err
+	}
+	return account, again && account != 0, nil
 }
 
 // hasSeat is whether everybody who is in has a seat, asked once one more is and
@@ -590,11 +589,8 @@ func (m *members) ReservedEmails(ctx context.Context, _ time.Time) ([]string, er
 // BeforeDelete runs in the transaction that marks the account userID as
 // deleted, before the rest of it goes: ErrOthersIn while somebody else works
 // in its organization, whose work would go with it. It is the last to know
-// the address, which no invitation keeps, and whom they leave: the memberships
-// go later, but what they had waiting on those accounts, and the tokens of
-// their agents, which they may have copied, end with this. gone is called for
-// each account of another they leave.
-func BeforeDelete(ctx context.Context, r repository.Repository, userID int64, email string, gone func(accountID int64)) error {
+// the address, which no invitation keeps.
+func BeforeDelete(ctx context.Context, r repository.Repository, userID int64, email string) error {
 	id, err := r.GetPersonalID(ctx, userID)
 	if err != nil && !errors.Is(err, repository.ErrNotFound) {
 		return err
@@ -610,21 +606,6 @@ func BeforeDelete(ctx context.Context, r repository.Repository, userID int64, em
 		if err := r.DeleteInvitationsOf(ctx, id); err != nil {
 			return err
 		}
-	}
-	joined, err := r.ListJoined(ctx, userID)
-	if err != nil {
-		return err
-	}
-	// In one order, or two who leave the same accounts wait for each other.
-	slices.SortFunc(joined, func(a, b model.Joined) int { return cmp.Compare(a.AccountID, b.AccountID) })
-	for _, j := range joined {
-		if j.AccountID == userID {
-			continue
-		}
-		if err := r.MemberLeft(ctx, addon.MemberLeft{AccountID: j.AccountID, PersonID: userID}); err != nil {
-			return err
-		}
-		gone(j.AccountID)
 	}
 	email = entity.FoldEmail(email)
 	if err := r.DeleteInvitationsTo(ctx, email); err != nil {

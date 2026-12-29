@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 
@@ -44,17 +43,17 @@ func TestFromWebhookEntityToHTTPResponse(t *testing.T) {
 	want := `{"webhook":{"id":"00000000001","workspaceId":"00000000002","url":"https://x.test/h","description":"d","events":["*"],"enabled":false,` +
 		`"disabledReason":"failing","failingSince":"2026-12-01T10:00:00Z","lastDeliveryAt":"2026-12-01T10:00:00Z","lastStatus":"failed",` +
 		`"createdAt":"2026-12-01T10:00:00Z","updatedAt":"2026-12-01T10:00:00Z","secret":"whsec_x","previousSecretExpiresAt":"2026-12-01T11:00:00Z"}}`
-	if got := string(FromWebhookEntityToHTTPResponse(w, false)); got != want {
+	if got := string(FromWebhookEntityToHTTPResponse(w)); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 
 	// No events is an empty list, never null; the optional fields are left out.
 	want = `{"webhooks":[{"id":"00000000003","workspaceId":"00000000002","url":"","description":"","events":[],"enabled":true,` +
 		`"createdAt":"0001-01-01T00:00:00Z","updatedAt":"0001-01-01T00:00:00Z"}]}`
-	if got := string(FromWebhookEntitiesToHTTPResponse([]entity.Webhook{{ID: 3, WorkspaceID: 2, Enabled: true}}, false)); got != want {
+	if got := string(FromWebhookEntitiesToHTTPResponse([]entity.Webhook{{ID: 3, WorkspaceID: 2, Enabled: true}})); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
-	if got := string(FromWebhookEntitiesToHTTPResponse(nil, false)); got != `{"webhooks":[]}` {
+	if got := string(FromWebhookEntitiesToHTTPResponse(nil)); got != `{"webhooks":[]}` {
 		t.Errorf("none = %s", got)
 	}
 }
@@ -113,51 +112,5 @@ func TestFromErrorToHTTPResponseAnswersAWebhookError(t *testing.T) {
 func TestFromErrorToHTTPResponseAnswersAThrottledCheck(t *testing.T) {
 	if _, status := FromErrorToHTTPResponse(&entity.WebhookError{Message: "x", Throttled: true}); status != http.StatusTooManyRequests {
 		t.Errorf("got %d", status)
-	}
-}
-
-func TestAListSomebodyMayOnlyReadSaysSo(t *testing.T) {
-	if got := string(FromWebhookEntitiesToHTTPResponse(nil, true)); got != `{"webhooks":[],"readOnly":true}` {
-		t.Errorf("list = %s", got)
-	}
-}
-
-// A URL can hold a token anywhere but in the end of its host.
-func TestAShortenedURLHoldsNoToken(t *testing.T) {
-	for url, want := range map[string]string{
-		"https://hooks.example.com/services/T0/s3cret?token=s3cret": "https://….example.com/…",
-		"https://s3cret.m.example.net:8443/":                        "https://….example.net:8443/…",
-		"https://example.com/s3cret":                                "https://example.com/…",
-		"http://10.0.0.5:8443?s3cret":                               "http://10.0.0.5:8443/…",
-		"http://[fd00::5]:8443/s3cret":                              "http://[fd00::5]:8443/…",
-		"https://u:s3cret@hooks.example.com/s3cret#s3cret":          "https://….example.com/…",
-		"https://hooks.example.com:s3cret/":                         "…",
-		"https://s3cret。hooks。example．com/s3cret":                   "https://….example.com/…",
-		"https://s3cret.hooks.ｅxample.com/s3cret":                   "https://….example.com/…",
-		"https://s3cret.bücher.example/s3cret":                      "https://….bücher.example/…",
-		"https://s3cret.ex\u2488mple.com/s3cret":                    "https://…/…",
-	} {
-		w := entity.Webhook{ID: 3, WorkspaceID: 2, URL: url}
-		for _, got := range []string{string(FromWebhookEntityToHTTPResponse(w, true)), string(FromWebhookEntitiesToHTTPResponse([]entity.Webhook{w}, true)),
-			string(FromWebhookEntitiesToToolResponse([]entity.Webhook{w}))} {
-			if !strings.Contains(got, `"url":"`+want+`"`) || strings.Contains(got, "s3cret") {
-				t.Errorf("%s is answered as %s", url, got)
-			}
-		}
-		if got := string(FromWebhookEntityToHTTPResponse(w, false)); !strings.Contains(got, `"url":"`+url+`"`) {
-			t.Errorf("who may change it is answered %s", got)
-		}
-	}
-	// An agent may change what it is listed.
-	if got := string(FromWebhookEntitiesToToolResponse(nil)); got != `{"webhooks":[]}` {
-		t.Errorf("an agent is listed %s", got)
-	}
-}
-
-func TestSomebodyElsesAccountIsForbidden(t *testing.T) {
-	b, status := FromErrorToHTTPResponse(entity.ErrOwnAccountOnly)
-	want := `{"error":{"message":"only somebody working in their own account can change its webhooks","code":403}}`
-	if status != 403 || string(b) != want {
-		t.Errorf("answered %d %s", status, b)
 	}
 }

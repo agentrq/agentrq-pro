@@ -68,8 +68,8 @@ type (
 		Forget(ctx context.Context, personID int64) error
 		// Deletable is whether by may delete the organization they work on.
 		Deletable(ctx context.Context, by entity.Acting) (bool, error)
-		// ClosedAccounts are those of the deleted organizations, and those
-		// that AlsoClosed's list names.
+		// ClosedAccounts are those of the deleted organizations, the frozen ones,
+		// and those that AlsoClosed's list names.
 		ClosedAccounts(ctx context.Context) ([]int64, error)
 		AlsoClosed(list func(ctx context.Context) ([]int64, error))
 		// Empty empties the account of every deleted organization that was not
@@ -253,6 +253,11 @@ func (d *deletions) ClosedAccounts(ctx context.Context) ([]int64, error) {
 	if err != nil {
 		return nil, err
 	}
+	frozen, err := d.Repository.ListFrozen(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ids = append(ids, frozen...)
 	also := d.also.Load()
 	if also == nil {
 		return ids, nil

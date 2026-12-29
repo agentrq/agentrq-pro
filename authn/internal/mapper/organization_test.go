@@ -59,7 +59,7 @@ func TestOrganizationToEntity(t *testing.T) {
 	got := OrganizationToEntity(model.Organization{ID: 70, Name: "Personal", Plan: 1, CreatedAt: at},
 		[]model.Member{{ID: 7, UserID: 7, Role: 1, CreatedAt: at}, {ID: 71, UserID: 8, Role: 2}}, map[int64]entity.Account{7: ada})
 	want := entity.Organization{ID: 70, Name: "Personal", Plan: entity.PlanFree, CreatedAt: at, Members: []entity.Member{
-		{Account: ada, Role: entity.RoleAdmin, JoinedAt: at}, {Account: entity.Account{ID: 8}, Role: entity.RoleMember},
+		{Account: ada, Role: entity.RoleAdmin, JoinedAt: at, Founder: true}, {Account: entity.Account{ID: 8}, Role: entity.RoleMember},
 	}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("read as %+v, want %+v", got, want)
@@ -67,8 +67,8 @@ func TestOrganizationToEntity(t *testing.T) {
 }
 
 func TestJoinedToEntity(t *testing.T) {
-	want := entity.Workplace{AccountID: 7, Name: "Acme", Role: entity.RoleMember}
-	if got := JoinedToEntity(model.Joined{AccountID: 7, Name: "Acme", Role: 2}); got != want {
+	want := entity.Workplace{AccountID: 90, Name: "Acme", Role: entity.RoleMember}
+	if got := JoinedToEntity(model.Joined{AccountID: 90, OwnerID: 7, Name: "Acme", Role: 2}); got != want {
 		t.Errorf("read as %+v, want %+v", got, want)
 	}
 }
@@ -88,9 +88,9 @@ func TestWorkplacesToView(t *testing.T) {
 
 func TestOrganizationToView(t *testing.T) {
 	for want, o := range map[string]entity.Organization{
-		`{"organization":{"id":"00000000018","name":"Personal","plan":"licensed","invitePeople":true,"people":2,"invited":1,"seats":5,"seatsUnknown":true,"ordered":4,"members":[{"userId":"00000000007","name":"Ada","email":"ada@example.com","picture":"/p","role":"admin","joinedAt":"2027-01-02T03:04:05Z"}]}}`: {
+		`{"organization":{"id":"00000000018","name":"Personal","plan":"licensed","invitePeople":true,"people":2,"invited":1,"seats":5,"seatsUnknown":true,"ordered":4,"members":[{"userId":"00000000007","name":"Ada","email":"ada@example.com","picture":"/p","role":"admin","founder":true,"joinedAt":"2027-01-02T03:04:05Z"}]}}`: {
 			ID: 70, Name: "Personal", Plan: entity.PlanLicensed, Inviting: true, Places: entity.Places{In: 1, Invited: 1, Seats: 5, SeatsUnknown: true, Ordered: 4},
-			Members: []entity.Member{{Account: entity.Account{ID: 7, Email: "ada@example.com", Name: "Ada", Picture: "/p"}, Role: entity.RoleAdmin, JoinedAt: time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)}},
+			Members: []entity.Member{{Account: entity.Account{ID: 7, Email: "ada@example.com", Name: "Ada", Picture: "/p"}, Role: entity.RoleAdmin, Founder: true, JoinedAt: time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)}},
 		},
 		`{"organization":{"id":"00000000001","name":"","plan":"licensed","licenseType":"noncommercial","invitePeople":false,"people":0,"invited":0,"seats":0,"members":[]}}`: {ID: 1, Plan: entity.PlanLicensed, LicenseType: entity.LicenseNoncommercial},
 		`{"organization":{"id":"00000000001","name":"","plan":"unknown","invitePeople":false,"people":0,"invited":0,"seats":0,"members":[]}}`:                                {ID: 1},

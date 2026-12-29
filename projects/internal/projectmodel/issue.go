@@ -190,13 +190,10 @@ type Issue struct {
 // what, and the values before and after (a status, a member, a task id).
 // Its id is the database's: the repository writes rows from many places.
 type IssueActivity struct {
-	ID          int64 `gorm:"primaryKey"`
-	TeamID      int64 `gorm:"not null;index:idx_addon_projects_issue_activities_team_id"`
-	IssueID     int64 `gorm:"not null;index:idx_addon_projects_issue_activities_issue_id_created_at,priority:1"`
-	ActorUserID int64 `gorm:"not null;default:0"`
-	// ByUserID is the person who made the change in another account than
-	// their own, 0 when ActorUserID made it.
-	ByUserID      int64       `gorm:"not null;default:0"`
+	ID            int64       `gorm:"primaryKey"`
+	TeamID        int64       `gorm:"not null;index:idx_addon_projects_issue_activities_team_id"`
+	IssueID       int64       `gorm:"not null;index:idx_addon_projects_issue_activities_issue_id_created_at,priority:1"`
+	ActorUserID   int64       `gorm:"not null;default:0"`
 	ByWorkspaceID int64       `gorm:"not null;default:0"`
 	AgentID       int64       `gorm:"not null;default:0"`
 	Action        IssueAction `gorm:"type:smallint;not null;default:0"`

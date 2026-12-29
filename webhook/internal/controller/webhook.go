@@ -405,11 +405,6 @@ func (c *controller) checkURL(raw string) error {
 		return &entity.WebhookError{Message: fmt.Sprintf("url must be 1 to %d characters", maxURLLength)}
 	}
 	u, err := url.Parse(raw)
-	// An agent is shown it shortened, and may send that back, with "…" as it
-	// is or retyped as dots.
-	if strings.Contains(raw, "…") || err == nil && (strings.HasPrefix(u.Hostname(), ".") || u.Path == "/...") {
-		return &entity.WebhookError{Message: "url is a shortened one: send it whole, or leave it out to keep the one there is"}
-	}
 	if err != nil || u.Host == "" || u.Hostname() == "" {
 		return &entity.WebhookError{Message: "url is not a valid URL"}
 	}

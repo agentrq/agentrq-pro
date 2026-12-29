@@ -8,7 +8,6 @@ package peopleproof
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"regexp"
 	"slices"
@@ -17,7 +16,12 @@ import (
 	"time"
 )
 
-const memberTag = "zqmember"
+// memberTag is in a member's address, and lentTag in the names of what is made
+// on their account in the organization: the founder knows the address.
+const (
+	memberTag = "zqmember"
+	lentTag   = "zqlent"
+)
 
 var (
 	anyID  = regexp.MustCompile(`\b0[0-9A-Za-z]{10}\b`)
@@ -77,107 +81,63 @@ func inOrderOfSaying(body string) string {
 	return strings.Replace(body, string(answered.Task.Messages), "["+strings.Join(sorted, ",")+"]", 1)
 }
 
-// member is somebody who joined founder's organization, in a browser turned to
-// its account, and the same person in one that is not.
-func (s *site) member(founder *person) (working, own *person) {
-	s.t.Helper()
-	own = s.signIn(memberTag + "@example.net")
-	s.enter(founder, own)
-	return s.workingOn(own, founder.id), own
+// Two people of one organization are to each other what two outsiders are:
+// each asks for each thing of the other's, in every place a request names one,
+// and is answered as about one that does not exist. Neither way does an admin
+// see anything.
+func TestAColleagueIsAnsweredAsAboutNothing(t *testing.T) {
+	for _, asks := range []string{"the member", "the founder"} {
+		t.Run(asks+" asks", func(t *testing.T) {
+			s := serve(t)
+			founder := s.signIn(founderTag + "@example.com")
+			member, _ := s.member(founder)
+			if asks == "the member" {
+				s.walkOutside(founder, member, founderTag, memberTag, true, func() {})
+				return
+			}
+			s.walkOutside(member, founder, lentTag, founderTag, true, func() {})
+		})
+	}
 }
 
-// A member, on the organization's account, is answered what its founder is.
-func TestAMemberIsAnsweredAsTheFounder(t *testing.T) {
+// What an organization keeps to its admins is refused to a member, and nothing
+// changes. They see who is in it.
+func TestAMemberIsRefusedWhatIsTheAdmins(t *testing.T) {
 	s := serve(t)
 	founder := s.signIn(founderTag + "@example.com")
-	member, _ := s.member(founder)
-	shared := s.make(founder, founderTag)
-	asked := 0
-	for _, key := range part(t, inOrder(s.listed())) {
+	member, own := s.member(founder)
+	theirs := s.make(founder, founderTag)
+	s.settled(theirs, founderTag)
+	before := s.lasting(theirs)
+	for _, key := range s.listed() {
 		r, ok := routes[key]
-		if !ok || r.of != ofAccount || key == ownRoute {
+		if !ok || r.of != ofOrganization || r.member == "" {
 			continue
 		}
-		for _, r := range r.variants() {
-			// What changes something is asked of two sets made alike, one each.
-			theirs, mine := shared, shared
-			if !strings.HasPrefix(key, "GET ") {
-				theirs, mine = s.make(founder, founderTag), s.make(founder, founderTag)
-			}
-			ask := func(p *person, of things) answer {
-				kinds := r.kinds()
-				all := make([]things, len(kinds))
-				for i := range all {
-					all[i] = of
-				}
-				rq, err := r.request(key, drawn(kinds, all), of)
-				must(t, err)
-				return s.send(p, rq)
-			}
-			refused := r.member != "" && r.apart == "" && r.whole == ""
-			var before map[string]int
-			if refused {
-				time.Sleep(200 * time.Millisecond)
-				before = s.lasting(mine)
-			}
-			var owned map[string]bool
-			if !strings.HasPrefix(key, "GET ") {
-				owned = s.ownedBy(member.id)
-			}
-			got := ask(member, mine)
-			if owned != nil {
-				for row := range s.ownedBy(member.id) {
-					if !owned[row] {
-						t.Errorf("%s: a row of the member's own account is there, of %s", key, row)
-					}
-				}
-			}
-			if refused {
-				s.unchanged(key, before, mine)
-			}
-			want := ask(founder, theirs)
-			asked++
-			if refused {
-				switch {
-				case want.status == http.StatusUnauthorized || want.status == http.StatusForbidden:
-					t.Errorf("%s: the founder is refused too: %s", key, clip(told(want)))
-				case want.status >= 400 && r.founderFails == "":
-					t.Errorf("%s: the founder does not succeed, and the case does not say why: %s", key, clip(told(want)))
-				case want.status < 400 && r.founderFails != "":
-					t.Errorf("%s: the founder succeeds, though the case says: %s", key, r.founderFails)
-				}
-				if say := refusals[r.member]; say == "" || !strings.Contains(strings.ToLower(got.body), say) {
-					t.Errorf("%s: the refusal is to say %q (%s): %s", key, say, r.member, clip(told(got)))
-				}
-				if got.status != http.StatusForbidden {
-					t.Errorf("%s: 403 expected (%s), answered %s", key, r.member, clip(told(got)))
-				}
-				continue
-			}
-			a, b := told(got, founder, member), told(want, founder, member)
-			if r.whole != "" {
-				// The founder's is there whole, and the member's is the same
-				// answer with the short value in its place, and nowhere whole.
-				if !strings.Contains(b, r.whole) {
-					t.Errorf("%s: %s is not in the answer: %s", key, r.whole, clip(b))
-				}
-				b = strings.ReplaceAll(b, r.whole, r.short)
-			}
-			if r.apart != "" {
-				// The two differ by this alone, and do differ.
-				apart := regexp.MustCompile(r.apart)
-				if a == b {
-					t.Errorf("%s: the two answers are to differ (%s), and do not", key, r.member)
-				}
-				a, b = apart.ReplaceAllString(a, ""), apart.ReplaceAllString(b, "")
-			}
-			if a != b {
-				one, other := parted(a, b)
-				t.Errorf("%s:\n  one:   %s\n  other: %s", key, one, other)
-			}
+		kinds := r.kinds()
+		all := make([]things, len(kinds))
+		for i := range all {
+			all[i] = theirs
+		}
+		rq, err := r.request(key, drawn(kinds, all), theirs)
+		must(t, err)
+		got := s.send(member, rq)
+		if got.status != http.StatusForbidden || !strings.Contains(strings.ToLower(got.body), refusals[r.member]) || refusals[r.member] == "" {
+			t.Errorf("%s: 403 expected (%s), answered %d %s", key, r.member, got.status, clip(got.body))
 		}
 	}
-	t.Logf("%d requests of the member and of the founder", asked)
+	s.unchanged("what is refused", before, theirs)
+	got := s.send(member, request{method: http.MethodGet, path: "/api/v1/organization"})
+	if got.status != http.StatusOK || !strings.Contains(got.body, founder.email) || !strings.Contains(got.body, own.email) {
+		t.Errorf("the people, to a member: %d %s", got.status, clip(got.body))
+	}
+}
+
+// refusals are what the server says to a member it refuses, by why the case
+// says they are refused.
+var refusals = map[string]string{
+	"an admin's":         "admin",
+	"only the founder's": "founder",
 }
 
 // lasting are the rows of of's things, but for what the server writes on its
@@ -217,45 +177,6 @@ func (s *site) unchanged(key string, before map[string]int, of things) {
 			s.t.Errorf("%s: refused, and a row is now gone, of %s", key, table(row))
 		}
 	}
-}
-
-// ownedBy are the rows of id's own account, each as its table and its id, but
-// for what the server writes on its own.
-func (s *site) ownedBy(id int64) map[string]bool {
-	s.t.Helper()
-	tables, err := s.DB().Migrator().GetTables()
-	must(s.t, err)
-	out := map[string]bool{}
-	for _, table := range tables {
-		if table == "telemetries" || !s.DB().Migrator().HasColumn(table, "user_id") {
-			continue
-		}
-		var rows []map[string]any
-		must(s.t, s.DB().Table(table).Where("user_id = ?", id).Find(&rows).Error)
-		for _, row := range rows {
-			at := row["id"]
-			if at == nil {
-				at = fmt.Sprint(row)
-			}
-			out[fmt.Sprint(table, " ", at)] = true
-		}
-	}
-	return out
-}
-
-// refusals are what the server says to a member it refuses, by why the case
-// says they are refused.
-var refusals = map[string]string{
-	"a connection would outlive the membership":      "own account",
-	"a credential would outlive the membership":      "own account",
-	"a webhook would outlive the membership":         "own account",
-	"an admin's":                                     "admin",
-	"an invitation is accepted in one's own account": "own account",
-	"git sync is set up in one's own account":        "own account",
-	"only the account holder connects":               "own account",
-	"only the account holder's":                      "person whose account",
-	"only the founder's":                             "founder",
-	"people are invited from one's own account":      "own account",
 }
 
 // synced is what a row of Git sync says of where it syncs to.
@@ -300,13 +221,22 @@ func (s *site) open(p *person, path string, header ...map[string]string) <-chan 
 	return ended
 }
 
-// Once removed, the session that was on the organization's account is refused
-// everything there, and its streams end.
+// remove has the founder take who out of the organization.
+func (s *site) remove(founder, who *person) {
+	s.t.Helper()
+	if got := s.send(founder, request{method: http.MethodDelete, path: "/api/v1/organization/members/" + b62(who.id)}); got.status >= 300 {
+		s.t.Fatalf("%s is not removed: %d %s", who.email, got.status, got.body)
+	}
+}
+
+// Once removed, the session that was on their account in the organization is
+// refused everything there, and its streams end. What is in the account is
+// kept, and is theirs again when they are invited and join once more.
 func TestARemovedMemberIsRefused(t *testing.T) {
 	s := serve(t)
 	founder := s.signIn(founderTag + "@example.com")
-	member, _ := s.member(founder)
-	theirs := s.make(founder, founderTag)
+	member, own := s.member(founder)
+	theirs := s.make(member, lentTag)
 	streams := map[string]<-chan struct{}{}
 	for _, path := range []string{"/api/v1/events/stream", "/api/v1/workspaces/" + theirs["workspace"] + "/events"} {
 		streams[path] = s.open(member, path+"?pageAccount="+member.page)
@@ -319,10 +249,8 @@ func TestARemovedMemberIsRefused(t *testing.T) {
 		default:
 		}
 	}
-	if got := s.send(founder, request{method: http.MethodDelete, path: "/api/v1/organization/members/" + b62(member.id)}); got.status >= 300 {
-		t.Fatalf("the member is not removed: %d %s", got.status, got.body)
-	}
-	before := s.settled(theirs, founderTag)
+	s.remove(founder, own)
+	before := s.settled(theirs, lentTag)
 	for _, key := range inOrder(s.listed()) {
 		r, ok := routes[key]
 		if !ok || r.of != ofAccount || key == ownRoute {
@@ -341,7 +269,7 @@ func TestARemovedMemberIsRefused(t *testing.T) {
 			}
 		}
 	}
-	after := s.settled(theirs, founderTag)
+	after := s.settled(theirs, lentTag)
 	for row, n := range after {
 		if before[row] != n {
 			t.Errorf("a row is now there, of %s", table(row))
@@ -359,33 +287,49 @@ func TestARemovedMemberIsRefused(t *testing.T) {
 			t.Errorf("%s: the stream has not ended", path)
 		}
 	}
+
+	s.enter(founder, own)
+	again := s.inOrganizationOf(own, founder)
+	if again.id != member.id {
+		t.Errorf("joined again, their account there is %s, not %s", b62(again.id), b62(member.id))
+	}
+	// The closed accounts are read again within seconds.
+	var got answer
+	for range 20 {
+		got = s.send(again, request{method: http.MethodGet, path: "/api/v1/workspaces/" + theirs["workspace"] + "/tasks/" + theirs["task"]})
+		if got.status == http.StatusOK {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	if got.status != http.StatusOK || !strings.Contains(got.body, lentTag) {
+		t.Errorf("joined again, their task answers %d %s", got.status, clip(got.body))
+	}
 }
 
 // In their own browser again, a removed member is an outsider like any other.
 func TestARemovedMemberIsAnOutsider(t *testing.T) {
 	s := serve(t)
 	founder, removed := s.signIn(founderTag+"@example.com"), s.signIn(memberTag+"@example.net")
-	s.walkOutside(founder, removed, memberTag, func() {
+	s.walkOutside(founder, removed, founderTag, memberTag, false, func() {
 		s.enter(founder, removed)
-		working := s.workingOn(removed, founder.id)
+		working := s.inOrganizationOf(removed, founder)
 		if got := s.send(working, request{method: http.MethodGet, path: "/api/v1/workspaces"}); got.status != http.StatusOK {
 			t.Errorf("before the removal: %d %s", got.status, got.body)
 		}
-		if got := s.send(founder, request{method: http.MethodDelete, path: "/api/v1/organization/members/" + b62(removed.id)}); got.status >= 300 {
-			t.Fatalf("the member is not removed: %d %s", got.status, got.body)
-		}
+		s.remove(founder, removed)
 	})
 }
 
-// A member's token for a workspace of the organization ends with the
-// membership: it is refused from then on, and its open stream is ended.
+// A token for a workspace of a removed member's account is refused from then
+// on, and its open stream is ended. The founder's go on.
 func TestARemovedMembersTokenIsRefused(t *testing.T) {
 	s := serve(t)
 	founder := s.signIn(founderTag + "@example.com")
-	member, _ := s.member(founder)
-	theirs := s.make(founder, founderTag)
-	token := func(p *person) string {
-		got := s.send(p, request{method: http.MethodGet, path: "/api/v1/workspaces/" + theirs["workspace"] + "/token"})
+	member, own := s.member(founder)
+	theirs, his := s.make(member, lentTag), s.make(founder, founderTag)
+	token := func(p *person, of things) string {
+		got := s.send(p, request{method: http.MethodGet, path: "/api/v1/workspaces/" + of["workspace"] + "/token"})
 		var out struct{ Token string }
 		if err := json.Unmarshal([]byte(got.body), &out); err != nil || out.Token == "" {
 			t.Fatalf("%s gets no token: %d %s", p.email, got.status, got.body)
@@ -397,7 +341,7 @@ func TestARemovedMembersTokenIsRefused(t *testing.T) {
 			body:   `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walk","version":"1"}}}`,
 			header: map[string]string{"Authorization": "Bearer " + token, "Accept": "application/json, text/event-stream"}}
 	}
-	own, lent := token(founder), token(member)
+	kept, lent := token(founder, his), token(member, theirs)
 	first := s.send(nil, agent(lent))
 	if first.status != http.StatusOK {
 		t.Fatalf("the member's token before the removal: %d %s", first.status, first.body)
@@ -409,18 +353,16 @@ func TestARemovedMembersTokenIsRefused(t *testing.T) {
 		t.Fatal("the stream ended before the removal")
 	case <-time.After(time.Second):
 	}
-	if got := s.send(founder, request{method: http.MethodDelete, path: "/api/v1/organization/members/" + b62(member.id)}); got.status >= 300 {
-		t.Fatalf("the member is not removed: %d %s", got.status, got.body)
-	}
+	s.remove(founder, own)
 	select {
 	case <-stream:
 	case <-time.After(30 * time.Second):
 		t.Error("the removed member's stream has not ended")
 	}
-	if got := s.send(nil, agent(lent)); got.status != http.StatusUnauthorized {
+	if got := s.send(nil, agent(lent)); got.status != http.StatusUnauthorized && got.status != http.StatusForbidden {
 		t.Errorf("the removed member's token: %d %s", got.status, clip(got.body))
 	}
-	if got := s.send(nil, agent(own)); got.status != http.StatusOK {
+	if got := s.send(nil, agent(kept)); got.status != http.StatusOK {
 		t.Errorf("the founder's token: %d %s", got.status, clip(got.body))
 	}
 }

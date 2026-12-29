@@ -106,7 +106,7 @@ type TeamMember struct {
 	Email    string    `json:"email"`
 	Picture  string    `json:"picture"`
 	JoinedAt time.Time `json:"joinedAt"`
-	// You marks the row of the account the caller works on.
+	// You marks the caller's own row.
 	You bool `json:"you,omitempty"`
 }
 
@@ -114,9 +114,6 @@ type TeamMember struct {
 type ListTeamMembersResponse struct {
 	Members []TeamMember `json:"members"`
 	Version int64        `json:"version"`
-	// Elsewhere is true for a caller working in another account than their
-	// own, who may invite nobody.
-	Elsewhere bool `json:"elsewhere,omitempty"`
 }
 
 // TeamInvitation is a pending invitation to a team.

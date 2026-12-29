@@ -160,14 +160,14 @@ Everyone has one organization, named **Personal**, and is its admin. The **Organ
 
 - **People who have an account already** get theirs at the first start with the add-on on, root too. So does anyone whose account an older release made since. The server's log says how many there are and how many it made. If any account would be left without one, the server does not start, and the log says why.
 - **New people** get theirs at their first sign-in.
-- **Deleting an account** deletes its Personal organization, with the add-on on or off. While others are in it, that is refused: remove them first.
+- **Deleting an account** deletes its Personal organization, with the add-on on or off. While others are in it, that is refused: remove them first. What the person has in other organizations is closed, as when they are removed.
 
-A person who is in somebody else's organization can work on that account, on the server's own terms for it. They may as long as they are a member: somebody removed is refused at their next request, and what they have open there closes within a minute.
+**Each person in an organization has an account there of their own.** Joining makes it, empty: what is in it is that person's, and nobody else sees or uses it, an admin neither. To share work, use [teams](../teams/README.md). The profile menu switches between a person's accounts.
 
-While anyone else is in an account's organization, its agents have no more than a member's rights, whoever started them, as anyone in it can give an agent a task. What only the account's own person may do, such as [a machine's enrolment code](https://github.com/agentrq/agentrq/blob/main/docs/DAEMON.md) or a [webhook](../webhook/README.md), is refused to an agent with a sentence that says so, and that person does it in the app. Once they are alone again, their agents do it as before. An enrolment code made before the second person joined still works until it runs out.
+**Who is removed or leaves finds it closed.** Their next request is refused, what they have open closes within a minute, and nothing runs in it. Nothing in it is deleted: invited again and joined, they have it all back. Public links they created keep working. A person's own account is never closed by this.
 
 - `GET /api/v1/organization` answers the organization of the account the person works on, their own unless they switched. It says whether people can be invited (`invitePeople`), how many are joined or invited (`people`) and how many of them are invited (`invited`), how many seats there are (`seats`, 0 for no limit), for how many an order is open that is not paid yet (`ordered`), with the page that has more (`plansUrl`), since when each member is in (`joinedAt`), and whether it still has no name of its own (`unnamed`).
-- `GET /api/v1/organizations` lists the accounts they can work on, as `{accounts: [{accountId, name, role}]}`, their own first. Another person's organization goes by that person's name while it is still called Personal.
+- `GET /api/v1/organizations` lists their accounts, as `{accounts: [{accountId, name, role}]}`, their own first. Another person's organization goes by that person's name while it is still called Personal.
 
 ### Several people in one organization
 
@@ -185,12 +185,10 @@ With `authn.invitePeople` on, an organization's admins invite others by email, a
 - **Joining needs a free seat** where the plan counts them. The seats can be fewer than people and invitations, as after they were lowered in Stripe. Then the first to say yes get in. Nobody joins an organization without a running plan either, nor while nobody can say how many seats there are, as during a change of them. While an order is not paid yet, its seats count. The others read one sentence whatever the reason is: that they can’t join right now, and whom to ask. Their invitation stays open and works later. Nobody who is in is removed. The admins see how many can join now, and how many seats there are too few.
 - **When the license has no room**, people can still be invited. Somebody new is told at the sign-in that there is none, and can sign in once there is. The admin is not told, as the answer would tell which addresses have an account.
 - **Where no plan limits the people**, an organization has at most 20 open invitations.
-- **Admins** change roles, take invitations back and remove people. A member can leave. The person whose account it is always stays an admin, and cannot leave or be removed. The open invitations of an admin who goes, or is made a member, go too. The agents of the account are started again with new tokens when somebody goes, also by deleting their own account. Their schedules, and the agent tasks of theirs not yet begun, are paused until an admin starts them again: **People** then leads to the list. A machine of the account that is off just then has to be confirmed by the account's person before it connects again. An admin who removes somebody sees the machines: only those shown as connected, still on that connection and not marked **Ask first** renew themselves.
-- **What somebody invited can reach.** They can give work to every agent of the organization and open its terminal, so they reach what that agent can reach on its machine: files, keys, logged-in tools. When you remove somebody, change the keys stored on such a machine.
-- **Leaving.** Whoever leaves chooses the moment. The machines connected just then renew their login by themselves, unconfirmed; one that connects later is confirmed first. If somebody who left may have copied a machine's login, remove that machine under **Machines** and add it again. Where the server sends email, the account's person and the admins get one that says who left. None is sent when an admin removes somebody, nor to the server's root account, which has no address.
+- **Admins** invite, change roles, take invitations back and remove people. A member reads the list and can leave. Whoever founded the organization always stays an admin, and cannot leave or be removed. The open invitations of an admin who goes, or is made a member, go too.
 - **Turned off again**, nobody is invited and nobody joins. Who is in stays, and can be removed.
 
-The **Organization** tab is where all this is done. It says how many seats are taken where the plan counts them, an open invitation among them, and why nobody more can be invited when none is free or there is no plan. The profile menu lists the accounts a person can work on, and the invitations they have not answered. Whoever has no organization of their own, having deleted it or only ever joined others', also finds **Create organization** there: it says what happens at `/new-organization`, and the new one is then where they work. A person has at most one of their own. The invitation's page is at `/organization-invitation`, and opens signed out.
+The **Organization** tab is where all this is done. It says how many seats are taken where the plan counts them, an open invitation among them, and why nobody more can be invited when none is free or there is no plan. The profile menu lists a person’s accounts, and the invitations they have not answered. Whoever has no organization of their own, having deleted it or only ever joined others', also finds **Create organization** there: it says what happens at `/new-organization`, and the new one is then where they work. A person has at most one of their own. The invitation's page is at `/organization-invitation`, and opens signed out.
 
 Somebody who is in no organization gets the page at `/no-organization` instead of the app: their open invitations, making an organization of their own, exporting their data, deleting their account and signing out. Nothing is made until they ask.
 
@@ -202,8 +200,7 @@ Somebody who is in no organization gets the page at `/no-organization` instead o
 | `POST /invitations/:id/send` | Sends it again, and answers the same |
 | `DELETE /invitations/:id` | Takes an invitation back |
 | `PUT /members/:userId` | `{role}` |
-| `DELETE /members/:userId` | Removes a member; with one's own id, leaves. `{"renewMachines": [{"id", "connectedSince"}]}` names the connections that renew by themselves, as `GET /api/v1/machines` gave them. Every other machine waits to be confirmed, all of them without it. Ignored when leaving |
-| `GET /members/:userId/waiting` | How many of their schedules and waiting tasks a removal would pause: `{"waiting": 3}`. For admins, and for one's own id |
+| `DELETE /members/:userId` | Removes a member; with one's own id, leaves |
 
 They work on the account the person is on. A refusal has a `reason`, such as `notAdmin` or `noSeat`, and with `noSeat` the `url` of the page with the plans. A yes that lets nobody in now is refused with `notNow`, and a change while others hold the organization with `busy`: both can be tried again.
 
@@ -221,9 +218,9 @@ While the database cannot be read, requests are refused with a 503 and nobody is
 
 ### Deleting an organization
 
-The person whose account it is can delete their organization, on the **Organization** tab, once they belong to another one and nobody else is in theirs. Open invitations are taken back. They type its name to confirm.
+Whoever founded an organization can delete it, on the **Organization** tab, once they belong to another one and nobody else is in theirs. Open invitations are taken back. They type its name to confirm.
 
-- **Nobody works in it from that moment**, and its agents stop. The server then deletes everything the account holds, for good, as an account's deletion does, and goes on with it after a restart. It goes over the account again for ten minutes, for what was being written as it closed.
+- **Nobody works in it from that moment**, and its agents stop. The server then deletes everything their account holds, for good, as an account's deletion does, and goes on with it after a restart. It goes over the account again for ten minutes, for what was being written as it closed.
 - **The person stays**, with their sign-in, their settings and their other organizations. Their next sign-in takes them to one of those.
 - **A subscription** of it ends at once and no money is paid back, where the [Stripe add-on](../stripe/README.md) sells them.
 - **The export** on the Profile tab holds the account's data. Take it first.

@@ -446,6 +446,29 @@ func TestOnOffAndOnAgain(t *testing.T) {
 	})
 }
 
+// A first start over what people made on their accounts in an organization
+// they joined gives each object that organization.
+func TestTheFirstStartWithSomebodyJoined(t *testing.T) {
+	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
+		const bobAtAdas, its = int64(31), int64(500)
+		var adas int64
+		t.Run("before", func(t *testing.T) {
+			s := start(t, config, false)
+			s.people()
+			adas = s.organization(ada)
+			must(t, s.DB().Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (?, ?, ?, ?, 2)",
+				bobAtAdas, time.Now(), adas, bob).Error)
+			s.insert(addon.ObjectWorkspace, its, bobAtAdas)
+		})
+		t.Run("on", func(t *testing.T) {
+			s := start(t, config, true)
+			if got := s.relation(addon.ObjectWorkspace, its); got != adas {
+				t.Errorf("the workspace is in %d, not %d", got, adas)
+			}
+		})
+	})
+}
+
 // swallow has the database drop each new relation without a word, as an
 // operator's trigger might.
 func (s *site) swallow() {

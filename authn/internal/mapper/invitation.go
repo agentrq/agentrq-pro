@@ -10,7 +10,6 @@ import (
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
 	"github.com/agentrq/agentrq-pro/authn/internal/view"
-	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // InvitationToModel is how an invitation is stored.
@@ -66,7 +65,7 @@ func OfferToEntity(o model.Offer, people map[int64]entity.Account) entity.Invite
 	// it, so one with no name is not told by their address.
 	founder := people[o.AccountID]
 	founder.Name, founder.Email = shown(founder.Name), entity.MaskEmail(founder.Email)
-	place := JoinedToEntity(model.Joined{AccountID: o.AccountID, Name: o.Name}).NamedFor(0, founder)
+	place := JoinedToEntity(model.Joined{AccountID: o.AccountID, Name: o.Name}).NamedFor(false, founder)
 	return entity.Invited{
 		ID: o.Invitation.ID, AccountID: o.AccountID, OrganizationName: place.Name, InvitedByName: shown(people[o.Invitation.InvitedBy].Name),
 		Role: RoleToEntity(o.Invitation.Role), Email: entity.MaskEmail(o.Invitation.Email), ExpiresAt: o.Invitation.ExpiresAt,
@@ -89,18 +88,4 @@ func InvitedListToView(is []entity.Invited) view.InvitedListResponse {
 		out.Invitations[i] = InvitedToView(inv, true)
 	}
 	return out
-}
-
-// RemoveRequestToConnections are the connections rq names, and false when the
-// id of one is not written as the server writes an id.
-func RemoveRequestToConnections(rq view.RemoveRequest) ([]addon.Connection, bool) {
-	out := make([]addon.Connection, len(rq.RenewMachines))
-	for i, m := range rq.RenewMachines {
-		id := monoflake.IDFromBase62(m.ID).Int64()
-		if id <= 0 || monoflake.ID(id).String() != m.ID {
-			return nil, false
-		}
-		out[i] = addon.Connection{MachineID: id, Since: m.ConnectedSince}
-	}
-	return out, true
 }

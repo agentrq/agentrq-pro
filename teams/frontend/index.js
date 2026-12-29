@@ -12,7 +12,6 @@ import * as teamApi from './api';
 import TeamMemorySources from './components/TeamMemorySources.vue';
 import TeamPanoShare from './components/TeamPanoShare.vue';
 import TeamSharingTab from './components/TeamSharingTab.vue';
-import TeamsOfLeavers from './components/TeamsOfLeavers.vue';
 import TeamTextNotice from './components/TeamTextNotice.vue';
 import teamPageMode from './pageMode';
 import { teamPageRoutes } from './registry';
@@ -43,8 +42,6 @@ export default {
   workspaceSettingsTabs: [{ id: 'sharing', keepId: true, label: 'Sharing', icon: SHARING_ICON, after: 'git', component: TeamSharingTab }],
   // A doc's sharing with your teams.
   panoDocParts: [TeamPanoShare],
-  // The teams somebody who left is still in, on the paused work page.
-  pausedWorkParts: [TeamsOfLeavers],
   // A team workspace's mission and self-learning note, which a workspace
   // shared into it gets in place of its own: the server marks which in the
   // workspace's teamTexts.

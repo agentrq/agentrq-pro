@@ -61,13 +61,6 @@ type (
 		// WorksOn is whether personID may work on accountID, as the database
 		// has it now: somebody removed may not at once. An error is no answer.
 		WorksOn(ctx context.Context, personID, accountID int64) (bool, error)
-		// Admin is whether they are an admin of its organization, read the
-		// same way.
-		Admin(ctx context.Context, personID, accountID int64) (bool, error)
-		// Shared is whether anybody besides the account accountID can work on
-		// it, as the database has it now: an invitation not yet answered is
-		// nobody. An error is no answer.
-		Shared(ctx context.Context, accountID int64) (bool, error)
 		// Welcome gives who signs in their own organization. Somebody new who
 		// comes with an invitation, if not 0, has none until they answer it.
 		Welcome(ctx context.Context, personID, invitationID int64) error
@@ -298,14 +291,6 @@ func (o *organizations) WorksOn(ctx context.Context, personID, accountID int64) 
 	return o.Repository.HasMember(ctx, personID, accountID)
 }
 
-func (o *organizations) Admin(ctx context.Context, personID, accountID int64) (bool, error) {
-	return o.Repository.HasAdmin(ctx, personID, accountID)
-}
-
-func (o *organizations) Shared(ctx context.Context, accountID int64) (bool, error) {
-	return o.Repository.HasOthers(ctx, accountID)
-}
-
 func (o *organizations) Workplaces(ctx context.Context, personID int64) ([]entity.Workplace, error) {
 	// Their own is there from now on, should this be their first request.
 	if _, err := o.IDOf(ctx, personID); err != nil && !errors.Is(err, ErrNoOrganization) {
@@ -317,7 +302,7 @@ func (o *organizations) Workplaces(ctx context.Context, personID int64) ([]entit
 	}
 	ids := make([]int64, len(joined))
 	for i, j := range joined {
-		ids[i] = j.AccountID
+		ids[i] = j.OwnerID
 	}
 	owners, err := o.People.People(ctx, ids)
 	if err != nil {
@@ -325,9 +310,9 @@ func (o *organizations) Workplaces(ctx context.Context, personID int64) ([]entit
 	}
 	out := make([]entity.Workplace, 0, len(joined))
 	for _, j := range joined {
-		// One whose account is being deleted is no place to work any more.
-		if owner, there := owners[j.AccountID]; there || j.AccountID == personID {
-			out = append(out, mapper.JoinedToEntity(j).NamedFor(personID, owner))
+		// One whose owner is being deleted is no place to work any more.
+		if owner, there := owners[j.OwnerID]; there || j.OwnerID == personID {
+			out = append(out, mapper.JoinedToEntity(j).NamedFor(j.OwnerID == personID, owner))
 		}
 	}
 	return out, nil

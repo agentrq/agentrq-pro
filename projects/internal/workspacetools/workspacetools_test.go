@@ -847,19 +847,7 @@ func TestWorkspaceProjects_ToolsAreListedWithTheirHints(t *testing.T) {
 	if len(g.tools) != len(want) {
 		t.Fatalf("tools = %d, want %d", len(g.tools), len(want))
 	}
-	// A change says whose it is: anyone's, so that an agent of an account
-	// several people work in makes it too, or, marked OwnAccountOnly, the
-	// account's own person's. A new one is listed here or marked.
-	anyones := map[string]bool{
-		"project.create": true, "project.update": true, "project.addMilestone": true, "project.updateMilestone": true,
-		"issue.create": true, "issue.update": true,
-	}
 	for _, tool := range g.tools {
-		for _, a := range tool.Actions {
-			if name := tool.Name + "." + a.Name; !a.Reads && a.OwnAccountOnly == anyones[name] {
-				t.Errorf("%s: list it as anyone's here, or mark it OwnAccountOnly", name)
-			}
-		}
 		if tool.Title != want[tool.Name] || tool.Overwrites || tool.Summary == "" || tool.Setup != "" || !strings.HasPrefix(tool.Reference, "# "+tool.Name+"\n") {
 			t.Errorf("tool %+v", tool)
 		}

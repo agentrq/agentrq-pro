@@ -67,36 +67,59 @@ func (s *site) join(id, user, account int64, role int) {
 		id, time.Now(), monoflake.IDFromBase62(s.organization(account).ID).Int64(), user, role).Error)
 }
 
-// A member works on the founder's account, an outsider never does, and who was
-// removed no longer: at the next request, and what they have open is closed.
-// While the memberships cannot be read nobody is let in or taken for removed.
-func TestAMemberWorksOnTheFoundersAccount(t *testing.T) {
+// accountIn is user's account in owner's organization.
+func (s *site) accountIn(user, owner int64) (account int64) {
+	s.t.Helper()
+	must(s.t, s.DB().Raw("SELECT id FROM addon_authn_members WHERE user_id = ? AND organization_id = ?",
+		user, monoflake.IDFromBase62(s.organization(owner).ID).Int64()).Scan(&account).Error)
+	return account
+}
+
+// A member works on their own account in the organization: not on the
+// founder's, nor the founder on theirs, and an outsider on neither. Who was
+// removed no longer does: at the next request, and what they have open is
+// closed. While the memberships cannot be read nobody is let in or taken for
+// removed.
+func TestAMemberWorksOnTheirOwnAccount(t *testing.T) {
 	onEachDatabase(t, func(st *starts) {
 		st.start("on", true, func(t *testing.T, s *site) {
-			const founder, member, outsider = 7, 8, 9
+			const founder, member, outsider, there = 7, 8, 9, 3
 			for id, name := range map[int64]string{founder: "Ada", member: "Bob", outsider: "Cy"} {
 				s.AddUser(id, name)
 				s.organization(id)
 			}
 			s.AddWorkspace(700, founder, "Engine")
-			s.join(3, member, founder, 2)
-			sees := func(who string, person int64, want int) {
+			s.join(there, member, founder, 2)
+			s.AddWorkspace(800, there, "Loom")
+			sees := func(who string, person, account int64, name string, want int) {
 				t.Helper()
-				status, body := s.callOn(person, founder, http.MethodGet, "/workspaces", "")
-				if status != want || strings.Contains(body, "Engine") != (want == http.StatusOK) {
-					t.Errorf("%s reads the founder's workspaces: %d %s, want %d", who, status, body, want)
+				status, body := s.callOn(person, account, http.MethodGet, "/workspaces", "")
+				if status != want || strings.Contains(body, name) != (want == http.StatusOK) {
+					t.Errorf("%s reads %s: %d %s, want %d", who, name, status, body, want)
 				}
 			}
-			sees("the member", member, http.StatusOK)
-			sees("the outsider", outsider, http.StatusForbidden)
+			sees("the member", member, there, "Loom", http.StatusOK)
+			// The one the web app asks for, which no sign-up made there.
+			s.want(member, there, http.MethodPost, "/workspaces/supervisor", "", http.StatusOK, `"workspace"`)
+			if _, body := s.callOn(member, there, http.MethodGet, "/workspaces", ""); strings.Contains(body, "Engine") {
+				t.Errorf("the member sees the founder's: %s", body)
+			}
+			sees("the founder", founder, founder, "Engine", http.StatusOK)
+			// Nobody else works in the founder's account.
+			s.want(founder, founder, http.MethodGet, "/account/paused-work", "", http.StatusOK, "")
+			sees("the member", member, founder, "Engine", http.StatusForbidden)
+			sees("the founder", founder, there, "Loom", http.StatusForbidden)
+			sees("the outsider", outsider, founder, "Engine", http.StatusForbidden)
+			sees("the outsider", outsider, there, "Loom", http.StatusForbidden)
 
-			// The tab shows the organization worked in, and the list both.
-			if _, body := s.callOn(member, founder, http.MethodGet, "/organization", ""); !strings.Contains(body, s.organization(founder).ID) {
+			// The tab shows the organization worked in, and the list both of
+			// the member's accounts.
+			if _, body := s.callOn(member, there, http.MethodGet, "/organization", ""); !strings.Contains(body, s.organization(founder).ID) {
 				t.Errorf("the member's tab shows %s", body)
 			}
-			list := `{"accounts":[{"accountId":"` + b62(member) + `","name":"Personal","role":"admin"},{"accountId":"` + b62(founder) + `","name":"Ada","role":"member"}]}`
-			if status, body := s.callOn(member, founder, http.MethodGet, "/organizations", ""); status != http.StatusOK || body != list {
-				t.Errorf("the member's list, on the founder's account: %d %s, want %s", status, body, list)
+			list := `{"accounts":[{"accountId":"` + b62(member) + `","name":"Personal","role":"admin"},{"accountId":"` + b62(there) + `","name":"Ada","role":"member"}]}`
+			if status, body := s.callOn(member, there, http.MethodGet, "/organizations", ""); status != http.StatusOK || body != list {
+				t.Errorf("the member's list, there: %d %s, want %s", status, body, list)
 			}
 			if _, body := s.Call(member, http.MethodGet, "/organizations", ""); body != list {
 				t.Errorf("the member's list, on their own: %s, want %s", body, list)
@@ -105,25 +128,25 @@ func TestAMemberWorksOnTheFoundersAccount(t *testing.T) {
 				t.Errorf("the founder's list: %s", body)
 			}
 
-			over := s.stream(member, founder)
+			over := s.stream(member, there)
 			s.FailDB(func(op string, tx *gorm.DB) error {
 				if tx.Statement.Table == "addon_authn_members" && op == "query" {
 					return errors.New("database unavailable")
 				}
 				return nil
 			})
-			sees("the member, the memberships unread,", member, http.StatusServiceUnavailable)
-			sees("the outsider, the memberships unread,", outsider, http.StatusServiceUnavailable)
+			sees("the member, the memberships unread,", member, there, "Loom", http.StatusServiceUnavailable)
+			sees("the outsider, the memberships unread,", outsider, there, "Loom", http.StatusServiceUnavailable)
 			select {
 			case <-over:
 				t.Error("the stream closed while the memberships could not be read")
 			case <-time.After(300 * time.Millisecond): // the test's server asks every 50 ms
 			}
 			s.FailDB(nil)
-			sees("the member, read again,", member, http.StatusOK)
+			sees("the member, read again,", member, there, "Loom", http.StatusOK)
 
-			must(t, s.DB().Exec("DELETE FROM addon_authn_members WHERE id = 3").Error)
-			sees("the removed", member, http.StatusForbidden)
+			s.want(founder, founder, http.MethodDelete, membersPath(member), "", http.StatusNoContent, "")
+			sees("the removed", member, there, "Loom", http.StatusForbidden)
 			select {
 			case <-over:
 			case <-time.After(5 * time.Second):
@@ -213,8 +236,9 @@ func (s *site) sent(answer string) (id, token string) {
 func tokenBody(token string) string { return `{"token":"` + token + `"}` }
 
 // From the invitation to the removal: somebody new says yes by signing in,
-// somebody with an account by a button, both keep their own, and one removed
-// is refused at once. Whoever is no admin changes nothing.
+// somebody with an account by a button, both get an account in the organization
+// and keep their own, and one removed is refused at once. Whoever is no admin
+// changes nothing.
 func TestPeopleAreInvitedJoinAndGo(t *testing.T) {
 	onEachDatabase(t, func(st *starts) {
 		st.inviting(func(t *testing.T, s *site) {
@@ -250,22 +274,30 @@ func TestPeopleAreInvitedJoinAndGo(t *testing.T) {
 				t.Errorf("Bob works on %s before he said yes", body)
 			}
 			s.want(bob, founder, http.MethodGet, "/workspaces", "", http.StatusForbidden, "")
-			s.want(bob, bob, http.MethodPost, "/organization-invitations/"+toBob+"/accept", "", http.StatusOK, `{"accountId":"`+b62(founder)+`"}`)
-			if _, body := s.Call(bob, http.MethodGet, "/organizations", ""); body != `{"accounts":[{"accountId":"`+b62(bob)+`","name":"Personal","role":"admin"},{"accountId":"`+b62(founder)+`","name":"Engine Works","role":"admin"}]}` {
+			accepted := s.want(bob, bob, http.MethodPost, "/organization-invitations/"+toBob+"/accept", "", http.StatusOK, `{"accountId":"`)
+			bobs := s.accountIn(bob, founder)
+			if bobs == bob || bobs == founder || accepted != `{"accountId":"`+b62(bobs)+`"}` {
+				t.Errorf("Bob is answered %s, and is %d there", accepted, bobs)
+			}
+			if _, body := s.Call(bob, http.MethodGet, "/organizations", ""); body != `{"accounts":[{"accountId":"`+b62(bob)+`","name":"Personal","role":"admin"},{"accountId":"`+b62(bobs)+`","name":"Engine Works","role":"admin"}]}` {
 				t.Errorf("Bob works on %s", body)
 			}
-			s.want(bob, founder, http.MethodGet, "/workspaces", "", http.StatusOK, "Engine")
+			// The founder's account is the founder's still.
+			s.want(bob, founder, http.MethodGet, "/workspaces", "", http.StatusForbidden, "account_not_allowed")
 			// What a member's page shows: whose it is, and since when each is in.
-			s.want(bob, founder, http.MethodGet, "/organization", "", http.StatusOK, `"name":"Engine Works","plan":"licensed","invitePeople":true,"people":3,"invited":1,"seats":0,"members":[{"userId":"`+b62(founder)+`"`)
-			s.want(bob, founder, http.MethodGet, "/organization", "", http.StatusOK, `"role":"admin","joinedAt":"20`)
+			s.want(bob, bobs, http.MethodGet, "/organization", "", http.StatusOK, `"name":"Engine Works","plan":"licensed","invitePeople":true,"people":3,"invited":1,"seats":0,"members":[{"userId":"`+b62(founder)+`"`)
+			s.want(bob, bobs, http.MethodGet, "/organization", "", http.StatusOK, `"role":"admin","founder":true,"joinedAt":"20`)
 			s.want(founder, founder, http.MethodGet, "/organization", "", http.StatusOK, `"name":"Engine Works"`)
 			// Ada signs in for the first time.
 			b := s.browser()
-			if end := b.sayYes(toAda, "google"); !strings.HasSuffix(end, "/organization-invitation?joined="+b62(founder)) {
-				t.Errorf("Ada's sign-in ends at %s", end)
-			}
+			end := b.sayYes(toAda, "google")
 			member := monoflake.IDFromBase62(b.me().ID).Int64()
-			s.want(member, founder, http.MethodGet, "/workspaces", "", http.StatusOK, "Engine")
+			theirs := s.accountIn(member, founder)
+			if theirs == member || !strings.HasSuffix(end, "/organization-invitation?joined="+b62(theirs)) {
+				t.Errorf("Ada's sign-in ends at %s, with the account %d", end, theirs)
+			}
+			s.AddWorkspace(800, theirs, "Loom")
+			s.want(member, theirs, http.MethodGet, "/workspaces", "", http.StatusOK, "Loom")
 			s.want(member, member, http.MethodGet, "/organization", "", http.StatusForbidden, "no_account")
 			s.want(founder, founder, http.MethodGet, invitationsPath, "", http.StatusOK, `"people":3,"seats":0,"invitations":[]`)
 
@@ -277,58 +309,41 @@ func TestPeopleAreInvitedJoinAndGo(t *testing.T) {
 				{http.MethodPut, membersPath(member), `{"role":"admin"}`}, {http.MethodDelete, membersPath(bob), ""},
 				{http.MethodPut, "/organization", `{"name":"Mine now"}`},
 			} {
-				s.want(member, founder, r[0], r[1], r[2], http.StatusForbidden, "notAdmin")
-				s.want(outsider, founder, r[0], r[1], r[2], http.StatusForbidden, "account_not_allowed")
+				s.want(member, theirs, r[0], r[1], r[2], http.StatusForbidden, "notAdmin")
+				s.want(outsider, theirs, r[0], r[1], r[2], http.StatusForbidden, "account_not_allowed")
 			}
-			s.want(bob, founder, http.MethodPut, membersPath(founder), `{"role":"member"}`, http.StatusConflict, "founder")
-			s.want(bob, founder, http.MethodDelete, membersPath(founder), "", http.StatusConflict, "founder")
+			s.want(bob, bobs, http.MethodPut, membersPath(founder), `{"role":"member"}`, http.StatusConflict, "founder")
+			s.want(bob, bobs, http.MethodDelete, membersPath(founder), "", http.StatusConflict, "founder")
 			s.want(founder, founder, http.MethodDelete, membersPath(founder), "", http.StatusConflict, "founder")
 
 			// Another role counts at once, both ways.
 			s.want(founder, founder, http.MethodPut, membersPath(member), `{"role":"admin"}`, http.StatusNoContent, "")
-			s.want(member, founder, http.MethodGet, invitationsPath, "", http.StatusOK, "")
-			s.want(member, founder, http.MethodPut, membersPath(bob), `{"role":"member"}`, http.StatusNoContent, "")
-			s.want(bob, founder, http.MethodGet, invitationsPath, "", http.StatusForbidden, "notAdmin")
+			s.want(member, theirs, http.MethodGet, invitationsPath, "", http.StatusOK, "")
+			s.want(member, theirs, http.MethodPut, membersPath(bob), `{"role":"member"}`, http.StatusNoContent, "")
+			s.want(bob, bobs, http.MethodGet, invitationsPath, "", http.StatusForbidden, "notAdmin")
 
-			// The founder's account stays while others are in it.
+			// The founder's account stays while others are in their organization.
 			if status, body := s.Call(founder, http.MethodDelete, "/account", `{"confirmation":"DELETE ALL MY DATA"}`); status != http.StatusConflict || !strings.Contains(body, "other people work in your organization") {
 				t.Errorf("the founder's account, with others in: %d %s", status, body)
 			}
 
-			over := s.stream(member, founder)
-			launched := s.launched(founder, 700)
-			if status := s.agent(launched); status != http.StatusOK {
-				t.Errorf("an agent before anybody left: %d", status)
-			}
+			over := s.stream(member, theirs)
 			s.want(founder, founder, http.MethodDelete, membersPath(member), "", http.StatusNoContent, "")
-			// This server reads that its token ended a moment later.
-			for end := time.Now().Add(10 * time.Second); s.agent(launched) != http.StatusUnauthorized; time.Sleep(20 * time.Millisecond) {
-				if time.Now().After(end) {
-					t.Fatal("an agent keeps its token once a member is removed")
-				}
-			}
-			s.want(member, founder, http.MethodGet, "/workspaces", "", http.StatusForbidden, "account_not_allowed")
+			s.want(member, theirs, http.MethodGet, "/workspaces", "", http.StatusForbidden, "account_not_allowed")
 			select {
 			case <-over:
 			case <-time.After(5 * time.Second):
 				t.Error("the stream of the removed stays open")
 			}
 			b.signIn("google", "") // which does not bring them back
-			s.want(member, founder, http.MethodGet, "/workspaces", "", http.StatusForbidden, "")
+			s.want(member, theirs, http.MethodGet, "/workspaces", "", http.StatusForbidden, "")
 			s.want(member, member, http.MethodGet, "/workspaces", "", http.StatusForbidden, "no_account")
-			s.want(bob, founder, http.MethodDelete, membersPath(bob), "", http.StatusNoContent, "")
-			s.want(bob, founder, http.MethodGet, "/workspaces", "", http.StatusForbidden, "")
-			// Each time the tokens of the founder's agents made before it end,
-			// by a number the server keeps.
-			var raised []int64
-			must(t, s.DB().Table("agent_token_numbers").Where("user_id = ?", founder).Pluck("number", &raised).Error)
-			if !slices.Equal(raised, []int64{2}) {
-				t.Errorf("the agents' tokens ended %v times, want for each of the two", raised)
-			}
+			s.want(bob, bobs, http.MethodDelete, membersPath(bob), "", http.StatusNoContent, "")
+			s.want(bob, bobs, http.MethodGet, "/workspaces", "", http.StatusForbidden, "")
 
 			// The names another add-on keeps open are those of routes there are.
 			for _, name := range RemovalRoutes() {
-				if !strings.HasPrefix(name, "organization_") && name != "machine:list" {
+				if !strings.HasPrefix(name, "organization_") {
 					t.Errorf("a route %q", name)
 				}
 			}
@@ -347,6 +362,110 @@ func TestPeopleAreInvitedJoinAndGo(t *testing.T) {
 	})
 }
 
+// closed are the accounts the add-on has the server keep closed.
+func (s *site) closed() []int64 {
+	s.t.Helper()
+	parts, err := AddOn.Build(s.Host("authn"))
+	must(s.t, err)
+	ids, err := parts.ClosedAccounts.List(s.t.Context())
+	must(s.t, err)
+	slices.Sort(ids)
+	return ids
+}
+
+// Who is out of an organization leaves their account there closed, with all it
+// holds, and has it again once they join once more. Nobody's own account is
+// ever one of those.
+func TestTheAccountOfWhoIsOutIsKept(t *testing.T) {
+	onEachDatabase(t, func(st *starts) {
+		st.inviting(func(t *testing.T, s *site) {
+			const founder, bob, cy, cys = 7, 8, 9, 3
+			for id, name := range map[int64]string{founder: "Fay", bob: "Bob", cy: "Cy"} {
+				s.AddUser(id, name)
+				s.organization(id)
+			}
+			s.name(founder)
+			join := func() string {
+				t.Helper()
+				invitation, _ := s.invite(founder, founder, "bob@example.com", "member")
+				return s.want(bob, bob, http.MethodPost, invitedPath+"/"+invitation+"/accept", "", http.StatusOK, `"accountId":"`)
+			}
+			join()
+			there := s.accountIn(bob, founder)
+			s.AddWorkspace(800, there, "Loom")
+			agent := s.launched(there, 800)
+			// The server reads which accounts are closed soon after a change.
+			agentIs := func(when string, shut bool) {
+				t.Helper()
+				for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+					body := s.reads(agent)
+					if strings.Contains(body, "Nothing runs in it.") == shut && strings.Contains(body, "Loom") != shut {
+						return
+					}
+					if time.Now().After(end) {
+						t.Fatalf("%s the agent is answered %s", when, body)
+					}
+				}
+			}
+			closed := func(when string, want ...int64) {
+				t.Helper()
+				if got := s.closed(); !slices.Equal(got, want) {
+					t.Errorf("%s the closed accounts are %v, want %v", when, got, want)
+				}
+			}
+			closed("with everybody in,")
+			agentIs("with everybody in,", false)
+
+			organizations := func() (n int64) {
+				must(t, s.DB().Table("addon_authn_organizations").Count(&n).Error)
+				return n
+			}
+			before := organizations()
+			s.want(founder, founder, http.MethodDelete, membersPath(bob), "", http.StatusNoContent, "")
+			s.want(bob, there, http.MethodGet, "/workspaces", "", http.StatusForbidden, "account_not_allowed")
+			closed("once removed,", there)
+			agentIs("once removed,", true)
+			// A session of the account itself is nobody's, and makes it no
+			// organization.
+			if status, body := s.Call(there, http.MethodGet, "/organization", ""); status != http.StatusUnauthorized {
+				t.Errorf("a session of the closed account: %d %s", status, body)
+			}
+			if n := organizations(); n != before {
+				t.Errorf("%d organizations, of %d", n, before)
+			}
+
+			if got := join(); got != `{"accountId":"`+b62(there)+`"}` {
+				t.Errorf("back in, Bob is answered %s, want the account %d", got, there)
+			}
+			s.want(bob, there, http.MethodGet, "/workspaces", "", http.StatusOK, "Loom")
+			closed("back in,")
+			agentIs("back in,", false)
+
+			// Leaving does the same, and so does deleting one's account.
+			s.want(bob, there, http.MethodDelete, membersPath(bob), "", http.StatusNoContent, "")
+			closed("once left,", there)
+			agentIs("once left,", true)
+			s.join(cys, cy, founder, 2)
+			if status, body := s.Call(cy, http.MethodDelete, "/account", `{"confirmation":"DELETE ALL MY DATA"}`); status != http.StatusNoContent {
+				t.Fatalf("Cy's account: %d %s", status, body)
+			}
+			// What is left of it goes soon after, in the server's own time.
+			for end := time.Now().Add(30 * time.Second); len(s.closed()) < 2 && time.Now().Before(end); {
+				time.Sleep(50 * time.Millisecond)
+			}
+			closed("once Cy's account is deleted,", cys, there)
+			var own int64
+			must(t, s.DB().Raw("SELECT COUNT(*) FROM addon_authn_frozen WHERE id = user_id").Scan(&own).Error)
+			if own != 0 {
+				t.Errorf("%d of the closed are somebody's own", own)
+			}
+			if in := s.organization(founder).Members; len(in) != 1 {
+				t.Errorf("in are %+v", in)
+			}
+		})
+	})
+}
+
 // launched is a token as an agent launched for account's workspace has it: one
 // from before the server marked those a person is given.
 func (s *site) launched(account, workspace int64) string {
@@ -360,154 +479,28 @@ func (s *site) launched(account, workspace int64) string {
 
 // agent is what an agent that connects with token is answered.
 func (s *site) agent(token string) int {
-	r := httptest.NewRequest(http.MethodPost, "http://localhost/mcp/workspace", strings.NewReader(
-		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`))
+	return s.post(token, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`).Code
+}
+
+// reads is what an agent that connects with token and reads its workspace is
+// answered.
+func (s *site) reads(token string) string {
+	session := s.post(token, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`).Header().Get("Mcp-Session-Id")
+	s.post(token, session, `{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	return s.post(token, session, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"workspace","arguments":{"action":"get"}}}`).Body.String()
+}
+
+func (s *site) post(token, session, body string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(http.MethodPost, "http://localhost/mcp/workspace", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Accept", "application/json, text/event-stream")
 	r.Header.Set("Authorization", "Bearer "+token)
+	if session != "" {
+		r.Header.Set("Mcp-Session-Id", session)
+	}
 	w := httptest.NewRecorder()
 	s.Server.ServeHTTP(w, r)
-	return w.Code
-}
-
-// What somebody had waiting is counted before they are removed, paused with
-// that, and waits for an admin: a member may neither see nor start it. Back in,
-// what they make runs as anybody's.
-func TestTheWaitingWorkOfWhoIsRemovedWaitsForAnAdmin(t *testing.T) {
-	onEachDatabase(t, func(st *starts) {
-		st.start("on", true, func(t *testing.T, s *site) {
-			const founder, bob, cy, engine = 7, 8, 9, 700
-			for id, name := range map[int64]string{founder: "Ada", bob: "Bob", cy: "Cy"} {
-				s.AddUser(id, name)
-				s.organization(id)
-			}
-			s.AddWorkspace(engine, founder, "Engine")
-			s.join(3, bob, founder, 2)
-			s.join(4, cy, founder, 2)
-			schedule := func(person int64, title string) {
-				t.Helper()
-				s.want(person, founder, http.MethodPost, "/workspaces/"+b62(engine)+"/tasks", `{"task":{"title":"`+title+`","body":"b","createdBy":"human","assignee":"agent","status":"cron","cronSchedule":"0 9 1 1 *"}}`, http.StatusCreated, "")
-			}
-			status := func(title string) (is string) {
-				must(t, s.DB().Table("tasks").Where("title = ?", title).Pluck("status", &is).Error)
-				return is
-			}
-			schedule(bob, "report")
-			schedule(cy, "backup")
-			s.want(founder, founder, http.MethodGet, membersPath(bob)+"/waiting", "", http.StatusOK, `{"waiting":1}`)
-			s.want(founder, founder, http.MethodGet, membersPath(founder)+"/waiting", "", http.StatusOK, `{"waiting":0}`)
-			s.want(cy, founder, http.MethodGet, membersPath(bob)+"/waiting", "", http.StatusForbidden, "notAdmin")
-
-			s.want(founder, founder, http.MethodDelete, membersPath(bob), "", http.StatusNoContent, "")
-			if status("report") != "paused" || status("backup") != "cron" {
-				t.Errorf("bob's is %s, cy's %s", status("report"), status("backup"))
-			}
-			s.want(founder, founder, http.MethodGet, "/organization", "", http.StatusOK, `"pausedWork":1,"pausedWorkUrl":"/tasks/paused"`)
-			if _, body := s.callOn(cy, founder, http.MethodGet, "/organization", ""); strings.Contains(body, "pausedWork") {
-				t.Errorf("a member is told %s", body)
-			}
-			s.want(cy, founder, http.MethodPost, "/account/paused-tasks/start", `{"all":true}`, http.StatusForbidden, "")
-			s.want(founder, founder, http.MethodPost, "/account/paused-tasks/start", `{"all":true}`, http.StatusOK, "")
-			if status("report") != "cron" {
-				t.Errorf("started again, it is %s", status("report"))
-			}
-		})
-	})
-}
-
-// A removal renews only the connections that were shown: a machine that came
-// later, one on another connection, one left out and one that was not connected
-// wait, as all do where nothing is named.
-func TestARemovalRenewsOnlyTheConnectionsShown(t *testing.T) {
-	onEachDatabase(t, func(st *starts) {
-		st.start("on", true, func(t *testing.T, s *site) {
-			const founder, member, other = 7, 8, 9
-			const renewed, unticked, reconnected, offline, late = 501, 502, 503, 504, 505
-			for id, name := range map[int64]string{founder: "Ada", member: "Bob", other: "Cy"} {
-				s.AddUser(id, name)
-				s.organization(id)
-			}
-			s.join(3, member, founder, 2)
-			s.join(4, other, founder, 2)
-			// To the nanosecond, as a connection is stamped.
-			connected := time.Now().UTC().Add(-time.Minute).Truncate(time.Second).Add(123456789 * time.Nanosecond)
-			add := func(id int64, instance string) {
-				row := map[string]any{
-					"id": id, "user_id": founder, "instance_id": instance, "last_seen_at": time.Now().UTC(),
-					"connected_from": "192.0.2.1", "token_number": 0, "renew_number": 0, "enabled": true,
-				}
-				if instance != "" {
-					row["connected_at"] = connected
-				}
-				must(t, s.DB().Table("machines").Create(row).Error)
-			}
-			for _, id := range []int64{renewed, unticked, reconnected} {
-				add(id, "i")
-			}
-			add(offline, "")
-			var preview struct {
-				Machines []struct {
-					ID                   string  `json:"id"`
-					ConnectedSince       *string `json:"connectedSince"`
-					WillNeedConfirmation bool    `json:"willNeedConfirmation"`
-				} `json:"machines"`
-			}
-			must(t, json.Unmarshal([]byte(s.want(founder, founder, http.MethodGet, "/machines", "", http.StatusOK, "")), &preview))
-			var shown []string
-			for _, m := range preview.Machines {
-				if m.ID != b62(unticked) && !m.WillNeedConfirmation && m.ConnectedSince != nil {
-					shown = append(shown, fmt.Sprintf(`{"id":%q,"connectedSince":%q}`, m.ID, *m.ConnectedSince))
-				}
-			}
-			if len(shown) != 2 {
-				t.Fatalf("shown to renew: %v of %v", shown, preview.Machines)
-			}
-			// While the question is open.
-			add(late, "i")
-			must(t, s.DB().Table("machines").Where("id = ?", reconnected).Update("connected_at", connected.Add(time.Second)).Error)
-			renewals := func(want map[int64]int64) {
-				for id, want := range want {
-					var number int64
-					must(t, s.DB().Table("machines").Where("id = ?", id).Pluck("renew_number", &number).Error)
-					if number != want {
-						t.Errorf("machine %d is to renew for %d, want %d", id, number, want)
-					}
-				}
-			}
-			s.want(founder, founder, http.MethodDelete, membersPath(member), `{"renewMachines":[`+strings.Join(shown, ",")+`]}`, http.StatusNoContent, "")
-			renewals(map[int64]int64{renewed: 1, unticked: 0, reconnected: 0, offline: 0, late: 0})
-			// Nothing named, as a list that could not be read: all wait.
-			s.want(founder, founder, http.MethodDelete, membersPath(other), "", http.StatusNoContent, "")
-			renewals(map[int64]int64{renewed: 1, unticked: 0, reconnected: 0, offline: 0, late: 0})
-		})
-	})
-}
-
-// A member who deletes their account leaves the founder's, whose agents' tokens
-// end with that; a founder whom nobody left keeps theirs.
-func TestDeletingAnAccountEndsTheTokensOfTheOthersAgents(t *testing.T) {
-	onEachDatabase(t, func(st *starts) {
-		st.start("on", true, func(t *testing.T, s *site) {
-			const founder, member, other = 7, 8, 9
-			for id, name := range map[int64]string{founder: "Ada", member: "Bob", other: "Cy"} {
-				s.AddUser(id, name)
-				s.organization(id)
-			}
-			s.AddWorkspace(700, founder, "Engine")
-			s.AddWorkspace(900, other, "Loom")
-			s.join(3, member, founder, 2)
-			left, stays := s.launched(founder, 700), s.launched(other, 900)
-			if a, b := s.agent(left), s.agent(stays); a != http.StatusOK || b != http.StatusOK {
-				t.Fatalf("before anybody left: %d, %d", a, b)
-			}
-			if status, body := s.Call(member, http.MethodDelete, "/account", `{"confirmation":"DELETE ALL MY DATA"}`); status != http.StatusNoContent {
-				t.Fatalf("the member's account: %d %s", status, body)
-			}
-			if a, b := s.agent(left), s.agent(stays); a != http.StatusUnauthorized || b != http.StatusOK {
-				t.Errorf("once a member's account is deleted: %d, another's %d", a, b)
-			}
-		})
-	})
+	return w
 }
 
 // The plan's seats hold, however many ask at once, and an invited address keeps
@@ -671,7 +664,10 @@ func TestNobodyJoinsWithoutASeat(t *testing.T) {
 			members(4)
 			// Without a limit everybody is let in.
 			seats(0)
-			first.want(me, me, http.MethodPost, mine, "", http.StatusOK, `"accountId":"`+b62(founder)+`"`)
+			joined := first.want(me, me, http.MethodPost, mine, "", http.StatusOK, `"accountId":"`)
+			if joined != `{"accountId":"`+b62(first.accountIn(me, founder))+`"}` {
+				t.Errorf("a yes with room is answered %s", joined)
+			}
 			if got := all(); !maps.Equal(got, map[int]int{http.StatusOK: 3}) {
 				t.Errorf("without a limit: %v", got)
 			}
@@ -840,10 +836,14 @@ func TestNobodyJoinsWithoutAYes(t *testing.T) {
 			s.want(bob, bob, http.MethodPost, invitedPath+"/open", tokenBody(again), http.StatusOK, `"emailMatches":true`)
 
 			// Yes, once: a new invitation needs a new one after they left.
-			s.want(bob, bob, http.MethodPost, invitedPath+"/"+toBob+"/accept", "", http.StatusOK, b62(founder))
+			accepted := s.want(bob, bob, http.MethodPost, invitedPath+"/"+toBob+"/accept", "", http.StatusOK, `"accountId":"`)
+			there := s.accountIn(bob, founder)
+			if accepted != `{"accountId":"`+b62(there)+`"}` {
+				t.Errorf("Bob is answered %s, and is %d there", accepted, there)
+			}
 			members(2)
 			gone(again)
-			s.want(bob, founder, http.MethodDelete, membersPath(bob), "", http.StatusNoContent, "")
+			s.want(bob, there, http.MethodDelete, membersPath(bob), "", http.StatusNoContent, "")
 			s.want(bob, bob, http.MethodPost, invitedPath+"/"+toBob+"/accept", "", http.StatusNotFound, "")
 			toBob, bobs = s.invite(founder, founder, "bob@example.com", "member")
 			members(1)
@@ -1013,7 +1013,7 @@ func TestSomebodyInvitedNeedsNoOrganizationOfTheirOwn(t *testing.T) {
 				s.want(nora, nora, http.MethodGet, path, "", http.StatusForbidden, "no_account")
 			}
 			s.want(nora, nora, http.MethodGet, invitedPath, "", http.StatusOK, invitation)
-			s.want(nora, nora, http.MethodPost, invitedPath+"/"+invitation+"/accept", "", http.StatusOK, b62(founder))
+			s.want(nora, nora, http.MethodPost, invitedPath+"/"+invitation+"/accept", "", http.StatusOK, `"accountId":"`)
 			s.want(nora, nora, http.MethodGet, "/workspaces", "", http.StatusForbidden, "no_account")
 			phone.signIn("google", "")
 			if got := at(phone); got != "Fays of Fays" {
@@ -1061,7 +1061,8 @@ func TestSomebodyInvitedNeedsNoOrganizationOfTheirOwn(t *testing.T) {
 		})
 		// A start makes none either.
 		st.inviting(func(t *testing.T, s *site) {
-			s.want(member, founder, http.MethodGet, "/organizations", "", http.StatusOK, `{"accounts":[{"accountId":"`+b62(founder)+`","name":"Fays","role":"member"}]}`)
+			gils := s.accountIn(member, founder)
+			s.want(member, gils, http.MethodGet, "/organizations", "", http.StatusOK, `{"accounts":[{"accountId":"`+b62(gils)+`","name":"Fays","role":"member"}]}`)
 			// Bob has his own, and is in Fay's too: his own while it can work.
 			_, token := s.invite(founder, founder, "bob@example.com", "member")
 			as(s, "Bob").sayYes(token, "google")
@@ -1072,10 +1073,11 @@ func TestSomebodyInvitedNeedsNoOrganizationOfTheirOwn(t *testing.T) {
 				Closed: func(context.Context) ([]int64, error) { return closed, nil },
 			})
 			t.Cleanup(func() { limit.HavePlans(nil) })
+			there := s.accountIn(bob, founder)
 			for _, c := range []struct {
 				closed []int64
 				want   string
-			}{{nil, "Bobs of Bobs Fays"}, {[]int64{bob}, "Fays of Bobs Fays"}, {[]int64{founder}, "Bobs of Bobs Fays"}, {[]int64{founder, bob}, "Bobs of Bobs Fays"}} {
+			}{{nil, "Bobs of Bobs Fays"}, {[]int64{bob}, "Fays of Bobs Fays"}, {[]int64{there}, "Bobs of Bobs Fays"}, {[]int64{there, bob}, "Bobs of Bobs Fays"}} {
 				closed = c.closed
 				b := as(s, "Bob")
 				b.signIn("google", "")
@@ -1103,47 +1105,4 @@ func TestSomebodyInvitedNeedsNoOrganizationOfTheirOwn(t *testing.T) {
 			}
 		})
 	})
-}
-
-// The account's person is emailed when somebody leaves, by their own doing or
-// by deleting their account, and not when an admin removes them. Neither waits
-// for the mail server.
-func TestTheAccountsPersonIsEmailedThatSomebodyLeft(t *testing.T) {
-	mailed, answered := make(chan string, 9), make(chan struct{})
-	s := serve(t, map[string]string{"authn": "{enabled: true, invitePeople: true}"}, func(h *addon.Host) {
-		h.Mail = func(_ context.Context, to, subject, _ string) error {
-			<-answered
-			mailed <- to + ": " + subject
-			return nil
-		}
-	})
-	const founder, bob, cy, dee = 7, 8, 9, 10
-	for id, name := range map[int64]string{founder: "Fay", bob: "Bob", cy: "Cy", dee: "Dee"} {
-		s.AddUser(id, name)
-		s.organization(id)
-	}
-	s.name(founder)
-	s.join(3, bob, founder, 2)
-	s.join(4, cy, founder, 2)
-	s.join(5, dee, founder, 2)
-	s.want(founder, founder, http.MethodDelete, membersPath(dee), "", http.StatusNoContent, "")
-	s.want(bob, founder, http.MethodDelete, membersPath(bob), "", http.StatusNoContent, "")
-	if status, body := s.Call(cy, http.MethodDelete, "/account", `{"confirmation":"DELETE ALL MY DATA"}`); status != http.StatusNoContent {
-		t.Fatalf("cy's account: %d %s", status, body)
-	}
-	close(answered)
-	var got []string
-	for range 2 {
-		select {
-		case m := <-mailed:
-			got = append(got, m)
-		case <-time.After(30 * time.Second):
-			t.Fatalf("mailed only %q", got)
-		}
-	}
-	// Bob's, and Cy's by the address, as there is no name any more.
-	slices.SortFunc(got, func(a, b string) int { return cmp.Compare(strings.Count(a, "@"), strings.Count(b, "@")) })
-	if len(mailed) != 0 || !strings.Contains(got[0], ": Bob has left ") || strings.Count(got[1], "@") != 2 || !strings.Contains(got[1], " has left ") {
-		t.Errorf("mailed %q", got)
-	}
 }

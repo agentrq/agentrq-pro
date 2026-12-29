@@ -26,7 +26,6 @@ func TestEveryAccountColumnMoves(t *testing.T) {
 			"addon_teams_skill_choices.user_id",
 			"addon_teams_pano_doc_shares.user_id",
 			"addon_teams_management_activities.actor_user_id",
-			"addon_teams_management_activities.by_user_id",
 			"addon_teams_management_activities.target_user_id",
 			"addon_teams_memory_exclusions.user_id",
 			"addon_teams_memory_exclusions.excluded_user_id",

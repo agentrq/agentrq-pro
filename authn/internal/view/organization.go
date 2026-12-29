@@ -33,11 +33,6 @@ type Organization struct {
 	Ordered  int64    `json:"ordered,omitempty"`
 	PlansURL string   `json:"plansUrl,omitempty"`
 	Members  []Member `json:"members"`
-	// PausedWork is how many schedules and tasks of people who left wait for
-	// an admin, and PausedWorkURL the page that starts them again. Admins alone
-	// are told.
-	PausedWork    int64  `json:"pausedWork,omitempty"`
-	PausedWorkURL string `json:"pausedWorkUrl,omitempty"`
 	// Deletable is whether the person who asks may delete it.
 	Deletable bool `json:"deletable,omitempty"`
 }
@@ -56,14 +51,10 @@ type Member struct {
 	Picture string `json:"picture"`
 	// Role is admin or member.
 	Role string `json:"role"`
+	// Founder is whose organization it is, who stays its admin.
+	Founder bool `json:"founder,omitempty"`
 	// JoinedAt is since when they are in it.
 	JoinedAt time.Time `json:"joinedAt"`
-}
-
-// WaitingResponse is how many schedules and tasks of a member are paused once
-// they are out.
-type WaitingResponse struct {
-	Waiting int64 `json:"waiting"`
 }
 
 // OrganizationResponse is one organization.
@@ -71,11 +62,11 @@ type OrganizationResponse struct {
 	Organization Organization `json:"organization"`
 }
 
-// Workplace is an account the person can work on.
+// Workplace is an account the person can work on: theirs in one organization.
 type Workplace struct {
 	AccountID string `json:"accountId"`
-	// Name is Personal for the person's own, and for another's the name of
-	// the person whose it is.
+	// Name is the organization's: Personal for the person's own, and the name
+	// of its owner for another still called that.
 	Name string `json:"name"`
 	// Role is admin or member.
 	Role string `json:"role"`

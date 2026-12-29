@@ -12,6 +12,7 @@ import (
 	"database/sql"
 	"fmt"
 	"sync/atomic"
+	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -48,14 +49,9 @@ type (
 		GetOrganization(ctx context.Context, id int64) (model.Organization, error)
 		// ListMembers are an organization's, the first to join first.
 		ListMembers(ctx context.Context, organizationID int64) ([]model.Member, error)
-		// HasMember is whether userID is in the Personal organization of the
-		// account accountID.
+		// HasMember is whether accountID is the account of a membership of
+		// userID's.
 		HasMember(ctx context.Context, userID, accountID int64) (bool, error)
-		// HasAdmin is whether they are an admin of it.
-		HasAdmin(ctx context.Context, userID, accountID int64) (bool, error)
-		// HasOthers is whether anybody besides accountID is in that
-		// organization.
-		HasOthers(ctx context.Context, accountID int64) (bool, error)
 		// ListJoined are a person's memberships, their own organization first
 		// and then the first they joined.
 		ListJoined(ctx context.Context, userID int64) ([]model.Joined, error)
@@ -95,12 +91,17 @@ type (
 		// TellNew runs what another add-on does about the new organization id,
 		// in the transaction r is on.
 		TellNew(ctx context.Context, id int64) error
-		// MemberLeft tells the server, in the transaction r is on, that a person
-		// works on an account no longer: it pauses what they had waiting there,
-		// and ends the tokens of every agent launched for it.
-		MemberLeft(ctx context.Context, left addon.MemberLeft) error
-		// MemberAdded tells it that they do from now on.
-		MemberAdded(ctx context.Context, accountID, personID int64) error
+		// GetFrozen is the account userID left behind in the organization;
+		// ErrNotFound when they have none.
+		GetFrozen(ctx context.Context, organizationID, userID int64) (int64, error)
+		// ListFrozen are the accounts of everybody who is out of one.
+		ListFrozen(ctx context.Context) ([]int64, error)
+		// FreezeMemberships keeps the account of every membership userID has.
+		FreezeMemberships(ctx context.Context, userID int64) error
+		// SaveFrozen keeps the account of a membership that ends, and
+		// DeleteFrozen lets go of it as they are in again.
+		SaveFrozen(ctx context.Context, f model.Frozen) error
+		DeleteFrozen(ctx context.Context, accountID int64) error
 
 		// SaveMemberID gives the membership oldID the id newID, and
 		// SaveMemberUser every membership of the account oldID to newID.
@@ -110,7 +111,7 @@ type (
 		// DeleteMembersOf deletes every membership of an organization.
 		DeleteMembersOf(ctx context.Context, organizationID int64) error
 		DeleteOrganization(ctx context.Context, id int64) error
-		// DeleteMemberships deletes every membership of an account.
+		// DeleteMemberships deletes every membership of a person's.
 		DeleteMemberships(ctx context.Context, userID int64) error
 
 		Members
@@ -251,20 +252,6 @@ var onNewOrganization atomic.Pointer[func(tx *gorm.DB, id int64) error]
 // for somebody who has just come; nil for none.
 func OnNewOrganization(f func(tx *gorm.DB, id int64) error) { onNewOrganization.Store(&f) }
 
-// onMemberLeft and onMemberAdded are OnMembership's.
-var (
-	onMemberLeft  atomic.Pointer[func(tx *gorm.DB, left addon.MemberLeft) error]
-	onMemberAdded atomic.Pointer[func(tx *gorm.DB, accountID, personID int64) error]
-)
-
-// OnMembership has MemberLeft call left, the server's Host.MemberRemovedIn,
-// and MemberAdded call added, its Host.MemberAdded, which the hooks have no
-// other way to; nil for none.
-func OnMembership(left func(tx *gorm.DB, left addon.MemberLeft) error, added func(tx *gorm.DB, accountID, personID int64) error) {
-	onMemberLeft.Store(&left)
-	onMemberAdded.Store(&added)
-}
-
 // snapshot has a Postgres transaction see one moment, so that an account
 // signing up meanwhile is in all of its counts or in none. SQLite's always
 // does.
@@ -311,33 +298,11 @@ func (r *repository) ListMembers(ctx context.Context, organizationID int64) ([]m
 	return members, err
 }
 
-// HasMember is asked at every request of a person on another account: two
-// lookups, by the primary key and by the unique key of the memberships.
+// HasMember is asked at every request of a person on another account: one
+// lookup, by the primary key.
 func (r *repository) HasMember(ctx context.Context, userID, accountID int64) (bool, error) {
-	return r.isIn(ctx, userID, accountID, nil)
-}
-
-func (r *repository) HasAdmin(ctx context.Context, userID, accountID int64) (bool, error) {
-	return r.isIn(ctx, userID, accountID, map[string]any{"role": model.RoleAdmin})
-}
-
-// isIn is whether userID has a membership as in where in the Personal
-// organization of the account accountID.
-func (r *repository) isIn(ctx context.Context, userID, accountID int64, where map[string]any) (bool, error) {
-	db := r.conn(ctx)
 	var n int64
-	err := db.Model(&model.Member{}).Where("user_id = ? AND organization_id = (?)", userID,
-		db.Model(&model.Member{}).Select("organization_id").Where("id = ? AND user_id = ?", accountID, accountID)).Where(where).Count(&n).Error
-	return n > 0, err
-}
-
-// HasOthers is asked at calls of the account's agents: two lookups, by the
-// primary key and by the organization.
-func (r *repository) HasOthers(ctx context.Context, accountID int64) (bool, error) {
-	db := r.conn(ctx)
-	var n int64
-	err := db.Model(&model.Member{}).Where("organization_id = (?) AND user_id <> ?",
-		db.Model(&model.Member{}).Select("organization_id").Where("id = ? AND user_id = ?", accountID, accountID), accountID).Count(&n).Error
+	err := r.conn(ctx).Model(&model.Member{}).Where("id = ? AND user_id = ?", accountID, userID).Count(&n).Error
 	return n > 0, err
 }
 
@@ -346,8 +311,37 @@ func (r *repository) ListJoined(ctx context.Context, userID int64) (joined []mod
 		Joins("JOIN addon_authn_members AS own ON own.organization_id = m.organization_id AND own.id = own.user_id").
 		Joins("JOIN addon_authn_organizations AS o ON o.id = m.organization_id").
 		Where("m.user_id = ? AND o.deleted_at IS NULL", userID).Order("CASE WHEN m.id = m.user_id THEN 0 ELSE 1 END, m.created_at, m.id").
-		Select("own.user_id AS account_id, o.name, m.role").Scan(&joined).Error
+		Select("m.id AS account_id, own.user_id AS owner_id, o.name, m.role").Scan(&joined).Error
 	return joined, err
+}
+
+func (r *repository) GetFrozen(ctx context.Context, organizationID, userID int64) (int64, error) {
+	var ids []int64
+	if err := r.conn(ctx).Model(&model.Frozen{}).Where("organization_id = ? AND user_id = ?", organizationID, userID).Pluck("id", &ids).Error; err != nil {
+		return 0, err
+	}
+	if len(ids) == 0 {
+		return 0, ErrNotFound
+	}
+	return ids[0], nil
+}
+
+func (r *repository) ListFrozen(ctx context.Context) (ids []int64, err error) {
+	err = r.conn(ctx).Model(&model.Frozen{}).Order("id").Pluck("id", &ids).Error
+	return ids, err
+}
+
+func (r *repository) FreezeMemberships(ctx context.Context, userID int64) error {
+	return r.conn(ctx).Exec("INSERT INTO addon_authn_frozen (id, created_at, organization_id, user_id) SELECT id, ?, organization_id, user_id FROM addon_authn_members WHERE user_id = ?",
+		time.Now().UTC(), userID).Error
+}
+
+func (r *repository) SaveFrozen(ctx context.Context, f model.Frozen) error {
+	return r.conn(ctx).Create(&f).Error
+}
+
+func (r *repository) DeleteFrozen(ctx context.Context, accountID int64) error {
+	return r.conn(ctx).Where("id = ?", accountID).Delete(&model.Frozen{}).Error
 }
 
 func (r *repository) CountMembers(ctx context.Context, id int64) (n int64, err error) {
@@ -450,20 +444,6 @@ func (r *repository) TellNew(ctx context.Context, id int64) error {
 	if made := onNewOrganization.Load(); made != nil && *made != nil {
 		// In the context of the transaction, which knows what is to follow it.
 		return (*made)(r.DB(ctx), id)
-	}
-	return nil
-}
-
-func (r *repository) MemberLeft(ctx context.Context, left addon.MemberLeft) error {
-	if tell := onMemberLeft.Load(); tell != nil && *tell != nil {
-		return (*tell)(r.DB(ctx), left)
-	}
-	return nil
-}
-
-func (r *repository) MemberAdded(ctx context.Context, accountID, personID int64) error {
-	if tell := onMemberAdded.Load(); tell != nil && *tell != nil {
-		return (*tell)(r.DB(ctx), accountID, personID)
 	}
 	return nil
 }

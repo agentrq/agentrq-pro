@@ -51,7 +51,7 @@ func TestRename(t *testing.T) {
 			t.Errorf("%s: %v, stored %q, want %v", why, err, w.name(), c.want)
 		}
 	}
-	for _, step := range []string{"GetRole", "SaveName"} {
+	for _, step := range []string{"GetMember", "SaveName"} {
 		w = newTown()
 		w.fail = map[string]error{step: errDown}
 		if err := w.Rename(ctx, on(ada), "Acme"); !errors.Is(err, errDown) || len(w.counted) != 0 {

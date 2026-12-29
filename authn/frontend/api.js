@@ -49,13 +49,8 @@ export function setMemberRole(userId, role) {
 }
 
 /** By oneself, that is leaving. */
-export function removeMember(userId, renewMachines = []) {
-  return apiCall(member(userId), 'Failed to remove them', { method: 'DELETE', body: renewMachines.length ? { renewMachines } : undefined })
-}
-
-/** How many of their schedules and waiting tasks a removal would pause now. */
-export async function fetchWaiting(userId) {
-  return (await apiCall(`${member(userId)}/waiting`, 'Failed to read what waits')).waiting
+export function removeMember(userId) {
+  return apiCall(member(userId), 'Failed to remove them', { method: 'DELETE' })
 }
 
 /** The accounts the person can work on: `[{ accountId, name, role }]`. */

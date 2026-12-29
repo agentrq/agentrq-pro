@@ -146,25 +146,27 @@ func table(t model.ObjectType) (string, error) {
 	return "", fmt.Errorf("%w: %d", ErrObjectType, t)
 }
 
+// GetMembership is whether the object is userID's: of an account of theirs,
+// in the organization its relation names. ErrNotFound when it has no relation
+// that counts.
 func (r *repository) GetMembership(ctx context.Context, userID int64, t model.ObjectType, id int64) (bool, error) {
 	name, err := table(t)
 	if err != nil {
 		return false, err
 	}
 	db := r.conn(ctx)
-	var member []bool
+	var theirs []bool
 	err = db.Table("addon_authz_relations AS r").
 		Joins("JOIN "+name+" AS o ON o.id = r.object_id").
-		Joins("JOIN (?) AS own ON own.organization_id = r.organization_id AND own.user_id = o.user_id", authn.Memberships(db)).
-		Joins("LEFT JOIN (?) AS m ON m.organization_id = r.organization_id AND m.user_id = ?", authn.Memberships(db), userID).
-		Where("r.object_type = ? AND r.object_id = ?", t, id).Pluck("m.id IS NOT NULL", &member).Error
+		Joins("JOIN (?) AS own ON own.organization_id = r.organization_id AND own.id = o.user_id", authn.Memberships(db)).
+		Where("r.object_type = ? AND r.object_id = ?", t, id).Select("own.user_id = ?", userID).Scan(&theirs).Error
 	if err != nil {
 		return false, err
 	}
-	if len(member) == 0 {
+	if len(theirs) == 0 {
 		return false, ErrNotFound
 	}
-	return member[0], nil
+	return theirs[0], nil
 }
 
 func (r *repository) CountOwned(ctx context.Context, userID int64, t model.ObjectType, id int64) (n int64, err error) {
@@ -172,17 +174,16 @@ func (r *repository) CountOwned(ctx context.Context, userID int64, t model.Objec
 	if err != nil {
 		return 0, err
 	}
-	db := r.conn(ctx)
-	err = theirs(db, name, userID).Where("o.id = ? AND (o.user_id = ? OR m.id IS NOT NULL)", id, userID).Count(&n).Error
+	err = theirs(r.conn(ctx), name, userID).Where("o.id = ?", id).Count(&n).Error
 	return n, err
 }
 
-// theirs are the rows of table as o, each with m where the person is in the
-// Personal organization of its owner.
+// theirs are the rows of table as o that are of an account of the person's,
+// their own among them.
 func theirs(db *gorm.DB, table string, userID int64) *gorm.DB {
 	return db.Table(table+" AS o").
 		Joins("LEFT JOIN (?) AS own ON own.id = o.user_id", authn.Memberships(db)).
-		Joins("LEFT JOIN (?) AS m ON m.organization_id = own.organization_id AND m.user_id = ?", authn.Memberships(db), userID)
+		Where("o.user_id = ? OR own.user_id = ?", userID, userID)
 }
 
 func (r *repository) GetOwner(ctx context.Context, t model.ObjectType, id int64) (int64, error) {
@@ -211,7 +212,7 @@ func (r *repository) CountNobodys(ctx context.Context, t model.ObjectType, id in
 
 func (r *repository) CountSessions(ctx context.Context, userID, workspaceID int64) (n int64, err error) {
 	db := r.conn(ctx)
-	err = theirs(db, "sessions", userID).Where("o.workspace_id = ? AND (o.user_id = ? OR m.id IS NOT NULL)", workspaceID, userID).Count(&n).Error
+	err = theirs(db, "sessions", userID).Where("o.workspace_id = ?", workspaceID).Count(&n).Error
 	return n, err
 }
 
@@ -225,7 +226,7 @@ func (r *repository) CountObjects(ctx context.Context, t model.ObjectType) (n mo
 	db := r.conn(ctx)
 	err = db.Table(name+" AS o").Joins("JOIN (?) AS m ON m.id = o.user_id", authn.Memberships(db)).
 		Joins("LEFT JOIN addon_authz_relations AS r ON r.object_type = ? AND r.object_id = o.id", t).
-		Joins("LEFT JOIN (?) AS own ON own.organization_id = r.organization_id AND own.user_id = o.user_id", authn.Memberships(db)).
+		Joins("LEFT JOIN (?) AS own ON own.organization_id = r.organization_id AND own.id = o.user_id", authn.Memberships(db)).
 		Select("COUNT(*) AS objects, COUNT(own.id) AS related").Scan(&n).Error
 	return n, err
 }
@@ -287,7 +288,7 @@ func (r *repository) deleteStray(ctx context.Context, t model.ObjectType, where 
 	}
 	db := r.conn(ctx)
 	and, args := where(name)
-	res := db.Where("object_type = ? AND NOT EXISTS (SELECT 1 FROM "+name+` AS o JOIN (?) AS own ON own.user_id = o.user_id
+	res := db.Where("object_type = ? AND NOT EXISTS (SELECT 1 FROM "+name+` AS o JOIN (?) AS own ON own.id = o.user_id
 WHERE o.id = addon_authz_relations.object_id AND own.organization_id = addon_authz_relations.organization_id)`, t, authn.Memberships(db)).
 		Where(and, args...).Delete(&model.Relation{})
 	return res.RowsAffected, res.Error

@@ -235,7 +235,7 @@ func TestSomebodyDeletesTheirOwnOrganization(t *testing.T) {
 
 			// Who may not.
 			s.want(fay, fay, http.MethodDelete, organizationPath, named("Personal"), http.StatusConflict, "onlyOrganization")
-			s.want(pat, fay, http.MethodDelete, organizationPath, named("Personal"), http.StatusForbidden, "notFounder")
+			s.want(pat, 900, http.MethodDelete, organizationPath, named("Personal"), http.StatusForbidden, "notFounder")
 			s.want(pat, pat, http.MethodDelete, organizationPath, named("personal?"), http.StatusUnprocessableEntity, "nameNotTyped")
 			s.want(pat, pat, http.MethodDelete, organizationPath, `[`, http.StatusUnprocessableEntity, "invalid")
 			s.join(901, fay, pat, 2)
@@ -244,7 +244,7 @@ func TestSomebodyDeletesTheirOwnOrganization(t *testing.T) {
 			must(t, s.DB().Exec("DELETE FROM addon_authn_members WHERE id = 901").Error)
 			s.want(pat, pat, http.MethodGet, organizationPath, "", http.StatusOK, `"deletable":true`)
 			deletable(t, s, fay, fay, false)
-			deletable(t, s, pat, fay, false)
+			deletable(t, s, pat, 900, false)
 			if n := s.count("tasks", pat); n != 2 {
 				t.Fatalf("Pat has %d tasks", n)
 			}
@@ -254,7 +254,7 @@ func TestSomebodyDeletesTheirOwnOrganization(t *testing.T) {
 			// Closed at once: they are in no organization of their own, and may
 			// answer invitations, make one, take their data or leave.
 			s.want(pat, pat, http.MethodGet, "/workspaces", "", http.StatusForbidden, "no_account")
-			list := `{"accounts":[{"accountId":"` + b62(fay) + `","name":"Fay","role":"member"}]}`
+			list := `{"accounts":[{"accountId":"` + b62(900) + `","name":"Fay","role":"member"}]}`
 			if status, body := s.Call(pat, http.MethodGet, "/organizations", ""); status != http.StatusOK || body != list {
 				t.Errorf("Pat's list: %d %s, want %s", status, body, list)
 			}
@@ -262,7 +262,7 @@ func TestSomebodyDeletesTheirOwnOrganization(t *testing.T) {
 			s.want(pat, pat, http.MethodDelete, organizationPath, named("Personal"), http.StatusForbidden, "no_account")
 			// Signed in still, and told so: the app moves them to where they belong.
 			s.want(pat, pat, http.MethodGet, "/auth/user", "", http.StatusOK, `"noAccount"`)
-			s.want(pat, fay, http.MethodGet, "/workspaces", "", http.StatusOK, "w700")
+			s.want(pat, 900, http.MethodGet, "/workspaces", "", http.StatusOK, "")
 
 			s.emptied(pat)
 			if got := s.rows(others...); !slices.Equal(got, theirs) {
@@ -430,8 +430,8 @@ func TestSomebodyInNoOrganizationAcceptsAnInvitation(t *testing.T) {
 			s.name(sam)
 			invitation, _ := s.invite(sam, sam, "pat@example.com", "member")
 			s.want(pat, pat, http.MethodGet, invitedPath, "", http.StatusOK, invitation)
-			s.want(pat, pat, http.MethodPost, invitedPath+"/"+invitation+"/accept", "", http.StatusOK, b62(sam))
-			s.want(pat, sam, http.MethodGet, "/workspaces", "", http.StatusOK, "")
+			s.want(pat, pat, http.MethodPost, invitedPath+"/"+invitation+"/accept", "", http.StatusOK, `"accountId":"`)
+			s.want(pat, s.accountIn(pat, sam), http.MethodGet, "/workspaces", "", http.StatusOK, "")
 		})
 	})
 }
@@ -556,7 +556,7 @@ func TestManyAtOnceMakeOneOrganization(t *testing.T) {
 				all.Add(1)
 				go func() {
 					defer all.Done()
-					if status, _ := s.callOn(pat, fay, http.MethodPost, organizationPath, ""); status == http.StatusOK {
+					if status, _ := s.callOn(pat, 900, http.MethodPost, organizationPath, ""); status == http.StatusOK {
 						made.Add(1)
 					}
 				}()
@@ -565,7 +565,7 @@ func TestManyAtOnceMakeOneOrganization(t *testing.T) {
 			if made.Load() == 0 {
 				t.Fatal("none of them made it")
 			}
-			body := s.want(pat, fay, http.MethodGet, "/organizations", "", http.StatusOK, `"name":"Fay"`)
+			body := s.want(pat, 900, http.MethodGet, "/organizations", "", http.StatusOK, `"name":"Fay"`)
 			if n := strings.Count(body, `"name":"Personal"`); n != 1 {
 				t.Errorf("pat is in %d organizations of their own: %s", n, body)
 			}

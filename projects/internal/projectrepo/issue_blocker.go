@@ -9,7 +9,6 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/agentrq/agentrq-pro/internal/byperson"
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"gorm.io/gorm"
@@ -188,7 +187,6 @@ func (r *repository) DeleteIssueBlocker(ctx context.Context, issueID, blockerID 
 
 // AddIssueActivity adds a row to an issue's history.
 func (r *repository) AddIssueActivity(ctx context.Context, a projectmodel.IssueActivity) error {
-	a.ByUserID = byperson.Of(ctx)
 	return r.conn(ctx).Create(&a).Error
 }
 

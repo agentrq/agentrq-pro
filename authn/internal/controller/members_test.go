@@ -31,16 +31,16 @@ func (m *memory) HoldOrganization(_ context.Context, id int64) (bool, error) {
 	return there, m.call("HoldOrganization")
 }
 
-func (m *memory) GetRole(_ context.Context, organizationID, userID int64) (model.Role, error) {
-	if err := m.call("GetRole"); err != nil {
-		return 0, err
+func (m *memory) GetMember(_ context.Context, organizationID, userID int64) (model.Member, error) {
+	if err := m.call("GetMember"); err != nil {
+		return model.Member{}, err
 	}
 	for _, member := range m.members {
 		if member.OrganizationID == organizationID && member.UserID == userID {
-			return member.Role, nil
+			return member, nil
 		}
 	}
-	return 0, repository.ErrNotFound
+	return model.Member{}, repository.ErrNotFound
 }
 
 func (m *memory) CountPeople(_ context.Context, organizationID int64) (int64, error) {
@@ -266,9 +266,13 @@ func (m *memory) DeleteInvitationsTo(_ context.Context, email string) error {
 	return err
 }
 
-// The people of these tests: Ada's account, on which Bob works as an admin and
-// Cy as a member. Di has an account alone, and nobody else has one.
+// The people of these tests: Ada's organization, which Bob is in as an admin
+// and Cy as a member, each with an account of their own there. Di has an
+// account alone, and nobody else has one.
 const ada, bob, cy, di = 7, 8, 9, 10
+
+// bobThere and cyThere are their accounts in Ada's organization.
+const bobThere, cyThere = 100, 101
 
 // town is a Members on those people, with what it counted.
 type town struct {
@@ -281,6 +285,10 @@ type town struct {
 	// mailed are the emails sent, unless mail is what sending fails with.
 	mailed []string
 	mail   error
+	// closings is how often the server was told to read the closed accounts
+	// again, each of which closing is the answer to.
+	closings int
+	closing  error
 }
 
 // organizationsOf is what knows w's organizations. Those in broke are
@@ -302,8 +310,8 @@ func newTown() *town {
 	for _, id := range w.accounts {
 		w.personal(id)
 	}
-	w.members[100] = model.Member{ID: 100, OrganizationID: 1000 + ada, UserID: bob, Role: model.RoleAdmin}
-	w.members[101] = model.Member{ID: 101, OrganizationID: 1000 + ada, UserID: cy, Role: model.RoleMember}
+	w.members[bobThere] = model.Member{ID: bobThere, OrganizationID: 1000 + ada, UserID: bob, Role: model.RoleAdmin}
+	w.members[cyThere] = model.Member{ID: cyThere, OrganizationID: 1000 + ada, UserID: cy, Role: model.RoleMember}
 	emails := map[string]int64{"ada@example.com": ada, "bob@example.com": bob, "cy@example.com": cy, "di@example.com": di}
 	next := int64(500)
 	w.params = MembersParams{
@@ -319,10 +327,11 @@ func newTown() *town {
 			w.counted = append(w.counted, fmt.Sprint(c.Action, " ", c.UserID))
 		},
 		Seats: func(context.Context) (addon.Seats, error) { return w.license, w.call("Seats") },
-		ToPause: func(_ context.Context, account, person int64) (int64, error) {
-			return account*100 + person, w.call("ToPause")
+		ClosedChanged: func(ctx context.Context) error {
+			// Also when who asked has gone meanwhile.
+			w.closings++
+			return errors.Join(w.closing, ctx.Err())
 		},
-		Paused: func(_ context.Context, account int64) (int64, error) { return account * 10, w.call("Paused") },
 		UserByEmail: func(_ context.Context, email string) (addon.User, error) {
 			if err := w.call("UserByEmail"); err != nil {
 				return addon.User{}, err
@@ -333,7 +342,6 @@ func newTown() *town {
 			return addon.User{}, addon.ErrNotFound
 		},
 	}
-	w.params.Leavers = &Leavers{Repository: w.memory, People: w, Mail: w.params.Mail, Origin: "https://app", Grace: time.Minute, run: func(f func()) { f() }}
 	w.Members = NewMembers(w.params)
 	return w
 }
@@ -348,7 +356,7 @@ func (w *town) People(_ context.Context, ids []int64) (map[int64]entity.Account,
 	return out, w.call("People")
 }
 
-// role is what userID is on Ada's account, "" for nothing.
+// role is what userID is in Ada's organization, "" for nothing.
 func (w *town) role(userID int64) string {
 	for _, m := range w.memory.members {
 		if m.OrganizationID == 1000+ada && m.UserID == userID {
@@ -358,7 +366,25 @@ func (w *town) role(userID int64) string {
 	return ""
 }
 
-func on(personID int64) entity.Acting { return entity.Acting{PersonID: personID, AccountID: ada} }
+// on is a person working on their account in Ada's organization; whoever has
+// none there names hers.
+func on(personID int64) entity.Acting {
+	account, in := map[int64]int64{bob: bobThere, cy: cyThere}[personID]
+	if !in {
+		account = ada
+	}
+	return entity.Acting{PersonID: personID, AccountID: account}
+}
+
+// there is userID's account in Ada's organization, 0 for none.
+func (w *town) there(userID int64) int64 {
+	for id, m := range w.memory.members {
+		if m.OrganizationID == 1000+ada && m.UserID == userID {
+			return id
+		}
+	}
+	return 0
+}
 
 var ctx = context.Background()
 
@@ -411,7 +437,7 @@ func TestInvite(t *testing.T) {
 
 // Nothing is stored when any step fails, and the failure is not an answer.
 func TestInviteFails(t *testing.T) {
-	for _, step := range []string{"GetPersonalID", "GetRole", "GetRole 1", "GetRole 2", "UserByEmail", "Seats", "Transaction", "HoldOrganization", "DeleteExpired", "CreateInvitation", "PlanOf", "CountPeople", "ListInvitations"} {
+	for _, step := range []string{"GetPersonalID", "GetMember", "GetMember 1", "GetMember 2", "UserByEmail", "Seats", "Transaction", "HoldOrganization", "DeleteExpired", "CreateInvitation", "PlanOf", "CountPeople", "ListInvitations"} {
 		w := newTown()
 		if step == "CountPeople" {
 			w.plan.Seats = 9 // counted where a plan says how many
@@ -515,7 +541,7 @@ func TestInvitationsAreListed(t *testing.T) {
 	if _, err := w.Invitations(ctx, on(cy)); !errors.Is(err, ErrNotAdmin) {
 		t.Errorf("a member: %v", err)
 	}
-	for _, step := range []string{"GetPersonalID", "GetRole", "ListInvitations", "CountPlaces", "PlanOf"} {
+	for _, step := range []string{"GetPersonalID", "GetMember", "ListInvitations", "CountPlaces", "PlanOf"} {
 		w.fail = map[string]error{step: errDown}
 		if got, err := w.Invitations(ctx, on(ada)); !errors.Is(err, errDown) || got.Open != nil {
 			t.Errorf("%s: %+v, %v", step, got, err)
@@ -539,7 +565,7 @@ func TestTakeBack(t *testing.T) {
 	if err := w.TakeBack(ctx, entity.Acting{PersonID: di, AccountID: di}, inv.ID); !errors.Is(err, ErrNoInvitation) || len(w.invitations) != 1 {
 		t.Errorf("another organization's: %v", err)
 	}
-	for _, step := range []string{"GetPersonalID", "HoldOrganization", "GetRole", "DeleteInvitation"} {
+	for _, step := range []string{"GetPersonalID", "HoldOrganization", "GetMember", "DeleteInvitation"} {
 		w.fail = map[string]error{step: errDown}
 		if err := w.TakeBack(ctx, on(ada), inv.ID); !errors.Is(err, errDown) {
 			t.Errorf("%s: %v", step, err)
@@ -576,7 +602,7 @@ func TestSetRole(t *testing.T) {
 	if log.Len() != 0 || w.role(cy) != "member" || w.role(ada) != "admin" {
 		t.Errorf("logged %s", log)
 	}
-	for _, step := range []string{"GetRole", "GetRole 1", "SaveRole"} {
+	for _, step := range []string{"GetMember", "GetMember 1", "SaveRole"} {
 		name, _, again := strings.Cut(step, " ")
 		w.fail = map[string]error{name: errDown}
 		if again {
@@ -617,26 +643,33 @@ func TestRemove(t *testing.T) {
 		"nobody there":   {ada, di, ErrNoMember},
 		"not in, leaves": {di, di, ErrNoMember},
 	} {
-		if err := w.Remove(ctx, on(c.by), c.user, nil); !errors.Is(err, c.want) {
+		if err := w.Remove(ctx, on(c.by), c.user); !errors.Is(err, c.want) {
 			t.Errorf("%s: %v, want %v", name, err, c.want)
 		}
 	}
 	for id, by := range map[int64]int64{1: bob, 2: cy, 3: ada} {
 		w.invitations[id] = model.Invitation{ID: id, OrganizationID: 1000 + ada, Email: fmt.Sprint(id), InvitedBy: by}
 	}
-	for _, step := range []string{"DeleteMember", "MemberLeft", "DeleteInvitationsBy"} {
-		w.fail = map[string]error{step: errDown}
-		if err := w.Remove(ctx, on(ada), cy, nil); !errors.Is(err, errDown) || w.role(cy) != "member" || len(w.counted) != 0 || log.Len() != 0 {
+	for _, step := range []string{"GetMember", "GetMember 1", "DeleteMember", "SaveFrozen", "DeleteInvitationsBy"} {
+		name, _, again := strings.Cut(step, " ")
+		w.fail = map[string]error{name: errDown}
+		if again {
+			w.skip[name] = 1
+		}
+		if err := w.Remove(ctx, on(ada), cy); !errors.Is(err, errDown) || w.role(cy) != "member" || len(w.frozen) != 0 || len(w.counted) != 0 || w.closings != 0 || log.Len() != 0 {
 			t.Errorf("%s: %v", step, err)
 		}
 	}
-	w.fail, w.left = nil, nil
-	// Whoever leaves says nothing of the machines: they are the account's.
-	if err := w.Remove(ctx, on(cy), cy, []addon.Connection{{MachineID: 5}}); err != nil || w.role(cy) != "" {
-		t.Errorf("leaves: %v", err)
+	w.fail = nil
+	if err := w.Remove(ctx, on(cy), cy); err != nil || w.role(cy) != "" || w.closings != 1 {
+		t.Errorf("leaves: %v, told %d times", err, w.closings)
 	}
-	if err := w.Remove(ctx, on(ada), bob, []addon.Connection{{MachineID: 5}, {MachineID: 6}}); err != nil || w.role(bob) != "" {
-		t.Errorf("removed: %v", err)
+	// Who asked has gone meanwhile, and the server cannot read the list: it is
+	// out all the same.
+	gone, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := w.Remove(gone, on(ada), bob); err != nil || w.role(bob) != "" || w.closings != 2 || log.Len() == 0 || strings.Contains(log.String(), "only when the list is next read") {
+		t.Errorf("removed: %v, told %d times, logged %s", err, w.closings, log)
 	}
 	for _, want := range []string{`"action":"organization.leave"`, `"action":"organization.member.remove"`, `"member_id":"00000000008"`} {
 		if !strings.Contains(log.String(), want) {
@@ -646,32 +679,68 @@ func TestRemove(t *testing.T) {
 	if !slices.Equal(w.counted, []string{"organization_member_remove 9", "organization_member_remove 7"}) {
 		t.Errorf("counted %v", w.counted)
 	}
-	// The server is told who left each time, to pause their work and end the
-	// tokens of the account's agents.
-	if !slices.Equal(w.left, []string{"9 left 7 no list", "8 left 7 [5 6]"}) {
-		t.Errorf("told %q", w.left)
+	// Their accounts there are kept, under the ids they had.
+	for id, person := range map[int64]int64{bobThere: bob, cyThere: cy} {
+		if f := w.frozen[id]; f.ID != id || f.UserID != person || f.OrganizationID != 1000+ada || f.CreatedAt.IsZero() {
+			t.Errorf("account %d: frozen %+v", id, f)
+		}
 	}
 	// Their open invitations went with them, or Bob is back by one of his own.
 	if len(w.invitations) != 1 || w.invitations[3].InvitedBy != ada {
 		t.Errorf("open: %v", w.invitations)
 	}
 	// Each has their own still.
-	if len(w.memory.members) != 4 {
-		t.Errorf("%v", w.memory.members)
+	if len(w.memory.members) != 4 || len(w.frozen) != 2 {
+		t.Errorf("%v, frozen %v", w.memory.members, w.frozen)
 	}
 	// The organization is gone meanwhile.
 	delete(w.organizations, 1000+ada)
-	if err := w.Remove(ctx, on(ada), cy, nil); !errors.Is(err, ErrNoAccount) {
+	if err := w.Remove(ctx, on(ada), cy); !errors.Is(err, ErrNoAccount) {
 		t.Errorf("no organization: %v", err)
 	}
 }
 
-// An invitation taken back between being read and being used lets nobody in.
+// Who is out and invited again has the account they had, and the server hears
+// that it is open.
+func TestRejoin(t *testing.T) {
+	log := logged(t)
+	w := newTown()
+	if err := w.Remove(ctx, on(ada), cy); err != nil {
+		t.Fatal(err)
+	}
+	w.invitations[1] = model.Invitation{ID: 1, OrganizationID: 1000 + ada, Email: "cy@example.com", Role: model.RoleMember, ExpiresAt: time.Now().Add(time.Hour)}
+	w.failing(t, func() error {
+		_, err := w.Accept(ctx, cy, 1)
+		if len(w.frozen) != 1 || w.closings != 1 {
+			t.Errorf("thawed: %v, told %d times", w.frozen, w.closings)
+		}
+		return err
+	}, "GetFrozen", "CreateMember", "DeleteFrozen", "PlanOf")
+	w.closing = errDown
+	if account, err := w.Accept(ctx, cy, 1); err != nil || account != cyThere || w.role(cy) != "member" || len(w.frozen) != 0 || w.closings != 2 {
+		t.Errorf("%d, %v, %q, frozen %v, told %d times", account, err, w.role(cy), w.frozen, w.closings)
+	}
+	if !strings.Contains(log.String(), "only when the list is next read") {
+		t.Errorf("logged %s", log)
+	}
+}
+
+// Who is in already has the account they have, and a read that failed is no
+// answer.
 func TestJoinTakenBackMeanwhile(t *testing.T) {
 	w := newTown()
-	joined, err := join(ctx, w.memory, ada, 1, model.Member{ID: 300, OrganizationID: 1000 + ada, UserID: di, Role: model.RoleAdmin})
-	if joined || err != nil || w.role(di) != "" {
-		t.Errorf("%v, %v, %q", joined, err, w.role(di))
+	account, again, err := join(ctx, w.memory, ada, 1, model.Member{ID: 300, OrganizationID: 1000 + ada, UserID: di, Role: model.RoleAdmin})
+	if account != 0 || again || err != nil || w.role(di) != "" {
+		t.Errorf("%d, %v, %v, %q", account, again, err, w.role(di))
+	}
+	w.organizations[1000+ada] = model.Organization{ID: 1000 + ada, Name: "Acme"}
+	w.invitations[1] = model.Invitation{ID: 1, OrganizationID: 1000 + ada, Email: "di@example.com", ExpiresAt: time.Now().Add(time.Hour)}
+	ended := w.invitations[1]
+	ended.ExpiresAt = time.Now().Add(-time.Second)
+	w.held = func() { w.invitations[1] = ended }
+	w.fail = map[string]error{"GetMember": errDown}
+	if account, err := w.Accept(ctx, di, 1); !errors.Is(err, errDown) || account != 0 {
+		t.Errorf("%d, %v", account, err)
 	}
 }
 
@@ -694,43 +763,34 @@ func TestBeforeDelete(t *testing.T) {
 	w.invitations[1] = model.Invitation{ID: 1, OrganizationID: 1000 + ada, Email: "e@example.com"}
 	w.invitations[2] = model.Invitation{ID: 2, OrganizationID: 1000 + di, Email: "ada@example.com"}
 	w.invitations[3] = model.Invitation{ID: 3, OrganizationID: 1000 + di, Email: "e@example.com"}
-	if err := BeforeDelete(ctx, w.memory, ada, "Ada@example.com", func(int64) {}); !errors.Is(err, ErrOthersIn) || len(w.invitations) != 3 {
+	if err := BeforeDelete(ctx, w.memory, ada, "Ada@example.com"); !errors.Is(err, ErrOthersIn) || len(w.invitations) != 3 {
 		t.Errorf("others are in: %v", err)
 	}
 	w.accounts = []int64{ada, di} // those of the others are gone
-	for _, step := range []string{"GetPersonalID", "HoldOrganization", "ListMembers", "CountAccounts", "DeleteInvitationsOf", "ListJoined", "MemberLeft", "DeleteInvitationsTo", "DeleteEmails"} {
+	for _, step := range []string{"GetPersonalID", "HoldOrganization", "ListMembers", "CountAccounts", "DeleteInvitationsOf", "DeleteInvitationsTo", "DeleteEmails"} {
 		m := newTown()
-		m.memory.members[102] = model.Member{ID: 102, OrganizationID: 1000 + di, UserID: ada, Role: model.RoleMember}
 		m.accounts = []int64{ada}
 		m.fail[step] = errDown
-		if err := BeforeDelete(ctx, m.memory, ada, "ada@example.com", func(int64) {}); !errors.Is(err, errDown) {
+		if err := BeforeDelete(ctx, m.memory, ada, "ada@example.com"); !errors.Is(err, errDown) {
 			t.Errorf("%s: %v", step, err)
 		}
 	}
 	w.emails = map[string]int64{entity.HashToken("ada@example.com"): 3, entity.HashToken("e@example.com"): 1}
-	if err := BeforeDelete(ctx, w.memory, ada, "Ada@example.com", func(int64) {}); err != nil || !slices.Equal(slices.Collect(maps.Keys(w.invitations)), []int64{3}) {
+	if err := BeforeDelete(ctx, w.memory, ada, "Ada@example.com"); err != nil || !slices.Equal(slices.Collect(maps.Keys(w.invitations)), []int64{3}) {
 		t.Errorf("%v, %v", err, w.invitations)
 	}
 	if len(w.emails) != 1 || w.emails[entity.HashToken("e@example.com")] != 1 {
 		t.Errorf("emails are counted for %v", w.emails)
 	}
-	if err := BeforeDelete(ctx, w.memory, 99, "e@example.com", func(int64) {}); err != nil || len(w.invitations) != 0 {
+	if err := BeforeDelete(ctx, w.memory, 99, "e@example.com"); err != nil || len(w.invitations) != 0 {
 		t.Errorf("no organization of their own: %v, %v", err, w.invitations)
-	}
-	// Only the accounts of others are left, in one order.
-	if len(w.left) != 0 {
-		t.Errorf("told %q", w.left)
-	}
-	w.memory.members[90] = model.Member{ID: 90, OrganizationID: 1000 + di, UserID: cy, Role: model.RoleMember}
-	if err := BeforeDelete(ctx, w.memory, cy, "cy@example.com", func(int64) {}); err != nil || !slices.Equal(w.left, []string{"9 left 7 no list", "9 left 10 no list"}) {
-		t.Errorf("a member: %v, told %q", err, w.left)
 	}
 }
 
 func (m *memory) ListJoined(_ context.Context, userID int64) (out []model.Joined, err error) {
 	for _, id := range slices.Sorted(maps.Keys(m.members)) {
 		if row := m.members[id]; row.UserID == userID {
-			out = append(out, model.Joined{AccountID: row.OrganizationID - 1000, Role: row.Role})
+			out = append(out, model.Joined{AccountID: id, OwnerID: row.OrganizationID - 1000, Role: row.Role})
 		}
 	}
 	return out, m.call("ListJoined")
@@ -752,37 +812,19 @@ func TestTheOrganizationsPage(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// Cy is no admin, and is not told of what waits for one.
-		if want := map[int64]int64{ada: 70, bob: 70}[person]; org.PausedWork != want {
-			t.Errorf("person %d is told of %d paused, want %d", person, org.PausedWork, want)
-		}
 		if org.Name != name || !org.Inviting || org.In != 3 || org.Invited != 1 || org.Seats != 5 || len(org.Members) != 3 {
 			t.Errorf("person %d: %q, inviting %v, %+v, %d members", person, org.Name, org.Inviting, org.Places, len(org.Members))
 		}
+		for _, m := range org.Members {
+			if m.Founder != (m.Account.ID == ada) {
+				t.Errorf("person %d: %d is the founder: %v", person, m.Account.ID, m.Founder)
+			}
+		}
 	}
-	for _, step := range []string{"GetOrganization", "CountPlaces", "PlanOf", "Paused"} {
+	for _, step := range []string{"GetOrganization", "CountPlaces", "PlanOf"} {
 		w.fail = map[string]error{step: errDown}
 		if _, err := w.Organization(ctx, on(ada)); !errors.Is(err, errDown) {
 			t.Errorf("%s broken: %v", step, err)
 		}
 	}
-}
-
-// An admin asks what waits of anybody, a member of themselves alone.
-func TestWaiting(t *testing.T) {
-	w := newTown()
-	for name, c := range map[string]struct {
-		by, user, want int64
-		err            error
-	}{
-		"an admin of a member":  {bob, cy, 709, nil},
-		"a member of their own": {cy, cy, 709, nil},
-		"a member of another":   {cy, bob, 0, ErrNotAdmin},
-		"nobody there":          {ada, di, 0, ErrNoMember},
-	} {
-		if got, err := w.Waiting(ctx, on(c.by), c.user); got != c.want || !errors.Is(err, c.err) {
-			t.Errorf("%s: %d, %v, want %d, %v", name, got, err, c.want, c.err)
-		}
-	}
-	w.failing(t, func() error { _, err := w.Waiting(ctx, on(ada), cy); return err }, "GetPersonalID", "GetRole", "ToPause")
 }

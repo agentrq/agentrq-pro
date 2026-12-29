@@ -51,13 +51,12 @@ var onThePage = map[string]struct {
 	why, apart string
 	refused    bool
 }{
-	"GET /api/v1/auth/user":                         {why: "it names the account worked on", apart: `"accountId":"[^"]*",`},
-	"POST /api/v1/auth/refresh":                     {why: "it names the account worked on", apart: `"accountId":"[^"]*",`},
-	"GET /api/v1/push/subscription":                 {why: "a workspace is of the account worked on", refused: true},
-	"DELETE /api/v1/push/subscription":              {why: "a workspace is of the account worked on", refused: true},
-	"POST /api/v1/push/subscribe":                   {why: "a member gets no push", refused: true},
-	"POST /api/v1/browser/ticket":                   {why: "the extension works on one's own account", refused: true},
-	"POST /api/v1/invitations/:invitationId/accept": {why: "an invitation is accepted on one's own account", refused: true},
+	"GET /api/v1/auth/user":            {why: "it names the account worked on", apart: `"accountId":"[^"]*",`},
+	"POST /api/v1/auth/refresh":        {why: "it names the account worked on", apart: `"accountId":"[^"]*",`},
+	"GET /api/v1/push/subscription":    {why: "a workspace is of the account worked on", refused: true},
+	"DELETE /api/v1/push/subscription": {why: "a workspace is of the account worked on", refused: true},
+	"POST /api/v1/push/subscribe":      {why: "a member gets no push", refused: true},
+	"POST /api/v1/browser/ticket":      {why: "the extension works on one's own account", refused: true},
 }
 
 // newMember is another member of founder's organization, working on their own
@@ -195,7 +194,7 @@ func TestAMembersOwnRoutesAreTheirs(t *testing.T) {
 			if !read {
 				ofFirst = s.ownThings(first, r.kinds(), n-1)
 			}
-			got := ask(first, s.workingOn(first, founder.id), ofFirst)
+			got := ask(first, s.inOrganizationOf(first, founder), ofFirst)
 			a, b := said(first, got), said(second, want)
 			rule := onThePage[key]
 			if rule.refused {

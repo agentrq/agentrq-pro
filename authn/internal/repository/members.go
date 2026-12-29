@@ -24,9 +24,9 @@ type Members interface {
 	// until the transaction ends. It is whether there is one: a deleted one is
 	// not.
 	HoldOrganization(ctx context.Context, id int64) (bool, error)
-	// GetRole is the role of userID in the organization; ErrNotFound when
+	// GetMember is userID's membership of the organization; ErrNotFound when
 	// they are not in it.
-	GetRole(ctx context.Context, organizationID, userID int64) (model.Role, error)
+	GetMember(ctx context.Context, organizationID, userID int64) (model.Member, error)
 	// CountPeople is how many are in the organization or invited to it. Here
 	// and below, an invitation past its end is none.
 	CountPeople(ctx context.Context, organizationID int64) (int64, error)
@@ -117,15 +117,15 @@ func HoldOrganization(tx *gorm.DB, id int64) (bool, error) {
 	return res.RowsAffected > 0, res.Error
 }
 
-func (r *repository) GetRole(ctx context.Context, organizationID, userID int64) (model.Role, error) {
-	var roles []model.Role
-	if err := r.conn(ctx).Model(&model.Member{}).Where("organization_id = ? AND user_id = ?", organizationID, userID).Pluck("role", &roles).Error; err != nil {
-		return 0, err
+func (r *repository) GetMember(ctx context.Context, organizationID, userID int64) (model.Member, error) {
+	var found []model.Member
+	if err := r.conn(ctx).Where("organization_id = ? AND user_id = ?", organizationID, userID).Find(&found).Error; err != nil {
+		return model.Member{}, err
 	}
-	if len(roles) == 0 {
-		return 0, ErrNotFound
+	if len(found) == 0 {
+		return model.Member{}, ErrNotFound
 	}
-	return roles[0], nil
+	return found[0], nil
 }
 
 func (r *repository) CountPeople(ctx context.Context, organizationID int64) (int64, error) {

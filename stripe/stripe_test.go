@@ -509,8 +509,9 @@ func TestAClosedAccountAnswersInvitationsAndLetsPeopleGo(t *testing.T) {
 		wants(bob, bob, "POST", "/organization-invitations/later", "", 204, "")
 		wants(bob, bob, "POST", "/organization-invitations/"+id+"/decline", "", 204, "")
 		id, _ = invites()
-		wants(bob, bob, "POST", "/organization-invitations/"+id+"/accept", "", 200, monoflake.ID(ada).String())
-		wants(bob, ada, "GET", "/workspaces", "", 200, "")
+		var joined struct{ AccountID string }
+		must(t, json.Unmarshal([]byte(wants(bob, bob, "POST", "/organization-invitations/"+id+"/accept", "", 200, `"accountId"`)), &joined))
+		wants(bob, monoflake.IDFromBase62(joined.AccountID).Int64(), "GET", "/workspaces", "", 200, "")
 
 		// Bob's own organization is closed: its people still go from it, and
 		// nobody new is invited.
@@ -520,17 +521,17 @@ func TestAClosedAccountAnswersInvitationsAndLetsPeopleGo(t *testing.T) {
 		joins := func() {
 			t.Helper()
 			must(t, s.DB().Exec("DELETE FROM addon_authn_members WHERE id = 3").Error,
+				s.DB().Exec("DELETE FROM addon_authn_frozen WHERE id = 3").Error,
 				s.DB().Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (3, ?, ?, ?, 2)", time.Now(), his, eve).Error)
 		}
 		joins()
 		wants(bob, bob, "GET", "/organization/invitations", "", 200, `"invitations":[]`)
 		wants(bob, bob, "DELETE", "/organization/invitations/0000000000z", "", 404, "")
-		// What the question before a removal reads, to choose who asks first.
-		wants(bob, bob, "GET", "/machines", "", 200, `"machines"`)
 		wants(bob, bob, "POST", "/organization/invitations", `{"email":"cy@example.com","role":"member"}`, 403, `"account_closed"`)
 		wants(bob, bob, "DELETE", "/organization/members/"+monoflake.ID(eve).String(), "", 204, "")
 		joins()
-		wants(eve, bob, "DELETE", "/organization/members/"+monoflake.ID(eve).String(), "", 204, "")
+		// She leaves from her account there, the membership's.
+		wants(eve, 3, "DELETE", "/organization/members/"+monoflake.ID(eve).String(), "", 204, "")
 	})
 }
 

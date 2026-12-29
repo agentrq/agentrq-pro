@@ -48,12 +48,6 @@
         <router-link to="/" class="inline-flex text-[11px] font-black uppercase tracking-widest text-gray-700 dark:text-zinc-200 underline">Go to AgentRQ</router-link>
       </template>
 
-      <template v-else-if="state === 'elsewhere'">
-        <h1 class="text-xl font-black text-gray-900 dark:text-white leading-tight">Switch to your own account to accept</h1>
-        <p data-test="accept-elsewhere" class="text-sm text-gray-500 dark:text-zinc-400">You are working in someone else’s account. Switch to your own, then open the invitation link again.</p>
-        <router-link to="/" class="inline-flex text-[11px] font-black uppercase tracking-widest text-gray-700 dark:text-zinc-200 underline">Go to AgentRQ</router-link>
-      </template>
-
       <template v-else-if="state === 'teamLimit'">
         <h1 class="text-xl font-black text-gray-900 dark:text-white leading-tight">You are in as many teams as this server allows</h1>
         <p data-test="accept-team-limit" class="text-sm text-gray-500 dark:text-zinc-400">{{ err.message }}</p>
