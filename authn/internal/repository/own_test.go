@@ -8,6 +8,9 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
+
+	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -108,6 +111,56 @@ func TestOwnOrganizations(t *testing.T) {
 		s.must(s.db.Model(&model.Organization{}).Where("id = ?", 71).Update("deleted_at", at).Error)
 		if _, err := (Accounts{}).Get(s.db, 710); !errors.Is(err, errDown) {
 			t.Errorf("not read: %v", err)
+		}
+	})
+}
+
+// Of two who hold one person the second waits for the first. Nobody is held
+// where there is no such person, and a failure is one.
+func TestHoldPerson(t *testing.T) {
+	onEach(t, func(t *testing.T, s *store) {
+		s.addAccount(7, "ada@example.com", nil)
+		hold := func(id int64) error {
+			return s.db.Transaction(func(tx *gorm.DB) error { return HoldPerson(tx, id) })
+		}
+		s.must(hold(7))
+		s.must(hold(404))
+		stop := s.fail("update", 1)
+		if err := hold(7); !errors.Is(err, errDown) {
+			t.Errorf("not held: %v", err)
+		}
+		stop()
+		if s.db.Name() != "postgres" {
+			return // SQLite has one writer at a time
+		}
+		first := s.db.Begin()
+		defer first.Rollback()
+		s.must(HoldPerson(first, 7))
+		second := make(chan error, 1)
+		go func() { second <- hold(7) }()
+		select {
+		case err := <-second:
+			t.Fatalf("held by two at once: %v", err)
+		case <-time.After(500 * time.Millisecond):
+		}
+		s.must(first.Commit().Error)
+		s.must(<-second)
+	})
+}
+
+// lockTimeout is Postgres' error for a row somebody else has for too long.
+type lockTimeout struct{}
+
+func (lockTimeout) Error() string    { return "lock not available" }
+func (lockTimeout) SQLState() string { return "55P03" }
+
+// A transaction that waited too long says that somebody else is busy, and
+// keeps the reason.
+func TestATransactionThatWaitedTooLong(t *testing.T) {
+	onEach(t, func(t *testing.T, s *store) {
+		err := s.Transaction(ctx, func(Repository) error { return lockTimeout{} })
+		if !errors.Is(err, ErrBusy) || !errors.Is(err, lockTimeout{}) {
+			t.Errorf("%v", err)
 		}
 	})
 }

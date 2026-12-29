@@ -453,6 +453,31 @@ func TestWhatWasCanceled(t *testing.T) {
 	}
 }
 
+func TestWhyItWasCanceled(t *testing.T) {
+	s := New(t)
+	s.Hold("cus_1", Subscription{ID: "sub_1", Status: "trialing"})
+	// stripe-go sends what a DELETE says in its query.
+	send := func(method, query string) string {
+		t.Helper()
+		rq, _ := http.NewRequest(method, s.URL+"/v1/subscriptions/sub_1"+query, nil)
+		rq.Header.Set("Authorization", "Bearer "+Key)
+		res, err := http.DefaultClient.Do(rq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		body, _ := io.ReadAll(res.Body)
+		return string(body)
+	}
+	if body := send(http.MethodGet, ""); strings.Contains(body, "cancellation_details") {
+		t.Errorf("not cancelled: %s", body)
+	}
+	send(http.MethodDelete, "?cancellation_details[comment]=twice")
+	if body := send(http.MethodGet, ""); !strings.Contains(body, `"cancellation_details":{"comment":"twice"}`) {
+		t.Errorf("why: %s", body)
+	}
+}
+
 func TestEndpoints(t *testing.T) {
 	s := New(t)
 	s.AddEndpoint(Endpoint{ID: "we_a", URL: "https://a.example"})
