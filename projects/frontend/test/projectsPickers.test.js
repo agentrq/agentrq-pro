@@ -600,6 +600,90 @@ describe('DayButton', () => {
     expect(r.state.changes).toEqual(['2027-02-01']);
   });
 
+  // A day chosen in the browser's picker: the field changes with no key down.
+  const pickDay = (r, value) => {
+    picker(r).value = value;
+    picker(r).dispatchEvent(new Event('change'));
+  };
+  const opened = (props = {}) => {
+    const r = mount(DayButton, { modelValue: '2027-01-15', label: 'Target date', ...props });
+    picker(r).showPicker = vi.fn();
+    return r;
+  };
+  const click = (el, detail) => el.dispatchEvent(new MouseEvent('click', { bubbles: true, detail }));
+
+  it('holds the field focused while the picker is open, so leaving it closes the picker', async () => {
+    const r = opened();
+    click(button(r), 1);
+    await nextTick();
+    expect(document.activeElement).toBe(picker(r));
+    expect(picker(r).hasAttribute('aria-hidden')).toBe(false);
+    expect(picker(r).getAttribute('aria-label')).toBe('Target date');
+    // Opened with the mouse: no focus ring on the day.
+    expect(button(r).classList.contains('ring-2')).toBe(false);
+    picker(r).blur();
+    await nextTick();
+    expect(picker(r).getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('closes the picker once a day is picked with the mouse', async () => {
+    const r = opened();
+    click(button(r), 1);
+    pickDay(r, '2027-02-01');
+    expect(r.state.changes).toEqual(['2027-02-01']);
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('gives the button the focus back when it was opened from the keyboard', async () => {
+    const r = opened();
+    click(button(r), 0);
+    await nextTick();
+    expect(button(r).classList.contains('ring-2')).toBe(true);
+    pickDay(r, '2027-02-01');
+    expect(document.activeElement).toBe(button(r));
+  });
+
+  it('goes back to the button on Enter, Escape or Tab in the unseen field, and keeps other keys', () => {
+    const r = opened();
+    const outside = vi.fn();
+    r.el.addEventListener('keydown', outside);
+    for (const [k, kept] of [['Enter', true], ['Escape', true], ['Tab', false]]) {
+      click(button(r), 0);
+      const e = key(picker(r), k);
+      expect(document.activeElement).toBe(button(r));
+      expect(e.defaultPrevented).toBe(kept);
+    }
+    // Only Tab goes on past the field: Escape would else leave the page.
+    expect(outside.mock.calls.map(([e]) => e.key)).toEqual(['Tab']);
+    click(button(r), 0);
+    expect(key(picker(r), 'ArrowUp').defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(picker(r));
+  });
+
+  it('keeps the field while a day is being typed into it, or a phone\'s wheels turn', () => {
+    const r = opened();
+    click(button(r), 1);
+    key(picker(r), '2');
+    pickDay(r, '2027-02-02');
+    expect(document.activeElement).toBe(picker(r));
+    picker(r).dispatchEvent(new KeyboardEvent('keyup', { key: '2' }));
+    vi.stubGlobal('matchMedia', (q) => ({ matches: q === '(pointer: coarse)' }));
+    pickDay(r, '2027-02-03');
+    expect(document.activeElement).toBe(picker(r));
+    vi.stubGlobal('matchMedia', () => ({ matches: false }));
+    pickDay(r, '2027-02-04');
+    expect(document.activeElement).toBe(document.body);
+    vi.unstubAllGlobals();
+    // A key whose release went elsewhere does not outlast the field's focus.
+    click(button(r), 1);
+    key(picker(r), '2');
+    picker(r).blur();
+    click(button(r), 1);
+    pickDay(r, '2027-02-05');
+    expect(document.activeElement).toBe(document.body);
+    expect(r.state.changes).toEqual(['2027-02-02', '2027-02-03', '2027-02-04', '2027-02-05']);
+  });
+
   it('without showPicker, or refused, focuses the field instead', () => {
     const r = mount(DayButton, { modelValue: '' });
     picker(r).showPicker = () => { throw new Error('NotAllowedError'); };

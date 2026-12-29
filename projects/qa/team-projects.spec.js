@@ -132,6 +132,24 @@ test('a project made by one member shows to the other as it is made, and the cap
   await shots(ada, 'project')
   await shots(bea, 'project-bea')
 
+  // A day is picked in the browser's calendar, opened from a field nobody sees.
+  // The field holds the focus while it is open, and leaves it once a day is
+  // picked: Safari's calendar closes only then.
+  const start = ada.locator('[data-test=day-button]:visible').first()
+  const startButton = start.getByRole('button')
+  const startField = start.getByTestId('day-input')
+  await startButton.click()
+  await expect(startField).toBeFocused()
+  await startField.fill(day(1))
+  await expect(startField).not.toBeFocused()
+  await expect(startButton).not.toBeFocused()
+  await expect(bea.locator('[data-test=day-button]:visible').first()).not.toHaveText('Start')
+  // Opened from the keyboard, the day gets the focus back.
+  await startButton.press('Enter')
+  await expect(startField).toBeFocused()
+  await startField.fill(day(2))
+  await expect(startButton).toBeFocused()
+
   // A change from a version someone has changed since is refused, never applied.
   const stale = await ada.request.patch(`${API}/teams/${team.id}/projects/${projectId}`, { data: { priority: 'low', version: created.project.version } })
   expect(stale.status()).toBe(409)
