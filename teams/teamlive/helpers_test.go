@@ -32,9 +32,19 @@ import (
 // AnyListening see them: a user listens once open, and what Live sends a
 // user who listens is kept for them until it is taken. One sent to a user
 // who does not is dropped, as the server drops it.
+// Its waits between two failed reads are instant, the third calling recover.
 type pages struct {
-	open map[int64]bool
-	sent map[int64][]addon.LiveEvent
+	open    map[int64]bool
+	sent    map[int64][]addon.LiveEvent
+	waits   int
+	recover func()
+}
+
+func (p *pages) wait(context.Context, time.Duration) bool {
+	if p.waits++; p.waits == 3 && p.recover != nil {
+		p.recover()
+	}
+	return true
 }
 
 func newPages() *pages { return &pages{open: map[int64]bool{}, sent: map[int64][]addon.LiveEvent{}} }
@@ -57,6 +67,7 @@ func (p *pages) live(liveTask func(ctx context.Context, e addon.Event) (addon.Li
 		Listening:    func(userID int64) bool { return p.open[userID] },
 		AnyListening: func() bool { return len(p.open) > 0 },
 		LiveTask:     liveTask,
+		Sleep:        p.wait,
 		Users:        peopletest.Users(addon.User{ID: 1, Name: "Alice"}, addon.User{ID: 2, Name: "Bob"}, addon.User{ID: 3, Name: "Dave"}),
 	}
 }

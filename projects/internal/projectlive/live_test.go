@@ -9,12 +9,16 @@ import (
 	"errors"
 	"reflect"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/mustafaturan/monoflake"
+	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq-pro/internal/again"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectevent"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -230,14 +234,84 @@ func TestIssuesChanged(t *testing.T) {
 	}
 }
 
-func TestReadFailuresSendNothing(t *testing.T) {
-	ctx := context.Background()
+// untilRead is h's Host whose waits are instant, the third calling recover.
+func untilRead(h *host, recover func()) Host {
+	out, waits := h.Host(), 0
+	out.Retries = again.NewGroup(func(context.Context, time.Duration) bool {
+		if waits++; waits == 3 {
+			recover()
+		}
+		return true
+	})
+	return out
+}
+
+// A read that fails is made again, and then each page is told once.
+func TestAFailedReadIsMadeAgain(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // the request that made the change is over
+	issue := addon.LiveEvent{Type: "team.issue.updated", Scope: 1, Payload: map[string]string{"id": id(5), "action": "issue_update"}}
+	parts := addon.LiveEvent{Type: "team.project.updated", Scope: 1, Payload: map[string]string{"action": "project_parts_drop"}}
+	owner := func(teamID int64) addon.LiveEvent {
+		return addon.LiveEvent{Type: "team.project.updated", Scope: teamID, Payload: map[string]string{"action": "workspace.updated"}}
+	}
+	issues := func(p *Publisher) { p.IssuesChanged(ctx, []int64{5}) }
+	task := func(p *Publisher) {
+		p.follow(ctx, addon.Event{Type: "task.updated", Resource: "task", ResourceID: 7})
+	}
+	workspace := func(p *Publisher) { p.follow(ctx, addon.Event{Type: "workspace.updated", UserID: 10}) }
+	owners := []sent{{10, owner(1)}, {10, owner(2)}, {12, owner(1)}}
+	for name, c := range map[string]struct {
+		repo repo
+		do   func(p *Publisher)
+		want []sent
+	}{
+		"the issues":           {repo{issuesErr: errBoom}, issues, []sent{{10, issue}, {12, issue}}},
+		"their members":        {repo{membersErr: errBoom}, issues, []sent{{10, issue}, {12, issue}}},
+		"a team's members":     {repo{membersErr: errBoom}, func(p *Publisher) { p.PartsDropped(ctx, 1) }, []sent{{10, parts}, {12, parts}}},
+		"an owner's teams":     {repo{teamsErr: errBoom}, workspace, owners},
+		"those teams' members": {repo{membersErr: errBoom}, workspace, owners},
+		"a task's issue":       {repo{taskErr: errBoom}, task, []sent{{10, issue}, {12, issue}}},
+	} {
+		h, r := &host{}, c.repo
+		c.do(New(&r, untilRead(h, func() { r = repo{} })))
+		var got []sent
+		for deadline := time.Now().Add(5 * time.Second); len(got) < len(c.want) && time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+			got = append(got, h.took()...)
+		}
+		sort.SliceStable(got, func(i, j int) bool { return got[i].UserID < got[j].UserID })
+		if !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: sent %+v, want %+v", name, got, c.want)
+		}
+	}
+}
+
+// logged passes on each line logged.
+type logged chan string
+
+func (l logged) Write(b []byte) (int, error) {
+	l <- string(b)
+	return len(b), nil
+}
+
+// A read that never works is given up, with nobody told.
+func TestAReadThatNeverWorksIsGivenUp(t *testing.T) {
+	old := zlog.Logger
+	t.Cleanup(func() { zlog.Logger = old })
+	lines := make(logged, 9)
+	zlog.Logger = zerolog.New(lines)
 	h := &host{}
-	New(&repo{issuesErr: errBoom}, h.Host()).IssuesChanged(ctx, []int64{5})
-	New(&repo{membersErr: errBoom}, h.Host()).IssuesChanged(ctx, []int64{5})
-	New(&repo{membersErr: errBoom}, h.Host()).PartsDropped(ctx, 1)
-	New(&repo{teamsErr: errBoom}, h.Host()).follow(ctx, addon.Event{Type: "workspace.updated", UserID: 10})
-	New(&repo{taskErr: errBoom}, h.Host()).follow(ctx, addon.Event{Type: "task.updated", Resource: "task", ResourceID: 7})
+	New(&repo{membersErr: errBoom}, untilRead(h, func() {})).PartsDropped(context.Background(), 1)
+	for _, want := range []string{"it is read again", "were not told"} {
+		select {
+		case got := <-lines:
+			if !strings.Contains(got, want) {
+				t.Errorf("logged %s, want %q", got, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%q is not logged", want)
+		}
+	}
 	if got := h.took(); len(got) != 0 {
 		t.Errorf("sent %v", got)
 	}

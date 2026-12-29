@@ -71,7 +71,7 @@ func TestAnEventFromBeforeAResetIsSent(t *testing.T) {
 					reset(h)
 				}
 			})
-			if err := f.c.dispatch(context.Background(), addon.Event{Type: "workspace.updated", WorkspaceID: c.in, Resource: "workspace", ResourceID: c.in}); err != nil {
+			if err := f.dispatch(context.Background(), addon.Event{Type: "workspace.updated", WorkspaceID: c.in, Resource: "workspace", ResourceID: c.in}); err != nil {
 				t.Fatal(err)
 			}
 			data, _ := f.queued(t)[w.ID]["data"].(map[string]any)
@@ -91,11 +91,11 @@ func TestAnEventOfAWorkspaceResetThenDeleted(t *testing.T) {
 	f.host.set(f.was(t))
 	f.host.remove(wsID)
 	f.host.set(func(h *host) { h.resetsErr = errDown })
-	if err := f.c.dispatch(context.Background(), ev); !errors.Is(err, errDown) {
+	if err := f.dispatch(context.Background(), ev); !errors.Is(err, errDown) {
 		t.Errorf("with the resets failing = %v", err)
 	}
 	f.host.set(func(h *host) { h.resetsErr = nil })
-	if err := f.c.dispatch(context.Background(), ev); err != nil {
+	if err := f.dispatch(context.Background(), ev); err != nil {
 		t.Fatal(err)
 	}
 	if data, _ := f.queued(t)[w.ID]["data"].(map[string]any); data == nil || data["workspaceId"] != idString(wsID) {
@@ -113,7 +113,7 @@ func TestAWaitingMessageIsSentWithTheIDsNow(t *testing.T) {
 	quoting := addon.Event{Type: "workspace.updated", WorkspaceID: wasFork, Actor: `"` + idString(wasWS) + `"`}
 	for _, step := range []func(){func() {}, func() { f.host.set(reset) }} {
 		step()
-		if err := f.c.dispatch(ctx, quoting); err != nil {
+		if err := f.dispatch(ctx, quoting); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -265,7 +265,7 @@ func TestResetsListedOutOfOrderAreFollowed(t *testing.T) {
 		h.workspaces[newerWS] = addon.Workspace{ID: newerWS, UserID: owner}
 		h.resets = resets
 	})
-	if err := f.c.dispatch(ctx, addon.Event{Type: "workspace.updated", WorkspaceID: wsID}); err != nil {
+	if err := f.dispatch(ctx, addon.Event{Type: "workspace.updated", WorkspaceID: wsID}); err != nil {
 		t.Fatal(err)
 	}
 	if data, _ := f.queued(t)[w.ID]["data"].(map[string]any); data == nil || data["workspaceId"] != idString(newerWS) {
@@ -347,7 +347,7 @@ func TestAnEventAfterAResetNoHookSawFindsTheWebhooks(t *testing.T) {
 			reset(h, wsID, newWS)
 			h.workspaces[forkID] = addon.Workspace{ID: forkID, UserID: owner, ForkOfID: newWS}
 		})
-		err := f.c.dispatch(ctx, addon.Event{Type: "workspace.updated", WorkspaceID: c.in})
+		err := f.dispatch(ctx, addon.Event{Type: "workspace.updated", WorkspaceID: c.in})
 		if !errors.Is(err, c.move) || (err == nil) != (c.move == nil) {
 			t.Fatalf("%s: err = %v", name, err)
 		}
@@ -374,7 +374,7 @@ func TestAnEventWhoseWebhooksAnotherMovedIsQueued(t *testing.T) {
 		}
 	}
 	f.repo.listed = func() { f.repo.listed = move }
-	if err := f.c.dispatch(ctx, addon.Event{Type: "workspace.updated", WorkspaceID: forkID}); err != nil {
+	if err := f.dispatch(ctx, addon.Event{Type: "workspace.updated", WorkspaceID: forkID}); err != nil {
 		t.Fatal(err)
 	}
 	if data, _ := f.queued(t)[w.ID]["data"].(map[string]any); data == nil || data["workspaceId"] != idString(newerWS) {
@@ -403,7 +403,8 @@ func TestARequestAfterAResetNoHookSawFindsTheWebhooks(t *testing.T) {
 }
 
 // A workspace's own event from before a reset, matched from the cache by its
-// former id, still carries the workspace.
+// former id, still carries the workspace: it waits while the resets cannot be
+// read, which are never taken for none.
 func TestACachedWorkspaceEventCarriesTheWorkspaceAfterAReset(t *testing.T) {
 	for name, down := range map[string]bool{"read": false, "the resets down": true} {
 		f, ctx := setup(t), context.Background()
@@ -418,7 +419,7 @@ func TestACachedWorkspaceEventCarriesTheWorkspaceAfterAReset(t *testing.T) {
 			}
 			return "workspace", map[string]any{"id": idString(e.ResourceID)}, nil
 		}
-		if err := f.c.dispatch(ctx, ev); err != nil {
+		if err := f.dispatch(ctx, ev); err != nil {
 			t.Fatal(err)
 		}
 		f.queued(t)
@@ -428,13 +429,21 @@ func TestACachedWorkspaceEventCarriesTheWorkspaceAfterAReset(t *testing.T) {
 				h.resetsErr = errDown
 			}
 		})
-		if err := f.c.dispatch(ctx, ev); err != nil {
-			t.Fatal(err)
+		if err := f.dispatch(ctx, ev); down != errors.Is(err, errDown) || !down && err != nil {
+			t.Fatalf("%s: err = %v", name, err)
+		}
+		if down {
+			if got := f.queued(t); len(got) != 0 {
+				t.Errorf("queued %v with the resets unread", got)
+			}
+			f.host.set(func(h *host) { h.resetsErr = nil })
+			if err := f.dispatch(ctx, ev); err != nil {
+				t.Fatal(err)
+			}
 		}
 		data, _ := f.queued(t)[w.ID]["data"].(map[string]any)
 		ws, _ := data["workspace"].(map[string]any)
-		// Unread, the event is queued all the same, without the workspace.
-		if data == nil || down != (ws == nil) || !down && ws["id"] != idString(newWS) {
+		if data == nil || ws["id"] != idString(newWS) {
 			t.Errorf("%s: queued %v", name, data)
 		}
 	}

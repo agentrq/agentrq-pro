@@ -64,14 +64,17 @@ func TestSkillChanged(t *testing.T) {
 	}
 	repo.err = errors.New("db down")
 	SkillChanged(context.Background(), repo, live, teamentity.CountTeamSkillCreate, team, 50)
-	if got := len(repo.asked); got != 6 {
-		t.Errorf("the team was read %d times, want 6", got)
+	if got := p.drain(t, alice); len(got) != 0 || len(repo.asked) < 100 {
+		t.Errorf("a failed member list sent %v after %d reads", got, len(repo.asked))
 	}
-	if got := p.drain(t, alice); len(got) != 0 {
-		t.Errorf("a failed member list sent %v", got)
+	p.waits, p.recover = 0, func() { repo.err = nil }
+	SkillChanged(context.Background(), repo, live, teamentity.CountTeamSkillCreate, team, 50)
+	if got := p.drain(t, alice); len(got) != 1 {
+		t.Errorf("a member list read again sent %v", got)
 	}
+	read := len(repo.asked)
 	SkillChanged(context.Background(), repo, live, teamentity.CountTeamSkillAdd, team, 50)
-	if got := len(repo.asked); got != 6 {
+	if len(repo.asked) != read {
 		t.Error("an action that is no team skill's change was told")
 	}
 }

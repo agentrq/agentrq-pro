@@ -93,8 +93,15 @@ A workspace's **webhooks** are sent its events (`task.created`, `workspace.merge
   before its webhook, so the retries end with its row (a job that carries its
   message asks whether the row is there); one that ends so after failed reads
   is logged, as never sent or not retried.
-- **An event that arrives while the database cannot be read is logged and
-  dropped**: only a queued delivery is retried.
+- **An event whose reads or insert fail is tried again until it is 10 minutes
+  old** (`dispatch`, `internal/again`), and only then logged as lost: nothing
+  else sends it, and one ended database connection is enough to fail it. It
+  keeps its delivery ids meanwhile and the insert skips those stored, so a
+  commit whose answer was lost sends nothing twice. A read that fails is never
+  "there is none".
+- **Each workspace has a line of its own** (`toLine`): an event that waits
+  holds up its workspace's later ones, which stay in order, and no other's.
+  The line is in memory: a stop tries each once more, a kill loses it.
 - **An event code is stored, so it is never renumbered or reused.** A new
   event takes the next code; a test pins a few.
 - **A webhook failing for a day is turned off once, and its owner emailed.**

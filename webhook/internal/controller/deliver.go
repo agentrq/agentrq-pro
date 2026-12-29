@@ -154,7 +154,8 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 }
 
 // enqueue stores messages as deliveries not yet sent, then queues their
-// first attempts.
+// first attempts. It may be called again with the same messages after it
+// failed: none is queued before all are stored.
 func (c *controller) enqueue(ctx context.Context, ms []message, at time.Time) error {
 	ds := make([]model.WebhookDelivery, len(ms))
 	for i, m := range ms {

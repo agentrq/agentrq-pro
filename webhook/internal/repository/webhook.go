@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 )
@@ -148,12 +149,13 @@ func (r *repository) RecordWebhookAttempt(ctx context.Context, id int64, at time
 	return res.RowsAffected > 0, res.Error
 }
 
-// CreateWebhookDeliveries stores deliveries.
+// CreateWebhookDeliveries stores deliveries. One stored already stays as it
+// is: the database may have kept an insert whose answer was lost.
 func (r *repository) CreateWebhookDeliveries(ctx context.Context, ds []model.WebhookDelivery) error {
 	if len(ds) == 0 {
 		return nil
 	}
-	return r.conn(ctx).Create(&ds).Error
+	return r.conn(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoNothing: true}).Create(&ds).Error
 }
 
 // SetWebhookDeliveryStatus writes a delivery's status, and deletes its

@@ -9,8 +9,9 @@
 //
 //   - It runs after the message's commit: a task on no issue costs one read
 //     of the add-on's own issue_tasks, by its key.
-//   - It is best effort: a failure is logged, never returned, so it never
-//     fails the message.
+//   - A failure is never returned, so it never fails the message, nor holds
+//     it up: the copy is tried again in the background (again.Do), as nothing
+//     else reads the message for its links.
 //   - Links are read as the task's Links panel reads them (msglinks, then
 //     linkclass), at most msglinks.MaxURLs a message.
 package issuelink
@@ -18,13 +19,17 @@ package issuelink
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/url"
+	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq-pro/internal/again"
 	"github.com/agentrq/agentrq-pro/internal/recovered"
 	"github.com/agentrq/agentrq-pro/projects/internal/linkclass"
 	"github.com/agentrq/agentrq-pro/projects/internal/msglinks"
@@ -71,6 +76,8 @@ type Params struct {
 	MaxLinksPerIssue int
 	// Now is the clock; nil is time.Now in UTC.
 	Now func() time.Time
+	// Retries makes the copies that fail again.
+	Retries *again.Group
 }
 
 // Copier copies a task's links onto its issue. A nil Copier copies nothing.
@@ -86,11 +93,13 @@ type Copier struct {
 	base *url.URL
 	max  int64
 	now  func() time.Time
+	// retries makes the copies that fail again.
+	retries *again.Group
 }
 
 // New returns a copier.
 func New(p Params) *Copier {
-	c := &Copier{repo: p.Repository, events: p.Events, caller: p.Caller, nextID: p.NextID, origins: linkclass.Origins(p.Origin, p.Origins), max: int64(p.MaxLinksPerIssue), now: p.Now}
+	c := &Copier{repo: p.Repository, events: p.Events, caller: p.Caller, nextID: p.NextID, origins: linkclass.Origins(p.Origin, p.Origins), max: int64(p.MaxLinksPerIssue), now: p.Now, retries: p.Retries}
 	if c.now == nil {
 		c.now = func() time.Time { return time.Now().UTC() }
 	}
@@ -110,24 +119,24 @@ func (c *Copier) FromMessage(ctx context.Context, m addon.Message) {
 		return
 	}
 	defer recovered.Log("projects: copying a message's links onto its issue")
-	issueID, err := c.repo.TaskIssue(ctx, m.TaskID)
-	if err != nil {
-		zlog.Warn().Err(err).Int64("task", m.TaskID).Msg("[issues] failed to read a task's issue")
-		return
-	}
-	if issueID == 0 {
-		return
-	}
-	who := c.caller(ctx)
-	ws, agent := m.ByWorkspaceID, m.AgentID
-	if ws == 0 {
-		ws = who.WorkspaceID
-	}
-	if m.Sender == "agent" && agent == 0 {
-		agent = who.AgentID
-	}
-	t := Task{ID: m.TaskID, UserID: m.UserID, WorkspaceID: m.WorkspaceID, IssueID: issueID}
-	c.copy(ctx, t, ws, agent, append([]string{m.Text}, CardTexts(m.Card)...))
+	// Kept past the request when the copy is tried again.
+	m.Text, m.Card = strings.Clone(m.Text), slices.Clone(m.Card)
+	c.untilCopied(ctx, m.TaskID, func(ctx context.Context, tried *try) error {
+		issueID, err := c.repo.TaskIssue(ctx, m.TaskID)
+		if err != nil || issueID == 0 {
+			return err
+		}
+		who := c.caller(ctx)
+		ws, agent := m.ByWorkspaceID, m.AgentID
+		if ws == 0 {
+			ws = who.WorkspaceID
+		}
+		if m.Sender == "agent" && agent == 0 {
+			agent = who.AgentID
+		}
+		t := Task{ID: m.TaskID, UserID: m.UserID, WorkspaceID: m.WorkspaceID, IssueID: issueID}
+		return c.copy(ctx, tried, t, ws, agent, append([]string{m.Text}, CardTexts(m.Card)...))
+	})
 }
 
 // FromBody copies the links in body, of task t just created by workspace
@@ -136,21 +145,49 @@ func (c *Copier) FromBody(ctx context.Context, t Task, ws int64, body string) {
 	if c == nil || t.IssueID == 0 {
 		return
 	}
-	c.copy(ctx, t, ws, 0, []string{body})
+	body = strings.Clone(body)
+	c.untilCopied(ctx, t.ID, func(ctx context.Context, tried *try) error { return c.copy(ctx, tried, t, ws, 0, []string{body}) })
 }
 
-func (c *Copier) copy(ctx context.Context, t Task, ws, agent int64, texts []string) {
-	links := c.links(t, ws, agent, texts)
-	if len(links) == 0 {
+// try is what the tries of one copy share: its links, which keep their ids,
+// and whether one was sent to the database before.
+type try struct {
+	links  []projectmodel.IssueLink
+	before bool
+}
+
+// untilCopied calls copy, of a task's links, and when it fails calls it
+// again in the background until it succeeds. A link copied already stays as
+// it is, so a copy whose answer was lost adds none twice.
+func (c *Copier) untilCopied(ctx context.Context, taskID int64, copy func(context.Context, *try) error) {
+	tried := &try{}
+	err := copy(ctx, tried)
+	if err == nil {
 		return
 	}
-	teamID, added, err := c.repo.CopyIssueLinks(ctx, projectrepo.IssueLinkCopy{IssueID: t.IssueID, Links: links, Max: c.max, At: c.now()})
-	if err != nil {
-		zlog.Warn().Err(err).Int64("task", t.ID).Int64("issue", t.IssueID).Msg("[issues] failed to copy a task's links onto its issue")
-		return
+	zlog.Warn().Err(err).Int64("task", taskID).Msg("[issues] failed to copy a task's links onto its issue: it is tried again")
+	c.retries.Go(ctx, err, func(ctx context.Context) error {
+		defer recovered.Log("projects: copying a task's links onto its issue again")
+		return copy(ctx, tried)
+	}, func(err error) {
+		zlog.Error().Err(err).Int64("task", taskID).Msg("[issues] a task's links were not copied onto its issue")
+	})
+}
+
+func (c *Copier) copy(ctx context.Context, tried *try, t Task, ws, agent int64, texts []string) error {
+	if tried.links == nil {
+		tried.links = c.links(t, ws, agent, texts)
 	}
-	if added == 0 {
-		return
+	if len(tried.links) == 0 {
+		return nil
+	}
+	teamID, added, err := c.repo.CopyIssueLinks(ctx, projectrepo.IssueLinkCopy{IssueID: t.IssueID, Links: tried.links, Max: c.max, At: c.now(), Again: tried.before})
+	tried.before = true
+	if errors.Is(err, addon.ErrNotFound) {
+		return nil // the issue was deleted since
+	}
+	if err != nil || added == 0 {
+		return err
 	}
 	actor := projectevent.ActorOf(c.caller(ctx))
 	if agent != 0 {
@@ -160,6 +197,7 @@ func (c *Copier) copy(ctx context.Context, t Task, ws, agent int64, texts []stri
 		Action: projectevent.ActionIssueLinkCopy, UserID: t.UserID, WorkspaceID: t.WorkspaceID, TeamID: teamID,
 		Resource: projectevent.ResourceTeamIssue, ResourceID: t.IssueID, Actor: actor,
 	})
+	return nil
 }
 
 // links are the links in texts as the issue stores them, each once, in the
