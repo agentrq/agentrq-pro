@@ -257,7 +257,7 @@ func (h *handler) listTeamMembers() fiber.Handler {
 		ctx, cancel := h.p.Request(c)
 		defer cancel()
 		members, err := h.p.Teams.ListMembers(ctx, h.userID(c), ids[0])
-		return FromTeamMembersEntityToHTTPResponse(members), err
+		return FromTeamMembersEntityToHTTPResponse(members, h.userID(c)), err
 	})
 }
 

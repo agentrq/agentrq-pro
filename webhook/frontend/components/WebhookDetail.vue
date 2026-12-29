@@ -108,7 +108,7 @@
         </div>
       </section>
 
-      <WebhookDeliveries ref="log" :workspace-id="workspaceId" :webhook-id="webhook.id" />
+      <WebhookDeliveries ref="log" :workspace-id="workspaceId" :webhook-id="webhook.id" :read-only="readOnly" />
 
       <DeleteModal :show="confirmDelete" title="Delete webhook" confirm-label="Delete"
                    :message="`Delete the webhook to ${webhook.url}? It stops being sent events at once, and its delivery log is deleted.`"

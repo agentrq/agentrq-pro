@@ -103,7 +103,8 @@ type lockedTask struct {
 // row in addon_projects_issue_tasks: every change to that takes it first.
 func lockTasks(tx, q *gorm.DB) ([]lockedTask, error) {
 	var held []coremodel.Task
-	if err := q.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Order("id").Find(&held).Error; err != nil || len(held) == 0 {
+	q.Statement.AddClauseIfNotExists(clause.Locking{Strength: "UPDATE"})
+	if err := q.Select("id").Order("id").Find(&held).Error; err != nil || len(held) == 0 {
 		return nil, err
 	}
 	ids := make([]int64, len(held))
@@ -133,10 +134,14 @@ func dropIssueTasks(tx *gorm.DB, taskIDs any) error {
 	return tx.Where("task_id IN (?)", taskIDs).Delete(&projectmodel.IssueTask{}).Error
 }
 
+// taskStatus is a task's status, a paused schedule's still cron: an issue
+// follows neither.
+const taskStatus = "CASE WHEN tasks.status = 'paused' AND COALESCE(tasks.cron_schedule, '') <> '' THEN 'cron' ELSE tasks.status END"
+
 // issueTasks are the tasks working on the issue.
 func issueTasks(tx *gorm.DB, issueID int64) ([]issueTask, error) {
 	rows := []issueTask{}
-	err := tx.Model(&coremodel.Task{}).Select("tasks.id, tasks.user_id, tasks.status, tasks.updated_at").
+	err := tx.Model(&coremodel.Task{}).Select("tasks.id, tasks.user_id, "+taskStatus+" AS status, tasks.updated_at").
 		Joins("JOIN addon_projects_issue_tasks ON addon_projects_issue_tasks.task_id = tasks.id").
 		Where("addon_projects_issue_tasks.issue_id = ?", issueID).Scan(&rows).Error
 	return rows, err
@@ -256,6 +261,16 @@ func (h hooks) followTaskChange(tx *gorm.DB, t addon.Task) error {
 	if err != nil {
 		return err
 	}
+	// Paused, or started again, a task not begun moves nothing. Many are at
+	// once, in their own order: no issue is locked for them, as issues are
+	// locked in id order.
+	if t.Status == "paused" || t.Status == "notstarted" {
+		var still int64
+		if err := tx.Model(&projectmodel.Issue{}).Where("id = ? AND task_id = ? AND status = ?", on.IssueID, t.ID, projectmodel.IssueStatusNotStarted).
+			Count(&still).Error; err != nil || still != 0 {
+			return err
+		}
+	}
 	iss, err := lockIssue(tx, on.IssueID)
 	if errors.Is(err, coredb.ErrNotFound) {
 		return nil
@@ -346,14 +361,41 @@ func workspaceAndForks(tx *gorm.DB, workspaceID int64) *gorm.DB {
 	return tx.Model(&coremodel.Workspace{}).Select("id").Where("id = ? OR fork_of_id = ?", workspaceID, workspaceID)
 }
 
-// unlinkWorkspaceTasks takes the tasks of a workspace and its forks off
-// the issues of a team, or of every team when teamID is 0.
-func unlinkWorkspaceTasks(tx *gorm.DB, workspaceID, teamID int64, who issueActor) error {
+// busyTasks lets Teams wait for just these linked tasks after rolling
+// back the share, without holding the team or workspace while it waits.
+type busyTasks struct {
+	error
+	workspaceID, teamID int64
+}
+
+func (b busyTasks) Unwrap() error { return b.error }
+
+func (b busyTasks) WaitForTasks(db *gorm.DB) error {
+	var ids []int64
+	return workspaceIssueTasks(db, b.workspaceID, b.teamID).Clauses(clause.Locking{Strength: "UPDATE"}).
+		Order("id").Pluck("id", &ids).Error
+}
+
+func workspaceIssueTasks(tx *gorm.DB, workspaceID, teamID int64) *gorm.DB {
 	q := tx.Model(&coremodel.Task{}).Where("workspace_id IN (?)", workspaceAndForks(tx, workspaceID))
 	if teamID != 0 {
 		q = q.Where("id IN (?)", tasksOnIssues(tx, teamIssues(tx, teamID)))
 	}
+	return q
+}
+
+// unlinkWorkspaceTasks takes the tasks of a workspace and its forks off
+// the issues of a team, or of every team when teamID is 0.
+func unlinkWorkspaceTasks(tx *gorm.DB, workspaceID, teamID int64, who issueActor) error {
+	q := workspaceIssueTasks(tx, workspaceID, teamID)
+	if teamID != 0 {
+		q = q.Clauses(clause.Locking{Strength: "UPDATE", Options: "NOWAIT"})
+	}
 	_, err := unlinkTasks(tx, q, who)
+	var pg interface{ SQLState() string }
+	if teamID != 0 && errors.As(err, &pg) && pg.SQLState() == "55P03" {
+		return busyTasks{err, workspaceID, teamID}
+	}
 	return err
 }
 

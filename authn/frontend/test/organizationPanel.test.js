@@ -2,16 +2,23 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
-/** The person's organization on their Settings page: read, shown, never changed. */
+/** The person's organization on their Settings page: read, shown, and deleted by who may. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createApp, nextTick } from 'vue'
+import { createApp, h, nextTick } from 'vue'
 import { forgetUser } from '../../../agentrq/frontend/src/api'
 import addOn from '../index.js'
+import '../../../agentrq/frontend/src/addons'
+import { bundledAddOns, setRegisteredAddOns } from '../../../agentrq/frontend/src/addOnRegistry'
+import { switchAccount } from '../../../agentrq/frontend/src/composables/useAccountSwitch'
+
+const toasted = vi.fn()
+vi.mock('../../../agentrq/frontend/src/composables/useAccountSwitch', () => ({ switchAccount: vi.fn() }))
+vi.mock('../../../agentrq/frontend/src/composables/useToasts', () => ({ useToasts: () => ({ notifyError: toasted }) }))
 
 const personal = {
-  id: '00000000018', name: 'Personal', plan: 'free',
-  members: [{ userId: '00000000007', name: 'Ada', email: 'ada@example.com', picture: '', role: 'admin' }],
+  id: '00000000018', name: 'Personal', plan: 'licensed',
+  members: [{ userId: '00000000007', name: 'Ada', email: 'ada@example.com', picture: '', role: 'admin', founder: true }],
 }
 const answer = (organization) => ({ ok: true, status: 200, json: async () => ({ organization }) })
 const [tab] = addOn.accountSettingsTabs
@@ -45,6 +52,15 @@ describe('the Organization tab', () => {
   const one = (name) => page.querySelector(`[data-test="${name}"]`)
   const text = (name) => [...page.querySelectorAll(`[data-test="${name}"]`)].map((e) => (e.tagName === 'INPUT' ? e.value : e.textContent))
 
+  it('offers to try again where who reads it cannot be told', async () => {
+    const served = serve(async () => reply)
+    vi.stubGlobal('fetch', (url, init) => (url.endsWith('/auth/user') ? Promise.resolve({ ok: false, status: 500, headers: new Headers(), json: async () => ({}) }) : served(url, init)))
+    forgetUser()
+    await open()
+    expect(one('organization-retry')).not.toBeNull()
+    expect(one('organization-name')).toBeNull()
+  })
+
   it('comes after the profile', () => {
     expect(tab).toMatchObject({ id: 'organization', label: 'Organization', after: 'profile' })
   })
@@ -53,8 +69,20 @@ describe('the Organization tab', () => {
     await open()
     expect(asked()).toEqual(['/api/v1/organization'])
     expect(text('organization-name')).toEqual(['Personal'])
-    expect(text('organization-plan')).toEqual(['Free'])
+    expect(text('organization-plan')).toEqual(['Licensed'])
     expect(text('organization-member')).toEqual(['AAda(you)ada@example.comAdmin'])
+  })
+
+  it.each([['commercial', 'Licensed (Commercial)'], ['noncommercial', 'Licensed (Noncommercial)']])('names the type of the license: %s', async (licenseType, says) => {
+    reply = answer({ ...personal, licenseType })
+    await open()
+    expect(text('organization-plan')).toEqual([says])
+  })
+
+  it('names no plan where another add-on has the plans', async () => {
+    reply = answer({ ...personal, plan: 'unknown' })
+    await open()
+    expect([text('organization-name'), text('organization-plan')]).toEqual([['Personal'], []])
   })
 
   it('names a person with no name by their address, once', async () => {
@@ -67,7 +95,10 @@ describe('the Organization tab', () => {
     const bea = { userId: '00000000008', name: 'Bea', email: 'bea@example.com', picture: '', role: 'member' }
     reply = answer({ ...personal, members: [bea, ...personal.members] })
     await open()
-    expect(text('organization-member')).toEqual(['BBeabea@example.comMember', 'AAda(you)ada@example.comAdmin'])
+    // Ada founded it: a role she cannot change. Bea's she can.
+    expect(text('organization-role')).toEqual(['Admin'])
+    expect(page.querySelector('[data-test="member-role"]').getAttribute('aria-label')).toBe('Role of Bea')
+    expect(page.textContent).toContain('(you)')
     expect(one('organization-member').parentElement.classList).toContain('divide-y')
     app.unmount()
     page.remove()
@@ -132,5 +163,126 @@ describe('the Organization tab while the server is away', () => {
 
     expect(page.querySelector('[data-test="organization-retry"]')).not.toBeNull()
     expect(asked()).toHaveLength(1)
+  })
+})
+
+describe('deleting the organization', () => {
+  let app, page, deletion, organizations
+  const deletable = { ...personal, deletable: true }
+  const list = { ok: true, status: 200, json: async () => ({ accounts: [{ accountId: '00000000009', name: 'Fay', role: 'member' }] }) }
+  const done = { ok: true, status: 204 }
+  beforeEach(() => {
+    deletion = async () => done
+    organizations = async () => list
+    switchAccount.mockReset()
+    toasted.mockReset()
+  })
+  afterEach(() => {
+    app?.unmount()
+    page?.remove()
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  const open = async (organization = deletable, user = ada) => {
+    vi.stubGlobal('fetch', vi.fn(async (url, init) => {
+      if (url.endsWith('/auth/user')) return user
+      if (url.endsWith('/organizations')) return organizations()
+      return init?.method === 'DELETE' ? deletion() : answer(organization)
+    }))
+    page = document.createElement('div')
+    document.body.append(page)
+    app = createApp(tab.component)
+    app.component('RouterLink', { props: ['to'], render() { return h('a', { 'data-to': this.to.query.tab }, this.$slots.default()) } })
+    app.mount(page)
+    await settled()
+  }
+  const one = (name) => page.querySelector(`[data-test="${name}"]`)
+  const button = (label) => [...page.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent.trim() === label)
+  const confirm = async (typed) => {
+    one('delete-organization').click()
+    await nextTick()
+    const input = one('confirm-text')
+    input.value = typed
+    input.dispatchEvent(new Event('input'))
+    await nextTick()
+    button('Delete organization').click()
+    await settled()
+    await settled()
+  }
+  const deleted = () => fetch.mock.calls.filter(([, init]) => init?.method === 'DELETE')
+
+  it('is not offered to who may not', async () => {
+    await open(personal)
+    expect(one('organization-deletion')).toBeNull()
+  })
+
+  it('says what goes and what stays, and offers the export', async () => {
+    await open()
+    expect(one('organization-deletion').textContent).toContain('your other organizations stay')
+    expect(one('organization-export').dataset.to).toBe('profile')
+    one('delete-organization').click()
+    await nextTick()
+    const dialog = page.querySelector('[role="dialog"]').textContent
+    expect(dialog).toContain('deleted for good')
+    expect(dialog).toContain('Type Personal to confirm.')
+    expect(dialog).not.toContain('money')
+    expect(one('delete-organization-kept')).toBeNull()
+    button('Cancel').click()
+    await nextTick()
+    expect(page.querySelector('[role="dialog"]')).toBeNull()
+  })
+
+  it('says what the add-ons that are on keep, after what goes', async () => {
+    const bundle = bundledAddOns()
+    setRegisteredAddOns([{ name: 'paid', keptAtDeletion: 'Receipts are kept.' }])
+    forgetUser()
+    await open(deletable, { ok: true, status: 200, json: async () => ({ id: '00000000007', name: 'Ada', addons: ['paid'] }) })
+    one('delete-organization').click()
+    await nextTick()
+    await vi.waitFor(() => expect(one('delete-organization-kept')?.textContent).toBe('Receipts are kept.'))
+    setRegisteredAddOns(bundle)
+  })
+
+  it('says a subscription is lost where an add-on sells them', async () => {
+    await open({ ...deletable, plan: 'unknown' })
+    one('delete-organization').click()
+    await nextTick()
+    expect(one('delete-organization-paid').textContent).toContain('no money is paid back')
+  })
+
+  it('takes the name typed, deletes, and goes on in the other organization', async () => {
+    await open()
+    await confirm('Person')
+    expect(deleted()).toHaveLength(0)
+    one('confirm-text').value = ''
+    button('Cancel').click()
+    await nextTick()
+    await confirm('Personal')
+    expect(deleted().map(([url, init]) => [url, init.body])).toEqual([['/api/v1/organization', '{"name":"Personal"}']])
+    expect(switchAccount).toHaveBeenCalledWith('00000000009')
+    expect(one('delete-organization').disabled).toBe(true)
+  })
+
+  it.each([
+    ['with the server\'s reason', async () => ({ error: { message: 'other people are in your organization' } }), 'other people are in your organization'],
+    ['with none', async () => { throw new Error('not JSON') }, 'Failed to delete the organization'],
+  ])('says why it was not deleted, %s, and can be tried again', async (_, json, says) => {
+    deletion = async () => ({ ok: false, status: 409, headers: new Headers(), json })
+    await open()
+    await confirm('Personal')
+    expect(toasted).toHaveBeenCalledWith(says)
+    expect(switchAccount).not.toHaveBeenCalled()
+    expect(one('delete-organization').disabled).toBe(false)
+  })
+
+  it('loads the app again where it cannot move on', async () => {
+    const reload = vi.fn()
+    vi.stubGlobal('location', { ...window.location, reload })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    organizations = async () => ({ ok: false, status: 500, headers: new Headers() })
+    await open()
+    await confirm('Personal')
+    expect(reload).toHaveBeenCalled()
   })
 })

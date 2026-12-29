@@ -45,7 +45,9 @@ type (
 		// SignIn is the account of whoever came back from a provider, with the
 		// name and address the provider gives them: ErrNoProvider,
 		// ErrNotIdentified, ErrEmailNotVerified, or what Accounts answers.
-		SignIn(ctx context.Context, rq entity.SignInRequest) (entity.Account, error)
+		// When the person says yes to an invitation by it, they are in the
+		// organization, if it is to that address.
+		SignIn(ctx context.Context, rq entity.SignInRequest) (entity.SignedIn, error)
 	}
 
 	// Accounts finds accounts.
@@ -58,8 +60,11 @@ type (
 	// Params are what New makes a Controller from.
 	Params struct {
 		Accounts Accounts
-		// Organizations gives a new account its Personal organization.
+		// Organizations gives a new account its Personal organization, unless
+		// they are invited to another.
 		Organizations Organizations
+		// Members has a person join where they say yes to it.
+		Members Members
 		// Google and GitHub are not set up with no client id.
 		Google provider.Client
 		GitHub provider.Client
@@ -69,6 +74,7 @@ type (
 	controller struct {
 		accounts  Accounts
 		orgs      Organizations
+		members   Members
 		providers map[entity.Provider]provider.Provider
 		oauth2    []provider.OAuth2
 	}
@@ -76,7 +82,7 @@ type (
 
 // New is a Controller for the providers in p.
 func New(p Params) Controller {
-	c := &controller{accounts: p.Accounts, orgs: p.Organizations, providers: map[entity.Provider]provider.Provider{}, oauth2: p.OAuth2}
+	c := &controller{accounts: p.Accounts, orgs: p.Organizations, members: p.Members, providers: map[entity.Provider]provider.Provider{}, oauth2: p.OAuth2}
 	if p.Google.ID != "" {
 		c.providers[entity.Provider{Method: entity.MethodGoogle}] = provider.NewGoogle(p.Google)
 	}
@@ -113,29 +119,44 @@ func (c *controller) AuthURL(_ context.Context, rq entity.AuthURLRequest) (strin
 	return p.AuthURL(rq.State, rq.CallbackURL), nil
 }
 
-func (c *controller) SignIn(ctx context.Context, rq entity.SignInRequest) (entity.Account, error) {
+func (c *controller) SignIn(ctx context.Context, rq entity.SignInRequest) (entity.SignedIn, error) {
 	p, ok := c.providers[rq.Provider]
 	if !ok {
-		return entity.Account{}, ErrNoProvider
+		return entity.SignedIn{}, ErrNoProvider
 	}
 	who, err := p.Exchange(ctx, rq.Code, rq.CallbackURL)
 	if errors.Is(err, provider.ErrEmailNotVerified) {
-		return entity.Account{}, ErrEmailNotVerified
+		return entity.SignedIn{}, ErrEmailNotVerified
 	}
 	if err != nil {
-		return entity.Account{}, fmt.Errorf("%w: %w", ErrNotIdentified, err)
+		return entity.SignedIn{}, fmt.Errorf("%w: %w", ErrNotIdentified, err)
 	}
 	a, err := c.accounts.Account(ctx, mapper.PersonToEntity(who, rq.SignUpRegion))
 	if err != nil {
-		return entity.Account{}, err
-	}
-	// A sign-in goes on without it: the person's first request makes it, and is
-	// refused while it cannot be made.
-	if _, err := c.orgs.IDOf(ctx, a.ID); err != nil {
-		zlog.Warn().Err(err).Int64("user_id", a.ID).Msg("[authn] a person signs in without a Personal organization: their next request makes it")
+		return entity.SignedIn{}, err
 	}
 	// The session shows the person as their provider does today; the picture
 	// is the account's, which the server keeps a copy of.
 	a.Email, a.Name = who.Email, who.Name
-	return a, nil
+	in := entity.SignedIn{Account: a}
+	// Without either of the next two the sign-in is refused: somebody new would
+	// have an organization of their own beside the one they come for, or none.
+	invitation, err := c.members.Asks(ctx, who.Email, rq.Invitation)
+	if err != nil {
+		return entity.SignedIn{}, err
+	}
+	if err := c.orgs.Welcome(ctx, a.ID, invitation); err != nil {
+		return entity.SignedIn{}, err
+	}
+	if len(rq.Invitation) == 0 {
+		in.Asks = invitation != 0
+		return in, nil
+	}
+	// It goes on without this one: the invitation stays, and its page asks.
+	in.Joined, err = c.members.AcceptSigningIn(ctx, a.ID, who.Email, rq.Invitation)
+	in.Waits = errors.Is(err, ErrNotNow)
+	if err != nil && !in.Waits && !errors.Is(err, ErrGone) {
+		zlog.Warn().Err(err).Int64("user_id", a.ID).Msg("[authn] a person signs in without their invitation, which could not be read or accepted")
+	}
+	return in, nil
 }

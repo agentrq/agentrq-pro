@@ -306,6 +306,22 @@ func TestEveryRouteIsRefusedInAnotherOrganization(t *testing.T) {
 	})
 }
 
+// A session outlives its workspace: its owner still sees it, and can stop it.
+func TestASessionOfADeletedWorkspace(t *testing.T) {
+	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
+		s := start(t, config, true)
+		ids := s.people()
+		if code, body := s.Call(ada, "DELETE", "/workspaces/"+b62(ids[addon.ObjectWorkspace]), ""); code >= 300 {
+			t.Fatalf("the workspace is not deleted: %d %s", code, body)
+		}
+		for who, want := range map[int64]int{ada: 200, bob: 404} {
+			if code, body := s.Call(who, "GET", "/sessions/"+b62(session), ""); code != want {
+				t.Errorf("%d is answered %d %s", who, code, body)
+			}
+		}
+	})
+}
+
 // For the owner, every route answers with the add-on as without it.
 func TestNothingChangesForTheOwner(t *testing.T) {
 	without := map[string][]string{}
@@ -335,8 +351,18 @@ func TestNothingChangesForTheOwner(t *testing.T) {
 					code, _ := s.Call(ada, c.method, c.path, "")
 					answers = append(answers, fmt.Sprint(c.method, " ", c.path, " ", code))
 				}
-				if s.logged("request refused") != 0 {
-					t.Error("the add-on refused the owner")
+				// Refused only about what the run itself had removed by then;
+				// that each status is as without the add-on is compared below.
+				for _, l := range s.Log() {
+					if l["message"] != "request refused" {
+						continue
+					}
+					id := monoflake.IDFromBase62(fmt.Sprint(l["object_id"])).Int64()
+					var there int64
+					must(t, s.DB().Table(tables[addon.ObjectType(fmt.Sprint(l["object_type"]))]).Where("id = ?", id).Count(&there).Error)
+					if there != 0 {
+						t.Errorf("the add-on refused the owner: %v", l)
+					}
 				}
 				if len(answers) < 90 {
 					t.Errorf("only %d routes were asked", len(answers))
@@ -415,6 +441,33 @@ func TestOnOffAndOnAgain(t *testing.T) {
 			}
 			if s.relation(addon.ObjectMachine, 501) == 0 {
 				t.Error("the machine an older release made has no organization")
+			}
+		})
+	})
+}
+
+// A first start over what people made on their accounts in an organization
+// they joined gives each object that organization.
+func TestTheFirstStartWithSomebodyJoined(t *testing.T) {
+	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
+		const bobAtAdas, its = int64(31), int64(500)
+		var adas int64
+		t.Run("before", func(t *testing.T) {
+			s := start(t, config, false)
+			s.people()
+			adas = s.organization(ada)
+			must(t, s.DB().Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (?, ?, ?, ?, 2)",
+				bobAtAdas, time.Now(), adas, bob).Error)
+			s.insert(addon.ObjectWorkspace, its, bobAtAdas)
+			// And somebody removed since, whose account is kept.
+			must(t, s.DB().Exec("INSERT INTO addon_authn_frozen (id, created_at, organization_id, user_id) VALUES (?, ?, ?, ?)",
+				int64(32), time.Now(), adas, int64(12345)).Error)
+			s.insert(addon.ObjectWorkspace, its+1, 32)
+		})
+		t.Run("on", func(t *testing.T) {
+			s := start(t, config, true)
+			if got := s.relation(addon.ObjectWorkspace, its); got != adas {
+				t.Errorf("the workspace is in %d, not %d", got, adas)
 			}
 		})
 	})
@@ -605,5 +658,12 @@ func TestWithoutTheSignInAddOn(t *testing.T) {
 func TestALicenseIsAskedForAtItsOwnAddress(t *testing.T) {
 	if AddOn.LicenseEmail != "license@agentrq.com" {
 		t.Errorf("LicenseEmail = %q", AddOn.LicenseEmail)
+	}
+}
+
+// What another add-on asks to know whether its route is in the table.
+func TestAdminOnly(t *testing.T) {
+	if !AdminOnly("billing:read") || AdminOnly("organization_membership:delete") {
+		t.Error("billing is an admin's, and leaving is every member's")
 	}
 }

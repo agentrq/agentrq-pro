@@ -5,6 +5,7 @@
 package projectrepo
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 )
 
@@ -266,6 +268,50 @@ func TestIssueFollowsItsTask(t *testing.T) {
 		if err != nil || len(tasks) != 1 || tasks[0].AgentID != 78 || tasks[0].AgentName != "" {
 			t.Errorf("its tasks after an unnamed agent: %+v, %v", tasks, err)
 		}
+	})
+}
+
+// A paused task is still to be begun, so its issue stays, and is not locked:
+// many are paused at once, in no order of their issues. A paused schedule is a
+// schedule, which no issue follows.
+func TestIssueWhoseTaskIsPaused(t *testing.T) {
+	forEachIssueDB(t, func(t *testing.T, g issueRig) {
+		ctx := context.Background()
+		iss := g.issue(t, g.p.ID, "Work", nil)
+		task := g.mustWorkOn(t, ctx, iss.ID, pjBackend, pjAlice)
+		before := g.now(t, iss.ID)
+		locked := false
+		if err := g.db.Callback().Query().After("gorm:query").Register("test:lock", func(tx *gorm.DB) {
+			sql := tx.Statement.SQL.String()
+			locked = locked || strings.Contains(sql, "addon_projects_issues") && strings.Contains(sql, "FOR UPDATE")
+		}); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = g.db.Callback().Query().Remove("test:lock") }()
+		open := func(want bool) {
+			t.Helper()
+			_, err := openTaskOf(g.db, iss.ID)
+			workers, listErr := g.r.ProjectWorkers(ctx, []int64{g.p.ID})
+			if want != (err == nil) || want != (len(workers) == 1) || listErr != nil {
+				t.Errorf("open %v, worked on by %+v, %v, want %v", err, workers, listErr, want)
+			}
+		}
+		for i, status := range []string{"paused", "notstarted", "paused"} {
+			g.status(t, ctx, task.ID, status, i+1)
+			if now := g.now(t, iss.ID); now.Version != before.Version || now.TaskID != task.ID || locked {
+				t.Errorf("%s: %+v, locked %v", status, now, locked)
+			}
+			open(true)
+		}
+		g.status(t, ctx, task.ID, "completed", 4)
+		if err := g.db.Model(&coremodel.Task{ID: task.ID}).Update("cron_schedule", "0 9 * * *").Error; err != nil {
+			t.Fatal(err)
+		}
+		g.status(t, ctx, task.ID, "paused", 5)
+		if now := g.now(t, iss.ID); now.Status != projectmodel.IssueStatusCompleted {
+			t.Errorf("a paused schedule moved its issue to %v", now.Status)
+		}
+		open(false)
 	})
 }
 
@@ -1095,17 +1141,16 @@ func TestIssueQueriesUseIndexes(t *testing.T) {
 func holdIssueLock(t *testing.T, db *gorm.DB, table string, id int64, during func(tx *gorm.DB) error, call func() error) error {
 	t.Helper()
 	tx := db.Begin()
-	if err := tx.Exec("UPDATE "+table+" SET id = id WHERE id = ?", id).Error; err != nil {
+	var holder int64
+	if err := errors.Join(tx.Exec("UPDATE "+table+" SET id = id WHERE id = ?", id).Error, tx.Raw("SELECT pg_backend_pid()").Scan(&holder).Error); err != nil {
 		tx.Rollback()
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
 	go func() { done <- call() }()
-	select {
-	case err := <-done:
+	if err := waitsFor(db, holder, done); err != nil {
 		tx.Rollback()
 		t.Fatalf("the change did not wait for the %s row: %v", table, err)
-	case <-time.After(300 * time.Millisecond):
 	}
 	if err := during(tx); err != nil {
 		tx.Rollback()
@@ -1117,10 +1162,32 @@ func holdIssueLock(t *testing.T, db *gorm.DB, table string, id int64, during fun
 	select {
 	case err := <-done:
 		return err
-	case <-time.After(10 * time.Second):
+	case <-time.After(lockPatience):
 		t.Fatal("the change never finished")
 		return nil
 	}
+}
+
+// lockPatience is how long a change is given to come to a lock, or to an end:
+// only a broken one takes it, however busy the machine is.
+const lockPatience = time.Minute
+
+// waitsFor returns once some session stands at a lock of holder's, the
+// Postgres process that has it, as Postgres itself tells. It is an error when
+// the change that should is done first, or never gets there.
+func waitsFor(db *gorm.DB, holder int64, done <-chan error) error {
+	for until := time.Now().Add(lockPatience); time.Now().Before(until); {
+		var waits bool
+		if err := db.Raw("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE ? = ANY(pg_blocking_pids(pid)))", holder).Scan(&waits).Error; err != nil || waits {
+			return err
+		}
+		select {
+		case err := <-done:
+			return fmt.Errorf("it is done: %w", cmp.Or(err, errors.New("no error")))
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	return errors.New("it never came to a lock")
 }
 
 // Each change takes its rows in the one order, task rows, then the
@@ -1458,12 +1525,12 @@ func TestIssueEveryStatementFailure(t *testing.T) {
 		"a blocker added": func(t *testing.T, g issueRig, arm func()) error {
 			f := newFamily(t, g)
 			arm()
-			return g.r.AddIssueBlocker(ctx, issueChange(f.sub.ID, 0), f.lone.ID, 9)
+			return addBlocker(ctx, g.r, issueChange(f.sub.ID, 0), f.lone.ID, 9)
 		},
 		"a loop refused": func(t *testing.T, g issueRig, arm func()) error {
 			f := newFamily(t, g)
 			arm()
-			err := g.r.AddIssueBlocker(ctx, issueChange(f.lone.ID, 0), f.parent.ID, 9)
+			err := addBlocker(ctx, g.r, issueChange(f.lone.ID, 0), f.parent.ID, 9)
 			if cycle := new(IssueBlockerCycle); errors.As(err, &cycle) {
 				return nil
 			}
@@ -1472,7 +1539,7 @@ func TestIssueEveryStatementFailure(t *testing.T) {
 		"a blocker removed": func(t *testing.T, g issueRig, arm func()) error {
 			f := newFamily(t, g)
 			arm()
-			return g.r.RemoveIssueBlocker(ctx, issueChange(f.parent.ID, 0), f.lone.ID)
+			return removeBlocker(ctx, g.r, issueChange(f.parent.ID, 0), f.lone.ID)
 		},
 		"blocker reads": func(t *testing.T, g issueRig, arm func()) error {
 			f := newFamily(t, g)
@@ -1613,4 +1680,24 @@ func TestIssueHistoryNamesTheAgent(t *testing.T) {
 			t.Errorf("the sub-issue's agents %v", got)
 		}
 	})
+}
+
+func TestUnsharingWaitsForBusyTasksAfterRollback(t *testing.T) {
+	db := memDB(t)
+	conflict := &pgconn.PgError{Code: "55P03"}
+	if err := db.Callback().Query().Before("gorm:query").Register("test:busy", func(tx *gorm.DB) {
+		if tx.Statement.Table == "tasks" {
+			_ = tx.AddError(conflict)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err := unlinkWorkspaceTasks(db, 100, 1, issueActor{})
+	var busy busyTasks
+	if !errors.Is(err, conflict) || !errors.As(err, &busy) {
+		t.Fatalf("unsharing returned %v", err)
+	}
+	if err := busy.WaitForTasks(memDB(t)); err != nil {
+		t.Fatal(err)
+	}
 }

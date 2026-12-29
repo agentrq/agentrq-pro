@@ -1,0 +1,65 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+// The plans, over the admins' API. Every answer is all of them as they are now:
+// { plans, undecided, reopened, waiting, unknownPrice, canceled }, or null once the admin session has ended.
+import { ADMIN_BASE_URL } from '../../agentrq/frontend/src/api'
+
+const NOT_SAVED = 'The server could not confirm the save. Go back to the plans to see what is stored.'
+
+async function ask(path, method, body, fallback, waits = method === 'GET') {
+  const res = await fetch(`${ADMIN_BASE_URL}/addons/stripe${path}`, {
+    method, ...(body && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+  }).catch((e) => {
+    // A page's read waits for a server that is away, which it knows by this.
+    if (waits) throw e
+    // The browser's own words for a lost connection say nothing of the plan.
+    throw new Error(fallback)
+  })
+  if (res.status === 401) return null
+  if (res.ok) return res.json()
+  const answer = await res.json().catch(() => null)
+  // A 5xx says only "internal server error", which is worth less than this.
+  const said = res.status < 500 && answer?.error?.message
+  throw Object.assign(new Error(said || fallback), { status: res.status, field: answer?.field })
+}
+
+export const fetchPlans = () => ask('/plans', 'GET', null, 'Failed to load the plans')
+
+// A new plan is a draft. A save is refused, with 409, when somebody else saved
+// the plan since it was read, or when more organizations stop working with it on
+// sale than `warned`, the number the admin was told, and names the `field` that is wrong, if one is.
+export const createPlan = (plan) => ask('/plans', 'POST', plan, NOT_SAVED)
+export const savePlan = (plan) => ask(`/plans/${plan.id}`, 'PUT', plan, NOT_SAVED)
+// It names the revision that was asked about: one saved since stays.
+export const deletePlan = (id, revision) => ask(`/plans/${id}?revision=${revision}`, 'DELETE', null, 'The server could not confirm that the plan is deleted.')
+
+// Gives the organizations that no admin has decided on Free, or no plan. Its
+// answer has `decided` too: how many they were. selling is whether the admin
+// was told that a plan is on sale, with which those without one stop working:
+// refused, with 409, when that is no longer so.
+export const decide = (free, selling) => ask('/undecided', 'POST', { free, selling }, 'The server could not confirm it. Reload to see what is stored.')
+
+// Whose subscription ended, those that are deleted first: { organizations: [{ id,
+// name, admins, endedAt, deletesAt, wouldDeleteAt, confirmed, deletedAt }], count, deletes }. admins are the admins'
+// email addresses, count is all there are, and
+// deletes whether the data of any is deleted. deletesAt is null until an admin
+// of it was told by email. While nothing is deleted, wouldDeleteAt is the date it
+// would have been, and confirmed whether Stripe said then that it is over.
+export const fetchCanceled = () => ask('/canceled', 'GET', null, 'Failed to load the cancelled organizations')
+
+// How much of one of them would be deleted now: { workspaces, tasks, files,
+// others }, others being all other records. It can take seconds.
+export const fetchContents = (id) => ask(`/canceled/${id}/contents`, 'GET', null, 'It could not be counted. Try again.', false)
+
+// Who has the Free plan and when it ends: { organizations, endings: [{ endsAt,
+// organizations, untold }], mail }. mail is whether the server sends email, and
+// untold how many no email went to so far.
+export const fetchFree = () => ask('/free', 'GET', null, 'Failed to load the end of Free')
+// Has it end at endsAt, or go on without one, for the organization, for those
+// that end at was, or for all. The answer has `changed` too: how many.
+export const endFree = ({ endsAt, organizationId, was }) => ask('/free', 'PUT', { endsAt, organizationId, was }, 'The server could not confirm it. Reload to see what is stored.')
+// The organizations on Free that whoever has the address is an admin of:
+// { organizations: [{ id, name, endsAt }] }.
+export const findFree = (email) => ask('/free/find', 'POST', { email }, 'The server could not look for it. Try again.')

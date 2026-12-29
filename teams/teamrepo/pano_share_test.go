@@ -29,6 +29,10 @@ func TestPanoDocShares(t *testing.T) {
 		if _, _, err := r.SetPanoDocShare(ctx, teammodel.PanoDocShare{ID: 1, TeamID: 1, DocID: 8, UserID: 10, CreatedAt: teamT0}, 1, act()); !errors.Is(err, addon.ErrNotFound) {
 			t.Errorf("sharing another account's doc: %v", err)
 		}
+		db.Create(&PanoDoc{ID: 9, UserID: 10, Title: "old", ExpiresAt: teamT0})
+		if _, _, err := r.SetPanoDocShare(ctx, teammodel.PanoDocShare{ID: 2, TeamID: 1, DocID: 9, UserID: 10, CreatedAt: teamT0}, 1, act()); !errors.Is(err, addon.ErrNotFound) {
+			t.Errorf("sharing an expired doc: %v", err)
+		}
 		s, next, err := r.SetPanoDocShare(ctx, teammodel.PanoDocShare{ID: 1, TeamID: 1, DocID: 7, UserID: 10, CreatedAt: teamT0}, 1, act())
 		if err != nil || next != 2 || s.TeamName != "core" || s.DocID != 7 {
 			t.Fatalf("sharing: %+v %d %v", s, next, err)

@@ -95,11 +95,11 @@ jobs:
           while :; do
             # Every check run on the head commit except this workflow's own.
             runs=$(gh api --paginate "repos/$GH_REPO/commits/$SHA/check-runs?per_page=100" \
-              --jq '.check_runs[] | select(.name != "Merge when CI passes" and .name != "Disarm auto-merge") | "\(.status) \(.conclusion)"')
+              --jq '.check_runs[] | select(.name != "Merge when CI passes" and .name != "Disarm auto-merge") | "\(.status) \(.conclusion) \(.name)"')
             total=$(printf '%s\n' "$runs" | grep -c . || true)
             pending=$(printf '%s\n' "$runs" | grep -vc '^completed ' || true)
             [ -z "$runs" ] && pending=0
-            failed=$(printf '%s\n' "$runs" | grep '^completed ' | grep -vcE ' (success|skipped|neutral)$' || true)
+            failed=$(printf '%s\n' "$runs" | grep '^completed ' | grep -vcE '^completed (success|skipped|neutral) ' || true)
 
             # Commit statuses, from integrations that do not use check runs.
             status=$(gh api "repos/$GH_REPO/commits/$SHA/status" --jq '"\(.total_count) \(.state)"')
@@ -115,7 +115,9 @@ jobs:
               echo "::warning::CI failed on $SHA, so the pull request was not merged. Push a fix, or remove and re-add the label after a re-run."
               exit 0
             fi
-            if [ "$total" -gt 0 ] && [ "$pending" -eq 0 ]; then
+            # Dependent jobs can be absent between checks. Wait for the
+            # final gate on this head before treating the list as complete.
+            if [ "$pending" -eq 0 ] && grep -Fxq 'completed success Test and build' <<< "$runs"; then
               break
             fi
             if [ "$SECONDS" -ge "$deadline" ]; then

@@ -1452,6 +1452,7 @@ components:
         email: { type: string }
         picture: { type: string }
         joinedAt: { type: string, format: date-time }
+        you: { type: boolean, description: "Set on the caller's own row." }
     TeamInvitation:
       type: object
       properties:

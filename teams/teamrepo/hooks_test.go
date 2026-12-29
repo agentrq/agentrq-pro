@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
@@ -313,6 +314,167 @@ func TestHooksPanoDocDeletedDropsItsShares(t *testing.T) {
 		}
 		if n := countTeamRows(db, &teammodel.PanoDocShare{}, "doc_id = ?", 7); n != 1 {
 			t.Errorf("another doc has %d shares, want 1", n)
+		}
+	})
+}
+
+type deadlocked struct{}
+
+func (deadlocked) Error() string    { return "deadlock detected" }
+func (deadlocked) SQLState() string { return "40P01" }
+
+// A share's change that ends in a deadlock is made again, from what it was
+// asked, and as often as changeTries; any other failure is answered at once.
+func TestShareChangesAreMadeAgainAfterADeadlock(t *testing.T) {
+	for name, db := range teamDBs(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			var fails []error
+			ran := 0
+			deps := (&hookRecorder{}).deps()
+			deps.WorkspaceUnshared = func(*gorm.DB, int64, int64, int64, time.Time) error {
+				ran++
+				if ran <= len(fails) {
+					return fails[ran-1]
+				}
+				return nil
+			}
+			r := storeOver(db, deps)
+			for _, row := range []any{
+				&Workspace{ID: 100, UserID: 10, Name: "api"}, &teammodel.Team{ID: 1, Name: "core", Version: 1}, &teammodel.TeamMember{ID: 1, TeamID: 1, UserID: 10},
+				&teammodel.WorkspaceShare{ID: 1, TeamID: 1, WorkspaceID: 100, UserID: 10},
+			} {
+				if err := db.Create(row).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			hide := func() error {
+				_, _, err := r.SetWorkspaceShare(ctx, teammodel.WorkspaceShare{ID: 2, TeamID: 1, WorkspaceID: 100, UserID: 10, HideTasks: true}, sharedIn(), testIDs, 1, act())
+				return err
+			}
+			end := func() error { _, err := deleteWorkspaceShare(ctx, r, 100, 1, 10, 2, act()); return err }
+			lock := error(deadlocked{})
+			for _, c := range []struct {
+				what  string
+				call  func() error
+				fails []error
+				want  error
+				runs  int
+			}{
+				{"hiding, refused", hide, []error{errHookRefused}, errHookRefused, 1},
+				{"hiding, deadlocked each time", hide, []error{lock, lock, lock, lock}, lock, changeTries},
+				{"hiding, deadlocked once", hide, []error{lock}, nil, 2},
+				{"unsharing, deadlocked twice", end, []error{lock, lock}, nil, 3},
+			} {
+				fails, ran = c.fails, 0
+				if err := c.call(); !errors.Is(err, c.want) || ran != c.runs {
+					t.Errorf("%s: %v after %d runs, want %v after %d", c.what, err, ran, c.want, c.runs)
+				}
+			}
+			var logged int64
+			if db.Model(&teammodel.TeamManagementActivity{}).Count(&logged); logged != 2 {
+				t.Errorf("%d lines in the team's log, want one for each change", logged)
+			}
+		})
+	}
+}
+
+type busyShareTask struct{ *pgconn.PgError }
+
+func (busyShareTask) WaitForTasks(*gorm.DB) error { return errTeamDB }
+
+func TestShareWaitsOutsideTheChange(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
+		busy := &pgconn.PgError{Code: "55P03"}
+		other := &pgconn.PgError{Code: "23505"}
+		for _, c := range []struct {
+			cause, want error
+			runs        int
+		}{
+			{other, other, 1},
+			{busyShareTask{busy}, errTeamDB, 1},
+			{busy, ErrWorkspaceBusy, busyTries},
+		} {
+			runs := 0
+			err := r.changeAgain(context.Background(), 100, 10, func(*gorm.DB) error {
+				runs++
+				return c.cause
+			})
+			if !errors.Is(err, c.want) || runs != c.runs {
+				t.Errorf("%v gave %v after %d attempts, want %v after %d", c.cause, err, runs, c.want, c.runs)
+			}
+		}
+	})
+}
+
+// Deadlocks and busy rows are counted apart: a change that met a busy row
+// still has all its deadlock attempts.
+func TestShareDeadlocksAreCountedApartFromBusyRows(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, _ *gorm.DB, r *Repo) {
+		busy, lock := &pgconn.PgError{Code: "55P03"}, &pgconn.PgError{Code: "40P01"}
+		fails := []error{busy, lock, busy, lock}
+		runs := 0
+		err := r.changeAgain(context.Background(), 100, 10, func(*gorm.DB) error {
+			runs++
+			if runs <= len(fails) {
+				return fails[runs-1]
+			}
+			return nil
+		})
+		if err != nil || runs != len(fails)+1 {
+			t.Errorf("%v after %d attempts", err, runs)
+		}
+	})
+}
+
+// A first share made again seeds its team workspace from what was asked, not
+// from what the attempt before left of it.
+func TestShareMadeAgainSeedsTheTeamWorkspaceAfresh(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
+		for _, row := range []any{
+			&Workspace{ID: 100, UserID: 10, Name: "api"}, &teammodel.Team{ID: 2, Name: "web", Version: 1},
+			&teammodel.WorkspaceShare{ID: 1, TeamID: 2, WorkspaceID: 100, UserID: 10},
+		} {
+			if err := db.Create(row).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		// The first attempt keeps its own texts, as team 2 has them in use,
+		// and deadlocks. Team 2's share is gone for the second.
+		failed := false
+		if err := db.Callback().Create().Before("gorm:create").Register("test:deadlock", func(tx *gorm.DB) {
+			if tx.Statement.Table != "addon_teams_workspace_shares" || failed {
+				return
+			}
+			failed = true
+			_ = tx.AddError(&pgconn.PgError{Code: "40P01"})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		ended := false
+		if err := db.Callback().Query().Before("gorm:query").Register("test:ended", func(tx *gorm.DB) {
+			if !failed || ended {
+				return
+			}
+			ended = true
+			if err := tx.Session(&gorm.Session{NewDB: true}).Where("team_id = ?", 2).Delete(&teammodel.WorkspaceShare{}).Error; err != nil {
+				_ = tx.AddError(err)
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		tw := sharedIn()
+		tw.Mission, tw.SelfLearningLoopNote = "ship it", "write it down"
+		share, _, err := r.SetWorkspaceShare(context.Background(), teammodel.WorkspaceShare{ID: 2, TeamID: 1, WorkspaceID: 100, UserID: 10}, tw, testIDs, 1, act())
+		if err != nil || !ended {
+			t.Fatalf("%v, ended %v", err, ended)
+		}
+		var made teammodel.TeamWorkspace
+		if err := db.Where("id = ?", share.TeamWorkspaceID).Take(&made).Error; err != nil {
+			t.Fatal(err)
+		}
+		if share.OwnMission || made.Mission != tw.Mission || made.SelfLearningLoopNote != tw.SelfLearningLoopNote {
+			t.Errorf("own mission %v, team workspace seeded with %q and %q", share.OwnMission, made.Mission, made.SelfLearningLoopNote)
 		}
 	})
 }

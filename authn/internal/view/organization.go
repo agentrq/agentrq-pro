@@ -5,14 +5,42 @@
 // Package view is what the sign-in add-on's REST routes answer.
 package view
 
+import "time"
+
 // Organization is an organization with its people.
 type Organization struct {
 	ID string `json:"id"`
 	// Name is Personal for the one everyone has of their own.
 	Name string `json:"name"`
-	// Plan is free.
-	Plan    string   `json:"plan"`
-	Members []Member `json:"members"`
+	// Unnamed is one with no name of its own, which nobody is invited to.
+	Unnamed bool `json:"unnamed,omitempty"`
+	// Plan is licensed, or unknown where another add-on has the plans.
+	Plan string `json:"plan"`
+	// LicenseType is commercial or noncommercial, beside a licensed plan.
+	LicenseType string `json:"licenseType,omitempty"`
+	// InvitePeople is whether anybody can be invited on this server.
+	InvitePeople bool `json:"invitePeople"`
+	// People are those in the organization and those invited, Invited the
+	// latter alone, all of one moment, and Seats how many may be; 0 is no
+	// limit. SeatsUnknown is that nobody can say it now, and nobody joins.
+	// PlansURL is the page of the web app where there are more, where there is a
+	// limit.
+	People       int64 `json:"people"`
+	Invited      int64 `json:"invited"`
+	Seats        int64 `json:"seats"`
+	SeatsUnknown bool  `json:"seatsUnknown,omitempty"`
+	// Ordered are the seats of an order that is not paid yet.
+	Ordered  int64    `json:"ordered,omitempty"`
+	PlansURL string   `json:"plansUrl,omitempty"`
+	Members  []Member `json:"members"`
+	// Deletable is whether the person who asks may delete it.
+	Deletable bool `json:"deletable,omitempty"`
+}
+
+// DeleteRequest asks for the organization to be deleted, with its name as the
+// person typed it.
+type DeleteRequest struct {
+	Name string `json:"name"`
 }
 
 // Member is a person in an organization.
@@ -23,11 +51,51 @@ type Member struct {
 	Picture string `json:"picture"`
 	// Role is admin or member.
 	Role string `json:"role"`
+	// Founder is whose organization it is, who stays its admin.
+	Founder bool `json:"founder,omitempty"`
+	// JoinedAt is since when they are in it.
+	JoinedAt time.Time `json:"joinedAt"`
 }
 
 // OrganizationResponse is one organization.
 type OrganizationResponse struct {
 	Organization Organization `json:"organization"`
+	// AccountID is the person's account in an organization just made.
+	AccountID string `json:"accountId,omitempty"`
+}
+
+// CreateRequest asks for an organization, with no name for one's own where
+// there is none.
+type CreateRequest struct {
+	Name string `json:"name"`
+}
+
+// Workplace is an account the person can work on: theirs in one organization.
+type Workplace struct {
+	AccountID string `json:"accountId"`
+	// Name is the organization's: Personal for the person's own, and the name
+	// of its owner for another still called that.
+	Name string `json:"name"`
+	// Role is admin or member.
+	Role string `json:"role"`
+}
+
+// WorkplacesResponse are the accounts the person can work on, their own first.
+type WorkplacesResponse struct {
+	Accounts []Workplace `json:"accounts"`
+	// CanCreate is whether the person may make an organization.
+	CanCreate bool `json:"canCreate"`
+	// Unsubscribed is the organization of theirs without a subscription that
+	// keeps them from making another; absent when none does.
+	Unsubscribed *Unsubscribed `json:"unsubscribed,omitempty"`
+}
+
+// Unsubscribed is an organization of the person's own without a subscription,
+// and where it gets one.
+type Unsubscribed struct {
+	AccountID string `json:"accountId"`
+	Name      string `json:"name"`
+	URL       string `json:"url"`
 }
 
 // ErrorResponse is a refused request's body, as the server's own routes
@@ -40,4 +108,8 @@ type ErrorResponse struct {
 type Error struct {
 	Message string `json:"message"`
 	Code    int    `json:"code"`
+	// Reason tells a page one refusal from others with its code, and URL is
+	// the page of the web app where something can be done about it.
+	Reason string `json:"reason,omitempty"`
+	URL    string `json:"url,omitempty"`
 }

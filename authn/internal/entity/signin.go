@@ -62,6 +62,22 @@ type SignInRequest struct {
 	// SignUpRegion is the server's region when the person chose to sign up in
 	// it.
 	SignUpRegion string
+	// Invitation are the tokens of the invitation the person says yes to by
+	// signing in: the first that is one counts. None for any other sign-in.
+	Invitation []string
+}
+
+// SignedIn is a sign-in that is done.
+type SignedIn struct {
+	Account Account
+	// Joined is the account of the organization the person said yes to; 0
+	// when they are not in it, as with another address than the invited one.
+	Joined int64
+	// Waits is that they said yes and are not in, with the invitation open.
+	Waits bool
+	// Asks is whether they are to be asked about an invitation that they have
+	// not answered.
+	Asks bool
 }
 
 // Person is who a provider says signs in, at an address it has verified.

@@ -51,7 +51,7 @@ var AddOn = addon.AddOn{
 		{Model: &model.Webhook{}, Column: "secret"},
 		{Model: &model.Webhook{}, Column: "prev_secret"},
 	}},
-	Hooks:      addon.Hooks{AccountDeleted: accountDeleted, AccountIDReset: accountIDReset, WorkspaceIDReset: workspaceIDReset},
+	Hooks:      addon.Hooks{AccountDeleted: accountCleared, AccountEmptied: accountCleared, AccountIDReset: accountIDReset, WorkspaceIDReset: workspaceIDReset},
 	Check:      check,
 	Build:      build,
 	Telemetry:  webhookctrl.Telemetry,
@@ -60,15 +60,20 @@ var AddOn = addon.AddOn{
 	// Whom to ask for a commercial license.
 	LicenseEmail:   "license@agentrq.com",
 	LicenseSubject: "Commercial License for Webhooks Add-on",
+	// Its own key, which the config page leaves out while the server's covers it.
+	LicenseField: "licenseKey",
+	LicensedBy:   licensedBy,
 }
 
 func init() { addon.Register(AddOn) }
 
 // The server calls these in a transaction of its own.
 
-func accountDeleted(tx *gorm.DB, userID int64, _ time.Time) error {
+// accountCleared follows an account deleted or emptied: either way its
+// webhooks and their logs go at once.
+func accountCleared(tx *gorm.DB, userID int64, _ time.Time) error {
 	ctx, r := repository.In(tx)
-	return webhookctrl.AccountDeleted(ctx, r, userID)
+	return webhookctrl.AccountCleared(ctx, r, userID)
 }
 
 func accountIDReset(tx *gorm.DB, oldID, newID int64) error {
@@ -176,7 +181,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		Settings:   webhookctrl.Settings{AllowPrivateNetworks: cfg.AllowPrivateNetworks},
 	})
 	return addon.Parts{
-		Routes: handler.Routes(ctrl, h.UserID),
+		Routes: handler.Routes(ctrl, h.AccountID),
 		// The supervisor's only: a workspace's agent never manages where
 		// its events go.
 		SupervisorTools:        []addon.Tool{webhookmcp.Tool(ctrl)},

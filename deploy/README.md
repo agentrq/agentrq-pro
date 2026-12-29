@@ -338,24 +338,10 @@ is replaced by a random one, and `setup.sh` says so.
 
 ### The encryption key
 
-**`AGENTRQ_SECRETS_ENCRYPTION_KEY` is its name.** What the server has stored
-can be read with its value only, and with another one the server does not
-start: never edit it by hand.
+`AGENTRQ_SECRETS_ENCRYPTION_KEY`, in `secrets.env` and, for the server, in
+`pro.env`. What the server has stored can be read with this key only, and with
+another one the server does not start: **never edit it by hand**.
 [`agentrq-rp-pro rekey`](#change-the-encryption-key) changes it.
-
-Its old name is still beside it, with the same value: `WORKSPACE_TOKEN_KEY` in
-`secrets.env`, and `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` for the server
-(`pro.env`, and the task in the AWS templates). **Leave both lines.** The
-server's log says at each start that the old name can be removed; here it
-cannot yet, as you may go back to a version that knows no other:
-
-- agentrq-pro v0.4.4 and older read the old name alone, and cannot read the
-  stored settings without it.
-- A kit from before this change knows the old name alone. Its `setup.sh`,
-  here or on a standby, makes a **new** key when it does not find it.
-
-A server set up by an earlier kit gets the new name when this kit's `setup.sh`
-runs again; the key stays the same. `--import-secrets` takes either name.
 
 `setup.sh` makes a key only for a new server. It stops, and changes nothing,
 when:
@@ -376,18 +362,21 @@ sudo agentrq-rp-pro rekey
 It makes a new key, encrypts everything the server stored with it, and
 restarts the server twice on the way. Before it:
 
-- The server runs **agentrq-pro v0.7.0 or later**. An older one cannot change a
-  key, and rekey says so and changes nothing. To get there,
+- The server runs the release of this kit, or a later one. If it cannot change
+  a key, rekey says so and changes nothing. To get there,
   `sudo agentrq-rp-pro update` (from a release before the new sign-in, read the
   [upgrade guide](../docs/SIGN-IN-UPGRADE.md) first).
 - `agentrq-rp-pro` is this kit's: run its `sudo ./setup.sh --yes --no-upgrade`
-  once, which installs it.
+  once, which installs it. **`update` brings a new image, not a new kit**, and
+  the `rekey` of an earlier kit stops a server on this image: it gives the
+  second key in a way the image does not read. Nothing is lost by it, and this
+  kit's `setup.sh` says how to go on.
 - Back up the database.
 
-**Until it has finished, run no `setup.sh` of an earlier release**, here or on
-a standby: it takes one of the two keys off the server, which then cannot read
-all of its database and does not start. Nothing is lost by it: run this kit's
-`sudo ./setup.sh --yes --no-upgrade` again, then `sudo agentrq-rp-pro rekey`.
+While the key changes, `AGENTRQ_SECRETS_ENCRYPTION_KEY` holds both, `<new
+key>,<old key>`: the server writes with the first and reads with either. **Until
+it has finished, run no `setup.sh` of an earlier release**, here or on a standby:
+it knows one key only.
 
 `setup.sh`, `rekey`, `promote` and `follower-bundle` take turns: while one
 runs, the others say which it is and change nothing.
@@ -419,8 +408,8 @@ with those of `secrets.env`. To run on such a backup, see
 [Restore a backup from before a change of the key](#restore-a-backup-from-before-a-change-of-the-key).
 
 **With a hot standby**, its database is a copy of the leader's, so it gets the
-new key before the leader uses it. Its image has to be agentrq-pro v0.7.0 or
-later as well, or setup.sh there gives no code:
+new key before the leader uses it. Its image has to read two keys as well,
+or setup.sh there gives no code:
 
 1. On the leader, `sudo agentrq-rp-pro rekey`. It makes the key, stops, and
    says what follows.
@@ -485,8 +474,8 @@ sudo sh -c 'umask 077; cat old-keys.env >>/srv/agentrq-rp-pro/deploy/old-keys.en
 ```
 
 **To go back a release as well**, do the two steps first, on the release the
-server has, and then [go back](../docs/SIGN-IN-UPGRADE.md#going-back): a
-release older than v0.7.0 reads one key only.
+server has, and then [go back](../docs/SIGN-IN-UPGRADE.md#going-back): an
+earlier release may read one key only.
 
 A copy of the whole volume brings back its own key files with its database, and
 needs none of this. Before you put one back, keep a copy of `secrets.env` and

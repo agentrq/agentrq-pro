@@ -21,17 +21,23 @@ AgentRQ, the `agentrq` submodule.
 - **The per-account cap locks the inviter's `users` row too (`lockUser`, after `changeTeam`).** The team lock alone lets one account's parallel invites to two teams both pass it on Postgres.
 - **The team cap (`teams.maxTeamsPerUser`) is checked only when an account creates or joins a team, counted under `lockUser`.** It never removes anyone: an account past a lowered cap keeps its teams.
 - **An organization's limit is asked for with `limit.Take` once the member's row is in** (`Teams`, `teamrepo/limit.go`), after every other lock: it holds the organization's row. An accept into a team the account is already in asks for nothing. Its refusal reaches the person with `OrganizationLimitReason`: a 403 without a reason reads as an invitation for another email.
+- **Inviting answers the same whether the address has an account or not**, also with the license full and when a read fails: anybody may make a team and could ask for any address. An invitation made without room is `Unreserved`, or those held would lock each other out as they sign in. (With exactly one account free, signing up a second person still tells.)
+- **The emails to an address are counted in a table of their own** (`InvitationEmails`), not by the invitations, which go with their team.
 - **Only the SHA-256 of an invitation token is stored.** The link carries the token in its `#fragment`, so it never reaches a server log. It is shown once, in the answer to the invite, whether or not a mail was sent.
 - **Read access goes through `CanReadWorkspaceInTeam`, never through an owner check.** It sees a fork through its parent's share and hides archived workspaces. The existing owner checks must stay as they are.
 - **Only a parent workspace is shared; a fork follows its parent's share** and shows under its parent's name.
 - **A team workspace is a `addon_teams_workspaces` row, and a share belongs to it by `team_workspace_id`, never by name.** A new share joins the one whose `name_key` (`teamview.WorkspaceKey`, computed in Go: SQLite's `LOWER` folds ASCII only) matches its name, or creates it under the team lock, so a rename later moves nothing. The row outlives its last share, so what it owns survives; it goes with the team.
 - **A workspace takes its agent's mission and self-learning note from one team at most** (`oneTeamText`, under a lock on the workspace row). A new share into a second team starts on its own text (`own_*`, stored negated: opt-in by default), and turning it on there is refused. The agent reads them only through `workspaceTexts` in `app`, so MCP clients need no new tool.
+- **A share change takes the team, workspace, linked tasks, then share.** Use NOWAIT for the workspace and tasks and wait only after rollback. Emptying takes tasks, workspaces, then the last member’s team, so waiting inside the change deadlocks.
 
 ## Team mode (`teamview`, `teamapi/routes_team_view.go`)
 
 - **A read of one row passes `CanReadWorkspaceInTeam` on the row's own workspace; a read across the team takes its workspaces from `ListTeamWorkspaces` and nothing else.** Never select by a workspace id the client sent. `TeamWorkspaceInfo` after the check filters nothing on purpose: a second filter would hide a broken check from the mutation tests.
 - **After the check, read as the owner through the owner's own crud method** (`GetTask`, `GetMemory`, `GetAttachment`…). That is how a fork, an archive or storage behaves as it does for the owner. The `System*` crud methods check nothing: call them only with ids a check allowed.
 - **A teammate sees only the Pano docs shared with the team** (`addon_teams_pano_doc_shares`), never through a task: `GetTask` drops `panoDocs`. A shared doc is read as its owner after `PanoDocOwnerInTeam`, without comments, tasks or writing workspaces, which name the owner's workspaces; its files go on the team's route, like a task's.
+- **A shared task keeps the ids of the people who worked on it (`createdByUserId`,
+  `byUserId`), also of somebody not in the team, and never their names**: the page
+  says "Member", and without the id it would credit the owner with their work.
 - **A team's skills are the ones its team workspaces own; teammates' own skills are never listed to the team** (links and their listing were retired). There is no list across the team: team mode reaches them from a team workspace's task list. See [Team skills](#team-skills).
 - **A team has no memory of its own.** In a workspace shared with a team, the workspace MCP's `memory.md` is an index built at each load (`controller/agentworkspace/memory.go`), and `<workspaceId>/<name>` reads a member's memory, read-only, after `CanReadWorkspaceInTeam`. Never store the index: it must follow every share and removal. It loads at `mcp.BuiltMemoryVersion`, offering no version, and a plain `memory.md` save there is refused with the agent's own `<id>/memory.md`: else a version-0 save conflicts and "load it again" shows the index again.
 - **Each owner chooses whose memory their own workspace's index lists (`addon_teams_memory_exclusions`, no row = included).** `teamview.MemoryPeers` is the one filter, for the index and for `<workspaceId>/<name>` alike, given to the memory tool and Git Sync as the Teams add-on's parts' `WorkspaceMemory` (`teamparts`); a row never touches the teammate's side. A row outlives an unshare, but leaving, a removal and a team's deletion drop every row between two people who no longer share a team (`dropStaleExclusions`), so a teammate who comes back starts included.
@@ -63,10 +69,11 @@ account skills are in [AgentRQ's notes on skills](https://github.com/agentrq/age
   `AccountDeleted`**: after the first, nothing knows the address. The second
   runs again in the days after and monthly, so it must find nothing then: no
   version moved, no activity more.
-- **A new column or detail that names a person, or a thing of theirs, goes in
-  `deleteAccountRows`**, or it outlives the account it was promised to go with.
-  The log of a team they deleted goes too: nobody can read it. A team
-  workspace, and its name in the log, is the team's.
+- **A new column or detail that names a person goes in
+  `deleteAccountRows`**, and a thing of theirs in `deleteOwnThings`, or it
+  outlives the account it was promised to go with. The log of a team they
+  deleted goes too: nobody can read it. A team workspace, and its name in the
+  log, is the team's.
 - **Its tasks and teams are locked before its first workspace goes**
   (`lockDeleted`, in Teams' `WorkspaceDeleting`, which runs before Projects'):
   locked at the end, a teammate starting work on an issue would deadlock.
@@ -74,6 +81,20 @@ account skills are in [AgentRQ's notes on skills](https://github.com/agentrq/age
   transaction too: the host leaves a deleted account out as it does one that is
   gone. The locks, how long an address was theirs, and a member's
   `<id>@deleted` address go by it.
+
+## An emptied account (`teamrepo/account.go`, `EmptyAccount`)
+
+- **Its person stays, so it stays a member**: only the teams it is alone in
+  end, as on a deletion. In any other, the invitations it sent stay, and its
+  own things go (`deleteOwnThings`, which a deletion runs too).
+- **It never runs again by itself**, as a deletion does: what is written
+  behind it is a new thing of an account that is still there.
+- **It holds no team that stays**: a busy one would refuse it again and again,
+  and a teammate would wait for a long emptying. A team that ends is written,
+  so somebody who joined meanwhile refuses that, and the server starts again.
+- **A share writes its workspace's or doc's row** (`holdOwn`). A lock alone lets an earlier repeatable-read snapshot miss the share and its log when emptying the account.
+- **A new table of Teams, Projects or Webhooks says there what becomes of
+  it**: `internal/accountid/emptied_test.go` fails until it does.
 
 ## People (`internal/people`)
 

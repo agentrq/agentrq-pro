@@ -40,14 +40,18 @@ type Kind struct {
 
 // Preview is what a number of days would delete: nothing unless it is Shorter
 // than the time now, else Tasks finished tasks, or more unless All were
-// counted.
+// counted. While the plans are away nothing goes, and nothing is counted.
 type Preview struct {
 	Shorter bool
-	Tasks   int64
-	All     bool
+	// Days is the number of days itself: a plan may follow the system default.
+	Days  int64
+	Tasks int64
+	All   bool
+	// PlansAway is as in Limits.
+	PlansAway bool
 }
 
-// Limit is the system default for a kind.
+// Limit is the system default for a kind, or a plan's own limit.
 type Limit struct {
 	Kind  Kind
 	Value Value
@@ -55,7 +59,8 @@ type Limit struct {
 	DeletesFrom time.Time
 }
 
-// Change is a system default to set, Unlimited to remove it.
+// Change is a limit to set. Unlimited removes a system default, and Default has
+// a plan follow the system's.
 type Change struct {
 	Kind  string
 	Value Value
@@ -70,8 +75,35 @@ type Outcome struct {
 	Written bool
 }
 
-// Limits are the system defaults that are set, and every kind there is.
+// Limits are the system defaults that are set, or a plan's own limits, and every
+// kind there is. With the system's come the Plans there are.
 type Limits struct {
 	Set   []Limit
 	Kinds []Kind
+	Plans []Plan
+	// PlansAway is whether organizations have plans that nobody can be asked
+	// for now: nothing is deleted then.
+	PlansAway bool
 }
+
+// Plan is a plan, and its own limits. Agents are for each person, 0 for a plan
+// that says no number.
+type Plan struct {
+	ID     int16
+	Name   string
+	Agents int64
+	Set    []Limit
+}
+
+// Impact is what numbers mean for a plan: how many Organizations are on it, and
+// how many of them have more than allowed then, by kind. All is whether
+// everybody was counted.
+type Impact struct {
+	Organizations int64
+	Over          map[string]int64
+	All           bool
+}
+
+// Membership is an account that somebody works on, and the organization that it
+// is in.
+type Membership struct{ ID, OrganizationID int64 }

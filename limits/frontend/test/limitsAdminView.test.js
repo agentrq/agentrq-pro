@@ -11,9 +11,9 @@ import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts'
 import addOn from '../index.js'
 
 const DEFAULTS = '/admin/v1/addons/limits/defaults'
-const running = { title: 'Agents and machines', help: 'What runs.' }
+const running = { title: 'Agent connections and machines', help: 'What runs.' }
 const KINDS = [
-  { key: 'agents', label: 'Active agents', help: 'Agents on a machine.', category: running },
+  { key: 'agents', label: 'Active agent connections', help: 'Agents on a machine.', category: running },
   { key: 'machines', label: 'Machines', help: 'Machines connected.', category: running },
   { key: 'others', label: 'Others', help: 'All others.', category: { title: 'More', help: 'The rest.' } },
 ].map((k) => ({ ...k, least: 0, deletes: false }))
@@ -25,7 +25,7 @@ const settled = async () => { for (let i = 0; i < 5; i++) await new Promise((r) 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status })
 
 // preview answers what a number of days deletes.
-let app, page, router, defaults, kinds, calls, answer, preview
+let app, page, router, defaults, kinds, plans, plansAway, calls, answer, preview
 
 /** The server: what it is asked of the limits, and what it answers. */
 function serve(path, init) {
@@ -45,12 +45,13 @@ function serve(path, init) {
   for (const { kind, value } of changes) {
     defaults = [...defaults.filter((d) => d.kind !== kind), ...(value === 'unlimited' ? [] : [{ kind, value: String(Number(value)) }])]
   }
-  return json({ defaults, kinds })
+  return json({ defaults, kinds, plans, plansAway })
 }
 
 beforeEach(() => {
   defaults = []
   kinds = KINDS
+  plans = plansAway = undefined
   calls = []
   preview = () => json({ shorter: true, tasks: 3, all: true })
   answer = null
@@ -103,10 +104,44 @@ describe('the Limits page', () => {
     await open()
     expect(calls).toEqual(['GET'])
     expect(all('limit-category').map((c) => [c.querySelector('legend').textContent, c.querySelector('p').textContent, c.querySelectorAll('input').length]))
-      .toEqual([['Agents and machines', 'What runs.', 2], ['More', 'The rest.', 1]])
-    expect(rows()).toEqual(['Active agents=', 'Machines=', 'Others=4'])
+      .toEqual([['Agent connections and machines', 'What runs.', 2], ['More', 'The rest.', 1]])
+    expect(rows()).toEqual(['Active agent connections=', 'Machines=', 'Others=4'])
+    expect(one('limits-plans')).toBeUndefined()
     expect(all('limit-row').map((r) => r.querySelector('input').placeholder)).toEqual(['Unlimited', 'Unlimited', 'Unlimited'])
     expect([...page.querySelectorAll('[data-test=limits-panel] button')].map((b) => [b.textContent, b.disabled])).toEqual([['Cancel', true], ['Save', true]])
+  })
+
+  it('shows what each plan says beside the default, and only to read', async () => {
+    kinds = [...KINDS, days]
+    plans = [
+      { id: 1, name: 'Free', agentsIncluded: 0, limits: [{ kind: 'agents', value: '__DEFAULT__' }, { kind: 'machines', value: '1' }, { kind: 'days', value: '30' }] },
+      { id: 2, name: 'Pro', agentsIncluded: 1000, limits: [{ kind: 'machines', value: 'unlimited' }, { kind: 'others', value: '2000' }] },
+    ]
+    await open()
+    const cells = () => all('limit-row').map((r) => [...r.querySelectorAll('[data-test=plan-limit]')].map((c) => [...c.children].map((e) => e.textContent).join(' ')))
+    expect(one('limits-plans').querySelector('a').getAttribute('href')).toBe('/admin/stripe')
+    expect(cells()).toEqual([['Free Default', 'Pro 1,000 per user'], ['Free 1', 'Pro Unlimited'], ['Free Default', 'Pro 2,000'], ['Free 30 days', 'Pro Default']])
+    expect(all('plan-names').map((n) => n.textContent)).toEqual(Array(3).fill('System defaultFreePro'))
+    // A long name of a plan wraps: cut off, only a mouse could read it.
+    for (const name of page.querySelectorAll('[data-test=plan-names] span, [data-test=plan-limit] dt')) expect(name.classList.contains('truncate')).toBe(false)
+    expect(all('limits-panel')[0].textContent).toContain('These hold for each user without a plan, and wherever a plan says Default,')
+    expect(page.querySelectorAll('input')).toHaveLength(4)
+    await type('machines', '0')
+    await save()
+    expect(one('limits-none').textContent).toContain('for everyone whose plan has no number of its own: Machines.')
+    await click(button('Allow none'))
+    expect(cells()[1]).toEqual(['Free 1', 'Pro Unlimited'])
+    // Who has a number of their own is not the default's.
+    await type('days', '30')
+    await save()
+    expect(one('limits-deletes').textContent).toContain('This is for users without a plan, and those whose plan says Default.')
+  })
+
+  it('says one day of a plan that keeps for one', async () => {
+    kinds = [...KINDS, days]
+    plans = [{ id: 1, name: 'Free', agentsIncluded: 0, limits: [{ kind: 'days', value: '1' }] }]
+    await open()
+    expect(all('limit-row').at(-1).querySelector('[data-test=plan-limit] dd').textContent).toBe('1 day')
   })
 
   it('saves only what changed, in one request: a number is set, an emptied field is no limit', async () => {
@@ -116,7 +151,7 @@ describe('the Limits page', () => {
     await type('machines', '')
     await save()
     expect(calls).toEqual(['GET', 'PUT agents unlimited>7 machines 3>unlimited'])
-    expect(rows()).toEqual(['Active agents=7', 'Machines=', 'Others=1'])
+    expect(rows()).toEqual(['Active agent connections=7', 'Machines=', 'Others=1'])
     expect(one('limits-save').disabled).toBe(true)
     expect(document.activeElement).toBe(one('limits-panel'))
     expect(toasts.value.map((t) => t.message)).toEqual(['Limits saved. They count from now on.'])
@@ -129,7 +164,7 @@ describe('the Limits page', () => {
     await type('machines', '3')
     await save()
     await click(one('limits-cancel'))
-    expect(rows()).toEqual(['Active agents=20', 'Machines=', 'Others='])
+    expect(rows()).toEqual(['Active agent connections=20', 'Machines=', 'Others='])
     expect(all('field-error')).toEqual([])
     expect(document.activeElement).toBe(one('limits-panel'))
     expect(calls).toEqual(['GET'])
@@ -144,7 +179,7 @@ describe('the Limits page', () => {
     await save()
     expect(calls).toEqual(['GET'])
     expect(document.activeElement).toBe(one('limits-none'))
-    expect(one('limits-none').textContent).toContain('every new one is refused, for every organization: Machines, Others.')
+    expect(one('limits-none').textContent).toContain('every new one is refused, for everyone: Machines, Others.')
     await click(all('limits-panel')[0].parentElement.querySelector('.modal-shell button:not([aria-label])'))
     expect(one('limits-none')).toBeUndefined()
     expect(document.activeElement).toBe(one('limit-machines'))
@@ -200,7 +235,7 @@ describe('the Limits page', () => {
     await save()
     expect(said()).toBe('There is no such limit.')
     expect(document.activeElement).toBe(one('limit-machines'))
-    expect(rows()).toEqual(['Active agents=', 'Machines=4', 'Others='])
+    expect(rows()).toEqual(['Active agent connections=', 'Machines=4', 'Others='])
     answer = () => json({ error: 'Not Found' }, 404)
     await save()
     expect(said()).toBe('Not saved. Reload the page and try again.')
@@ -294,6 +329,29 @@ describe('the Limits page', () => {
     expect(one('limit-days-from')).toBeUndefined()
   })
 
+  it('says that nothing is deleted while only another add-on knows the plans', async () => {
+    kinds = [...KINDS, days]
+    plansAway = true
+    defaults = [{ kind: 'agents', value: '2' }]
+    await open()
+    expect(one('limit-days-from')).toBeUndefined()
+    defaults = [{ kind: 'days', value: '365', deletesFrom: new Date(2026, 11, 27).toISOString() }]
+    app.unmount()
+    page.remove()
+    await open()
+    expect(one('limit-days-from').textContent).toBe('Nothing is deleted while the Stripe add-on is off, as only it knows which plan an organization has.')
+    preview = () => json({ shorter: true, tasks: 0, all: false, plansAway: true })
+    for (const [value, words] of [['1', 'a day'], ['90', '90 days']]) {
+      await type('days', value)
+      await save()
+      expect(one('limits-deletes').textContent).toContain(`Once it is on again, every finished task that nobody touched for ${words} is deleted, with its messages and files.`)
+      expect(one('limits-deletes').textContent).not.toMatch(/From |too many/)
+      if (value === '1') await click(all('limits-panel')[0].parentElement.querySelector('.modal-shell button:not([aria-label])'))
+    }
+    await click([...document.querySelectorAll('.modal-shell button')].find((b) => b.textContent.trim() === 'Save'))
+    expect(calls.at(-1)).toBe('PUT days 365>90')
+  })
+
   it('asks by the time the server has now, and still stores nothing over a change of another admin', async () => {
     kinds = [...KINDS, days]
     defaults = [{ kind: 'days', value: '30' }]
@@ -320,14 +378,14 @@ describe('the Limits page', () => {
     expect(all('field-error').map((e) => e.textContent)).toEqual([CHANGED])
     expect(document.activeElement).toBe(one('limit-machines'))
     expect(Element.prototype.scrollIntoView.mock.contexts.at(-1)).toBe(all('limit-row')[1])
-    expect(rows()).toEqual(['Active agents=5', 'Machines=1', 'Others='])
+    expect(rows()).toEqual(['Active agent connections=5', 'Machines=1', 'Others='])
     expect(toasts.value).toEqual([])
     // Saving again overwrites nothing either.
     await save()
     expect(defaults.find((d) => d.kind === 'machines').value).toBe('50')
 
     await click(one('limit-machines-reload'))
-    expect(rows()).toEqual(['Active agents=5', 'Machines=50', 'Others='])
+    expect(rows()).toEqual(['Active agent connections=5', 'Machines=50', 'Others='])
     expect(all('field-error')).toEqual([])
     expect(one('limit-machines-reload')).toBeUndefined()
     expect(document.activeElement).toBe(one('limit-machines'))
@@ -346,14 +404,14 @@ describe('the Limits page', () => {
     // Changed too, after the save was refused and before the reload.
     defaults = [{ kind: 'agents', value: '21' }, { kind: 'machines', value: '50' }, { kind: 'others', value: '2' }]
     await click(one('limit-machines-reload'))
-    expect(rows()).toEqual(['Active agents=5', 'Machines=50', 'Others=2'])
+    expect(rows()).toEqual(['Active agent connections=5', 'Machines=50', 'Others=2'])
     await save()
     expect(all('field-error').map((e) => e.textContent)).toEqual([CHANGED])
     expect(one('limit-agents-reload')).toBeDefined()
     expect(defaults.find((d) => d.kind === 'agents').value).toBe('21')
     // Cancel shows what is stored, never what the page had read before.
     await click(one('limits-cancel'))
-    expect(rows()).toEqual(['Active agents=21', 'Machines=50', 'Others=2'])
+    expect(rows()).toEqual(['Active agent connections=21', 'Machines=50', 'Others=2'])
   })
 
   it('takes a field typed in again after its refusal as typed, not as read', async () => {
@@ -369,9 +427,9 @@ describe('the Limits page', () => {
     await type('agents', 'x')
     const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
     one('limit-machines-reload').dispatchEvent(press)
-    expect(press.defaultPrevented, 'the focus stays in Active agents, whose error would move Reload').toBe(true)
+    expect(press.defaultPrevented, 'the focus stays in Active agent connections, whose error would move Reload').toBe(true)
     await click(one('limit-machines-reload'))
-    expect(rows()).toEqual(['Active agents=x', 'Machines=50', 'Others='])
+    expect(rows()).toEqual(['Active agent connections=x', 'Machines=50', 'Others='])
   })
 
   it('says that the reload failed, and offers it again', async () => {
@@ -385,7 +443,7 @@ describe('the Limits page', () => {
     expect(document.activeElement).toBe(one('limit-machines'))
     answer = null
     await click(one('limit-machines-reload'))
-    expect(rows()).toEqual(['Active agents=', 'Machines=50', 'Others='])
+    expect(rows()).toEqual(['Active agent connections=', 'Machines=50', 'Others='])
   })
 
   it('says nothing of a reload once the page is left', async () => {
@@ -417,7 +475,7 @@ describe('the Limits page', () => {
     expect(document.activeElement).toBe(one('limit-agents'))
     await save()
     expect(said()).toBeUndefined()
-    expect(rows()).toEqual(['Active agents=', 'Machines=', 'Others='])
+    expect(rows()).toEqual(['Active agent connections=', 'Machines=', 'Others='])
   })
 
   it('says what is typed wrong after a failed save, and no more that it failed', async () => {
@@ -455,7 +513,7 @@ describe('the Limits page', () => {
     await save()
     await click(one('limits-cancel'))
     expect(calls).toEqual(['GET', 'PUT machines unlimited>1', 'GET'])
-    expect(rows()).toEqual(['Active agents=', 'Machines=1', 'Others='])
+    expect(rows()).toEqual(['Active agent connections=', 'Machines=1', 'Others='])
     expect(document.activeElement).toBe(one('limits-panel'))
     expect(said()).toBeUndefined()
   })
@@ -473,7 +531,7 @@ describe('the Limits page', () => {
     answer = null
     defaults = [{ kind: 'machines', value: '1' }]
     await click(one('limits-retry'))
-    expect(rows()).toEqual(['Active agents=', 'Machines=1', 'Others='])
+    expect(rows()).toEqual(['Active agent connections=', 'Machines=1', 'Others='])
     expect(document.activeElement).toBe(one('limits-panel'))
     expect(one('limits-error')).toBeUndefined()
   })
@@ -487,7 +545,7 @@ describe('the Limits page', () => {
     expect(one('limits-save').disabled).toBe(true)
     expect(one('limits-cancel').disabled).toBe(false)
     await click(one('limits-cancel'))
-    expect(rows()).toEqual(['Active agents=', 'Machines=1', 'Others='])
+    expect(rows()).toEqual(['Active agent connections=', 'Machines=1', 'Others='])
     expect(one('limits-cancel').disabled).toBe(true)
   })
 

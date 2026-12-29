@@ -11,7 +11,8 @@ turns on from the admin config page.
 | [Projects](projects/README.md) | A team's projects and issues: milestones, links, sub-issues and blockers, worked on by its agents' tasks. |
 | [Sign-in](authn/README.md) | Signs people in with Google, GitHub and any OAuth2 or OpenID Connect provider. |
 | [Authorization](authz/README.md) | Checks each request for a workspace, a machine, a document and the like against the organization it belongs to. Needs Sign-in. |
-| [Limits](limits/README.md) | Lets an admin set how many active agents, machines and other things an organization may have. Needs Sign-in. |
+| [Limits](limits/README.md) | Lets an admin set how many active agent connections, machines and other things an organization may have. Needs Sign-in. |
+| [Stripe](stripe/README.md) | Keeps what an organization bought through Stripe. Needs Sign-in. Not finished yet. |
 
 ## Running it
 
@@ -101,6 +102,21 @@ and its frontend dependencies if missing), then runs the server on :3000 and
 the frontend dev server on :5173, as `make dev` in AgentRQ does. `make stop`
 stops them.
 
+### A new route
+
+Every route needs a case in `internal/peopleproof/routes_test.go`, or "Test and
+build" fails on the pull request that adds it. The case says whom the route is
+about: the account worked on (`ids("workspace task")`, `with(…)` for ids named
+in the body, `list` for one that names nothing), the signed-in person (`own`),
+the operator (`operator`) or nobody (`nobody`); `.not(why)` is one a member is
+refused. Something served beside the REST router gets its case in
+`outside_test.go`. The check alone:
+
+```sh
+sh scripts/link.sh
+go test -tags agentrq_qa -count=1 -run 'TestEveryRouteHasACase|TestEveryRegistration|TestEveryNamedTest|TestEveryActionOfTheAgentDoor' ./internal/peopleproof
+```
+
 ### License keys
 
 A commercial license is a key: a JWT signed with the add-ons' Ed25519
@@ -127,11 +143,12 @@ The same key licenses AgentRQ itself, as the server's license key
 key of its own uses that one; one with a key of its own
 (`AGENTRQ_ADDONS_WEBHOOKS_LICENSE_KEY`, `AGENTRQ_ADDONS_TEAMS_LICENSE_KEY`,
 `AGENTRQ_ADDONS_PROJECTS_LICENSE_KEY`, or its block on the admin config page)
-uses that. Teams, with neither, use the key set for Projects. `-type` is the server's
-edition, `commercial` or `polyform-noncommercial`; `-max-users` limits the
-server's accounts, and `-max-running-agents-per-user` the agents one account
-runs at once (0, or left out, is no limit). Keys issued without a number of
-people keep working, with no limit.
+uses that. The config page does not show the add-on's own key while the
+server's covers it. Teams, with neither, use the key set for Projects. `-type`
+is the server's edition, `commercial` or `polyform-noncommercial`;
+`-max-users` limits the server's accounts, and `-max-running-agents-per-user`
+the agents one account runs at once (0, or left out, is no limit). Keys issued
+without a number of people keep working, with no limit.
 
 At each start an add-on checks the server's edition, and the key: genuine,
 covering the add-on and naming the server's host, and current or no more than 7 days
@@ -178,6 +195,13 @@ in one `service.version`: this version when the server starts under a
 licensed edition, agentrq's, and the agentrq commit, as
 `v0.1.0-0.24.0-0302e84`.
 
+- **A release says whether a server may take it by itself.** Its notes carry
+  `Deploy: by hand` when a pull request in it is labelled `deploy:by-hand` (it
+  needs a stop first, or a step by hand), and `Deploy: rolling` when none is
+  and the release pull request (the one into `main`) is labelled
+  `deploy:rolling`: its commits were checked to run beside the release before
+  it. On any other pull request `deploy:rolling` counts for nothing.
+  `scripts/release-mark.sh` writes the line.
 - **The `automerge` label merges a pull request once CI is green**
   (`automerge.yml`), squashed, and deletes its branch. Only mustafaturan can
   arm it; a label anybody else adds, or a push by anybody else, takes it off.

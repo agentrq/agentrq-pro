@@ -36,8 +36,11 @@ type Counts struct {
 
 // Request asks whether the person UserID may do what Scope, a route's name,
 // says with an object. ObjectType is empty when it names none.
+// OrganizationID is the one they work in.
 type Request struct {
-	UserID     int64
+	UserID, OrganizationID int64
+	// AccountID is the account the request works on, UserID's own when 0.
+	AccountID  int64
 	Scope      string
 	ObjectType ObjectType
 	ObjectID   int64

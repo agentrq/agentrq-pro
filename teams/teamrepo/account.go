@@ -7,6 +7,7 @@ package teamrepo
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,11 +26,14 @@ var ownThings = []string{
 }
 
 // eraseAddress erases an address that was an account's until until: the
-// invitations to it until then go, and the team log no longer names it. A
-// later one is to whoever has the address now.
+// invitations to it until then go, with the count of its emails, and the team
+// log no longer names it. A later one is to whoever has the address now.
 func eraseAddress(tx *gorm.DB, email string, until time.Time) error {
 	email = strings.ToLower(email)
 	if err := tx.Model(&teammodel.TeamManagementActivity{}).Where("target_email = ? AND created_at <= ?", email, until).UpdateColumn("target_email", nil).Error; err != nil {
+		return err
+	}
+	if err := tx.Where("email_hash = ? AND since <= ?", hashEmail(email), until).Delete(&teammodel.InvitationEmails{}).Error; err != nil {
 		return err
 	}
 	return tx.Where("email = ? AND created_at <= ?", email, until).Delete(&teammodel.TeamInvitation{}).Error
@@ -38,7 +42,8 @@ func eraseAddress(tx *gorm.DB, email string, until time.Time) error {
 // lockDeleted holds the rows of a deleted account's tasks, then of its
 // teams, before the server deletes its first workspace, whose add-ons' hooks
 // lock what the tasks work on: every other change locks a task, then its
-// team, then the rest, and one the other way round would deadlock with it. A
+// team, then the rest (a share change never waits for a task: changeAgain),
+// and one the other way round would deadlock with it. A
 // workspace deleted by an account that stays locks nothing here.
 func lockDeleted(tx *gorm.DB, userID int64) error {
 	if deleted, err := addon.AccountsDeletedAt(tx, []int64{userID}); err != nil || len(deleted) == 0 {
@@ -64,8 +69,8 @@ func (r *Repo) DeletedAccounts(ctx context.Context, ids []int64) (map[int64]time
 	return addon.AccountsDeletedAt(r.conn(ctx), ids)
 }
 
-// AccountTeams are the teams a deleted account left: Ended are those it was
-// the last member of, deleted with it.
+// AccountTeams are the teams a deleted or emptied account left: Ended are
+// those it was the last member of, deleted with it.
 type AccountTeams struct {
 	Left, Ended []int64
 }
@@ -77,12 +82,102 @@ type AccountTeams struct {
 // and repositories. Run again, it finds nothing. at is when it runs, which
 // may be long after the account was deleted.
 func (r *Repo) DeleteAccount(tx *gorm.DB, userID int64, at time.Time) (AccountTeams, error) {
-	var out AccountTeams
 	var in []teammodel.TeamMember
-	// By team, so two accounts deleted at once lock their teams in one order.
 	if err := tx.Where("user_id = ?", userID).Order("team_id").Find(&in).Error; err != nil {
-		return out, err
+		return AccountTeams{}, err
 	}
+	out, err := r.leaveTeams(tx, in, at)
+	if err != nil {
+		return AccountTeams{}, err
+	}
+	// Only now: a member leaving is told of their shares.
+	return out, deleteAccountRows(tx, userID)
+}
+
+// EmptyAccount deletes what Teams keeps of an emptied account's work, in tx,
+// and answers the teams it left: those it is alone in, which end as with its
+// deletion. In every other it stays a member, with the invitations it sent,
+// and only its own things go. Run again, it finds nothing. at is when it runs.
+func (r *Repo) EmptyAccount(tx *gorm.DB, userID int64, at time.Time) (AccountTeams, error) {
+	alone, err := teamsAlone(tx, userID)
+	if err != nil {
+		return AccountTeams{}, err
+	}
+	out, err := r.leaveTeams(tx, alone, at)
+	if err != nil {
+		return AccountTeams{}, err
+	}
+	return out, deleteOwnThings(tx, userID)
+}
+
+// Freeze takes an account that is closed and kept, out of every team somebody
+// else is in, in tx, and takes back what would still let anybody see into it:
+// the invitations it sent, and those to a team it stays in, being alone there.
+func (r *Repo) Freeze(tx *gorm.DB, userID int64, at time.Time) error {
+	alone, err := teamsAlone(tx, userID)
+	if err != nil {
+		return err
+	}
+	var in []teammodel.TeamMember
+	if err := tx.Where("user_id = ?", userID).Order("team_id").Find(&in).Error; err != nil {
+		return err
+	}
+	var kept []int64
+	for _, m := range in {
+		if slices.ContainsFunc(alone, func(a teammodel.TeamMember) bool { return a.TeamID == m.TeamID }) {
+			kept = append(kept, m.TeamID)
+			continue
+		}
+		// Its lock orders this with every other change to the team's members.
+		if err := bumpTeam(tx, m.TeamID, at); errors.Is(err, addon.ErrNotFound) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		// No id can be made while Teams is off: the activity takes that of
+		// the membership it ends.
+		if err := r.unmember(tx, m, userID, &teammodel.TeamManagementActivity{ID: m.ID, CreatedAt: at}); err != nil {
+			return err
+		}
+	}
+	return tx.Model(&teammodel.TeamInvitation{}).
+		Where("(invited_by = ? OR team_id IN ?) AND accepted_at IS NULL AND revoked_at IS NULL", userID, kept).
+		Update("revoked_at", at).Error
+}
+
+// teamsAlone are an account's memberships of the teams nobody else is in, by
+// team. A deleted account is nobody, though its membership goes later: the
+// team then ends with that. It holds no team, as one that stays may be busy:
+// somebody who joins meanwhile changes the team's row, which refuses the
+// write that would end it, and the server empties the account again.
+func teamsAlone(tx *gorm.DB, userID int64) ([]teammodel.TeamMember, error) {
+	var in, others []teammodel.TeamMember
+	mine := tx.Model(&teammodel.TeamMember{}).Select("team_id").Where("user_id = ?", userID)
+	if err := tx.Where("team_id IN (?) AND user_id <> ?", mine, userID).Find(&others).Error; err != nil {
+		return nil, err
+	}
+	ids := make([]int64, len(others))
+	for i, m := range others {
+		ids[i] = m.UserID
+	}
+	deleted, err := addon.AccountsDeletedAt(tx, ids)
+	if err != nil {
+		return nil, err
+	}
+	shared := map[int64]bool{}
+	for _, m := range others {
+		if _, gone := deleted[m.UserID]; !gone {
+			shared[m.TeamID] = true
+		}
+	}
+	err = tx.Where("user_id = ?", userID).Order("team_id").Find(&in).Error
+	return slices.DeleteFunc(in, func(m teammodel.TeamMember) bool { return shared[m.TeamID] }), err
+}
+
+// leaveTeams takes an account out of the teams of its memberships in, which
+// are by team, so two accounts at once lock their teams in one order.
+func (r *Repo) leaveTeams(tx *gorm.DB, in []teammodel.TeamMember, at time.Time) (AccountTeams, error) {
+	var out AccountTeams
 	for _, m := range in {
 		left, ended, err := r.removeDeleted(tx, m, at)
 		if err != nil {
@@ -94,12 +189,11 @@ func (r *Repo) DeleteAccount(tx *gorm.DB, userID int64, at time.Time) (AccountTe
 			out.Left = append(out.Left, m.TeamID)
 		}
 	}
-	// Only now: a member leaving is told of their shares.
-	return out, deleteAccountRows(tx, userID)
+	return out, nil
 }
 
-// removeDeleted takes a deleted account out of a team, and deletes the team
-// when nobody is left in it. A member somebody removed
+// removeDeleted takes a deleted account, or an emptied one, out of a team, and
+// deletes the team when nobody is left in it. A member somebody removed
 // meanwhile, or whose team is gone, left it before.
 func (r *Repo) removeDeleted(tx *gorm.DB, m teammodel.TeamMember, at time.Time) (left, ended bool, err error) {
 	// Its lock orders this with every other change to the team's members.
@@ -166,26 +260,35 @@ func deleteAccountRows(tx *gorm.DB, userID int64) error {
 			}
 		}
 	}
-	deleted := log().Select("team_id").Where("action = ? AND actor_user_id = ?", teammodel.TeamActivityTeamDeleted, userID)
 	for _, d := range []struct {
 		of    any
 		where string
-		args  []any
 	}{
-		{&teammodel.WorkspaceShare{}, "user_id = ?", []any{userID}},
-		{&teammodel.PanoDocShare{}, "user_id = ?", []any{userID}},
-		{&teammodel.TeamSkillChoice{}, "user_id = ?", []any{userID}},
-		{&teammodel.TeamWorkspaceGitSync{}, "user_id = ?", []any{userID}},
-		{&teammodel.MemoryExclusion{}, "user_id = ? OR excluded_user_id = ?", []any{userID, userID}},
-		{&teammodel.TeamInvitation{}, "invited_by = ? OR accepted_by = ?", []any{userID, userID}},
-		{&teammodel.TeamManagementActivity{}, "actor_user_id = ? AND action IN ?", []any{userID, ownThings}},
-		{&teammodel.TeamManagementActivity{}, "team_id IN (?)", []any{deleted}},
+		{&teammodel.MemoryExclusion{}, "excluded_user_id = ?"},
+		{&teammodel.TeamInvitation{}, "invited_by = ?"},
+		{&teammodel.TeamInvitation{}, "accepted_by = ?"},
 	} {
-		if err := tx.Where(d.where, d.args...).Delete(d.of).Error; err != nil {
+		if err := tx.Where(d.where, userID).Delete(d.of).Error; err != nil {
 			return err
 		}
 	}
-	return nil
+	return deleteOwnThings(tx, userID)
+}
+
+// deleteOwnThings deletes the rows of an account's own things, whichever team
+// they are of: what it shared, chose and connected, the team log's lines that
+// name them, and the log of the teams it deleted, which nobody can read.
+func deleteOwnThings(tx *gorm.DB, userID int64) error {
+	for _, m := range []any{&teammodel.WorkspaceShare{}, &teammodel.PanoDocShare{}, &teammodel.TeamSkillChoice{}, &teammodel.TeamWorkspaceGitSync{}, &teammodel.MemoryExclusion{}} {
+		if err := tx.Where("user_id = ?", userID).Delete(m).Error; err != nil {
+			return err
+		}
+	}
+	if err := tx.Where("actor_user_id = ? AND action IN ?", userID, ownThings).Delete(&teammodel.TeamManagementActivity{}).Error; err != nil {
+		return err
+	}
+	deleted := tx.Model(&teammodel.TeamManagementActivity{}).Select("team_id").Where("action = ? AND actor_user_id = ?", teammodel.TeamActivityTeamDeleted, userID)
+	return tx.Where("team_id IN (?)", deleted).Delete(&teammodel.TeamManagementActivity{}).Error
 }
 
 // DeletedFiles are the team skills' files to delete, whose rows went with an

@@ -19,7 +19,7 @@ func TestTeamPicturesSavedAtTheBucketMove(t *testing.T) {
 	defer storedlink.SetMoves()
 	const old, moved = "https://s3/b/avatars/u-1/a.png", "https://app/storage/avatars/u-1/a.png"
 
-	if body := string(FromTeamMembersEntityToHTTPResponse(teamentity.TeamMembers{Members: []teamentity.TeamMember{{Picture: old}}})); !strings.Contains(body, moved) {
+	if body := string(FromTeamMembersEntityToHTTPResponse(teamentity.TeamMembers{Members: []teamentity.TeamMember{{Picture: old}}}, 0)); !strings.Contains(body, moved) {
 		t.Errorf("members: %s", body)
 	}
 	if got := fromTeamOwner(1, "n", old); got.Picture != moved {

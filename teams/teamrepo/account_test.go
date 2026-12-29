@@ -218,8 +218,17 @@ func TestDeleteAccountOfEveryMemberEndsTheTeam(t *testing.T) {
 func TestAccountDeletingErasesTheAddress(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
 		seedAccounts(t, db)
+		for _, email := range []string{"alice@x.io", "bob@x.io"} {
+			if _, err := r.CountInvitationEmail(context.Background(), email, teamT0); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if err := db.Transaction(func(tx *gorm.DB) error { return Hooks().AccountDeleting(tx, tsAlice, "Alice@X.io", teamT0) }); err != nil {
 			t.Fatal(err)
+		}
+		var counted []string
+		if err := db.Model(&teammodel.InvitationEmails{}).Pluck("email_hash", &counted).Error; err != nil || !slices.Equal(counted, []string{hashEmail("bob@x.io")}) {
+			t.Errorf("the emails are counted for %v, %v, want Bob's alone", counted, err)
 		}
 		if n := countTeamRows(db, &teammodel.TeamInvitation{}, "email = ?", "alice@x.io") + countTeamRows(db, &teammodel.TeamManagementActivity{}, "target_email = ?", "alice@x.io"); n != 0 {
 			t.Errorf("%d rows still hold the address", n)
@@ -310,12 +319,92 @@ func TestDeletingAWorkspaceOfADeletedAccountLocksItsTeamsFirst(t *testing.T) {
 	})
 }
 
-// Every statement that fails fails the deletion and leaves all as it was,
+// freeze is the sign-in add-on's transaction closing userID, and keeping it.
+func freeze(db *gorm.DB, deps Deps, userID int64) error {
+	return db.Transaction(func(tx *gorm.DB) error { return New(nil, deps).Freeze(tx, userID, teamT0.Add(time.Hour)) })
+}
+
+// open are the invitations nobody has answered or taken back.
+func open(db *gorm.DB) int64 {
+	return countTeamRows(db, &teammodel.TeamInvitation{}, "accepted_at IS NULL AND revoked_at IS NULL")
+}
+
+// An account closed and kept leaves a team others are in, with what it shared
+// there and what it invited, so that nobody reads what is its own.
+func TestFreezeLeavesATeamWithOthers(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
+		seedAccounts(t, db)
+		// A membership of a team that is gone, which another still has too.
+		for _, row := range []any{&teammodel.TeamMember{ID: 41, TeamID: 98, UserID: tsAlice}, &teammodel.TeamMember{ID: 42, TeamID: 98, UserID: tsBob}} {
+			if err := db.Create(row).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		before := open(db)
+		rec := &hookRecorder{}
+		if err := freeze(db, rec.deps(), tsAlice); err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range []any{&teammodel.TeamMember{}, &teammodel.WorkspaceShare{}, &teammodel.PanoDocShare{}} {
+			if n := countTeamRows(db, m, "user_id = ? AND team_id <> 98", tsAlice); n != 0 {
+				t.Errorf("%T: %d rows of the account", m, n)
+			}
+		}
+		if countTeamRows(db, &teammodel.PanoDocShare{}, "user_id = ?", tsBob) != 1 {
+			t.Error("another's share is gone")
+		}
+		// Only the one it sent: what others sent stays.
+		if got := open(db); got != before-1 {
+			t.Errorf("%d invitations are open, of %d", got, before)
+		}
+		if log := activities(db, 1); !slices.Contains(log, fmt.Sprintf("member.left %d {}", tsAlice)) {
+			t.Errorf("the log is %v", log)
+		}
+		// Again, it finds nothing.
+		if err := freeze(db, rec.deps(), tsAlice); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// A team it is alone in stays, for when it is opened again, with nobody
+// invited into it.
+func TestFreezeKeepsATeamItIsAloneIn(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
+		seedAccounts(t, db)
+		// Invited by somebody who has left since.
+		left := invitation(40, "gil@x.io", teamT0)
+		left.TeamID, left.InvitedBy = 3, tsBob
+		for _, row := range []any{&left, &teammodel.WorkspaceShare{ID: 40, TeamID: 3, WorkspaceID: 700, UserID: tsErin}} {
+			if err := db.Create(row).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		before := open(db)
+		if err := freeze(db, noTeamHooks, tsErin); err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range []any{&teammodel.TeamMember{}, &teammodel.WorkspaceShare{}} {
+			if n := countTeamRows(db, m, "user_id = ?", tsErin); n != 1 {
+				t.Errorf("%T: %d rows of the account", m, n)
+			}
+		}
+		if got := open(db); got != before-1 {
+			t.Errorf("%d invitations are open, of %d", got, before)
+		}
+	})
+}
+
+// Every statement that fails fails the deletion, or the emptying, and leaves all as it was,
 // so the server tries it again.
 func TestDeleteAccountFailsWithItsStatements(t *testing.T) {
 	for what, run := range map[string]func(db *gorm.DB) error{
-		"leaving a team": func(db *gorm.DB) error { _, err := deleteAccount(db, noTeamHooks, tsAlice); return err },
-		"ending a team":  func(db *gorm.DB) error { _, err := deleteAccount(db, noTeamHooks, tsCarol); return err },
+		"leaving a team":                          func(db *gorm.DB) error { _, err := deleteAccount(db, noTeamHooks, tsAlice); return err },
+		"ending a team":                           func(db *gorm.DB) error { _, err := deleteAccount(db, noTeamHooks, tsCarol); return err },
+		"emptying one in a team with others":      func(db *gorm.DB) error { _, err := emptyAccount(db, noTeamHooks, tsAlice); return err },
+		"emptying one alone in a team":            func(db *gorm.DB) error { _, err := emptyAccount(db, noTeamHooks, tsCarol); return err },
+		"closing one kept, in a team with others": func(db *gorm.DB) error { return freeze(db, noTeamHooks, tsAlice) },
+		"closing one kept, alone in a team":       func(db *gorm.DB) error { return freeze(db, noTeamHooks, tsErin) },
 		"locking its rows": func(db *gorm.DB) error {
 			return db.Transaction(func(tx *gorm.DB) error { return lockDeleted(tx, tsCarol) })
 		},
@@ -417,4 +506,92 @@ func TestADeletedAccountsAddressGoesUpToItsDeletion(t *testing.T) {
 			t.Errorf("the deleted accounts are %v, %v", got, err)
 		}
 	})
+}
+
+// An account emptied stays in the teams it shares with others, which keep
+// their version, what it did there and the invitations it sent. What it
+// shared, chose and connected goes, and the log's lines that name those.
+func TestEmptyAccountStaysInATeamWithOthers(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, _ *Repo) {
+		seedAccounts(t, db)
+		rec := &hookRecorder{}
+		for _, when := range []string{"once", "again"} {
+			got, err := emptyAccount(db, rec.deps(), tsAlice)
+			if err != nil || len(got.Left)+len(got.Ended) != 0 || rec.took() != "" {
+				t.Fatalf("%s: left %+v, %v", when, got, err)
+			}
+			if got, want := kept(db), "teams 3 members 5 shares 3 docs 1 choices 1 syncs 1 exclusions 2 invitations 5 skills 4"; got != want {
+				t.Errorf("%s: kept %s\nwant %s", when, got, want)
+			}
+			want := []string{
+				"team.created 10 {}", "member.invited 11 email:alice@x.io {}", "invitation.accepted 10 email:alice@x.io {}",
+				`workspace.shared 11 {"workspaceName":"docs"}`, `teamSkill.created 10 {"skill":"deploy"}`,
+			}
+			if got := activities(db, 1); !slices.Equal(got, want) || teamVersion(db, 1) != 1 {
+				t.Errorf("%s: the team is at version %d, its log reads\n%q\nwant\n%q", when, teamVersion(db, 1), got, want)
+			}
+		}
+	})
+}
+
+// A team whose only member is emptied goes with all it holds, its
+// invitations and its log; its files are kept track of. So does a membership
+// whose team is gone. Nobody else's team changes.
+func TestEmptyAccountEndsTheTeamItIsAloneIn(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
+		seedAccounts(t, db)
+		rec, log := &hookRecorder{}, activities(db, 1)
+		got, err := emptyAccount(db, rec.deps(), tsCarol)
+		if err != nil || len(got.Left) != 0 || !slices.Equal(got.Ended, []int64{2}) {
+			t.Fatalf("left %+v, %v", got, err)
+		}
+		if calls := rec.took(); !strings.HasPrefix(calls, "MemberLeaving 2 12 12") || !strings.Contains(calls, "TeamDeleting 2") {
+			t.Errorf("ran the hooks %q", calls)
+		}
+		if got, want := kept(db), "teams 2 members 3 shares 4 docs 2 choices 2 syncs 2 exclusions 3 invitations 4 skills 3"; got != want {
+			t.Errorf("kept %s\nwant %s", got, want)
+		}
+		if len(activities(db, 2)) != 0 || len(activities(db, 90)) != 0 || len(activities(db, 91)) != 1 || !slices.Equal(activities(db, 1), log) {
+			t.Errorf("the logs read %q, %q, %q and %q", activities(db, 2), activities(db, 90), activities(db, 91), activities(db, 1))
+		}
+		if files, err := r.DeletedFiles(context.Background()); err != nil || !slices.Equal(files, []string{"t-600-skill"}) {
+			t.Errorf("files to delete: %v, %v", files, err)
+		}
+		// Again finds nothing.
+		before := kept(db)
+		if got, err := emptyAccount(db, rec.deps(), tsCarol); err != nil || len(got.Left)+len(got.Ended) != 0 || kept(db) != before || rec.took() != "" {
+			t.Errorf("again: %+v, %v", got, err)
+		}
+	})
+}
+
+// A team whose other member deleted their account ends with the two, though
+// that member's rows go only after the emptying.
+func TestEmptyAccountDoesNotCountADeletedMember(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, _ *Repo) {
+		seedAccounts(t, db)
+		if err := markDeleted(db, tsBob); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := emptyAccount(db, noTeamHooks, tsAlice); err != nil || !slices.Equal(got.Left, []int64{1}) || len(got.Ended) != 0 {
+			t.Fatalf("left %+v, %v", got, err)
+		}
+		if got, err := deleteAccount(db, noTeamHooks, tsBob); err != nil || !slices.Contains(got.Ended, 1) {
+			t.Errorf("then Bob left %+v, %v", got, err)
+		}
+		if n := countTeamRows(db, &teammodel.Team{}, "id = 1"); n != 0 {
+			t.Error("the team has nobody left, and is still there")
+		}
+	})
+}
+
+// emptyAccount is the server's transaction emptying userID's account.
+func emptyAccount(db *gorm.DB, deps Deps, userID int64) (AccountTeams, error) {
+	var out AccountTeams
+	err := db.Transaction(func(tx *gorm.DB) error {
+		var err error
+		out, err = New(nil, deps).EmptyAccount(tx, userID, teamT0.Add(25*time.Hour))
+		return err
+	})
+	return out, err
 }

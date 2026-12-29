@@ -36,6 +36,13 @@ them, which a member's task works on.
   on every path, AgentRQ's hooks included. A task's row lock guards its
   `addon_projects_issue_tasks` row. Anything else deadlocks against the task
   follower or an issue move.
+- **A share change is the one exception** (`WorkspaceUnshared`): it holds the
+  team and workspace, so it takes the linked tasks with NOWAIT and Teams
+  releases both before waiting. Blocking there deadlocks.
+- **A task paused as somebody left is still to be begun**: its issue stays
+  "Not started" and keeps it. `followTaskChange` locks no issue for one, as a
+  removal pauses many in task order, not issue order. A paused schedule reads
+  as `cron` (`taskStatus`), which no issue follows.
 - **Each cap is counted under a row lock**: projects under the team row,
   milestones, links and workspaces under the project row, issues under the
   project row, blockers under the key row. A reached cap is 429, naming it.
@@ -104,6 +111,8 @@ them, which a member's task works on.
 - **People are named by the controllers, never in SQL**: rows hold account
   ids, and one `people.Users.Name` a page puts the names in, after its last
   read ([Teams' notes](../teams/NOTES.md#people-internalpeople)).
+- **A member is an account**, whose id is not always the signed-in person's:
+  a page's "me" is the member row marked `you`.
 - **Without Teams built in the start, `Build` answers
   `addon.ErrDependencyOff`** (`teams.Built`, not Teams' setting), and the
   server starts without the add-on; `Check` never refuses for it.
@@ -116,3 +125,8 @@ them, which a member's task works on.
   they tell goes
   through the `HookSlot` Build sets: off, they tell nobody and name no
   agent in an issue's history.
+- **An emptied account needs no hook here**: its person stays in the team, so
+  what they lead and what is assigned to them stays, and its workspaces',
+  tasks' and docs' parts go with those
+  (`internal/accountid/emptied_test.go`). A team it was alone in ends, which
+  is `TeamDeleting`.

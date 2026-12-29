@@ -35,17 +35,58 @@ func TestAuthenticate(t *testing.T) {
 		want error
 	}{
 		"in": {nil, fakeIDs{id: 70}, nil}, "refused by the server": {down, fakeIDs{id: 70}, down},
+		"a guest":    {nil, fakeIDs{err: controller.ErrNoOrganization}, nil},
 		"no account": {nil, fakeIDs{err: controller.ErrNoAccount}, addon.ErrNotSignedIn}, "not read": {nil, fakeIDs{err: down}, down},
 	} {
 		own := func(_ context.Context, token string) (addon.Identity, error) {
 			return addon.Identity{UserID: 7, Email: token}, c.own
 		}
 		want := addon.Identity{UserID: 7, Email: "a-token", OrganizationID: 70}
+		if name == "a guest" {
+			want.OrganizationID = 0
+		}
 		if c.want != nil {
 			want = addon.Identity{}
 		}
 		if got, err := Authenticate(own, c.orgs)(context.Background(), "a-token"); got != want || !errors.Is(err, c.want) || errors.Is(err, addon.ErrNotSignedIn) != (name == "no account") {
 			t.Errorf("%s: %+v, %v", name, got, err)
+		}
+	}
+}
+
+// places is fakeIDs with the accounts a person can work on.
+type places struct {
+	fakeIDs
+	err error
+}
+
+func (p places) Workplaces(_ context.Context, person int64) ([]entity.Workplace, error) {
+	return []entity.Workplace{{AccountID: person, Name: "Personal"}, {AccountID: 31, Name: "Acme"}}, p.err
+}
+
+// A session on another account of the person's is answered that account's
+// organization, by name too, and one whose name is not read is refused.
+func TestAuthenticateOnASelectedAccount(t *testing.T) {
+	out := func(context.Context, string) (addon.Identity, error) {
+		return addon.Identity{UserID: 7, AccountID: 32}, nil
+	}
+	got, err := Authenticate(out, fakeIDs{err: controller.ErrNoAccount})(context.Background(), "a-token")
+	if err != nil || got != (addon.Identity{UserID: 7, AccountID: 32}) {
+		t.Errorf("of an account they are out of: %+v, %v", got, err)
+	}
+
+	own := func(context.Context, string) (addon.Identity, error) {
+		return addon.Identity{UserID: 7, AccountID: 31}, nil
+	}
+	down := errors.New("down")
+	for _, err := range []error{nil, down} {
+		got, gotErr := Authenticate(own, places{fakeIDs: fakeIDs{id: 70}, err: err})(context.Background(), "a-token")
+		want := addon.Identity{UserID: 7, AccountID: 31, OrganizationID: 70, OrganizationName: "Acme"}
+		if err != nil {
+			want = addon.Identity{}
+		}
+		if got != want || !errors.Is(gotErr, err) {
+			t.Errorf("%+v, %v", got, gotErr)
 		}
 	}
 }

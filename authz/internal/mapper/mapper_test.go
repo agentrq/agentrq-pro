@@ -15,7 +15,7 @@ import (
 
 func TestRequestToEntity(t *testing.T) {
 	got := RequestToEntity(addon.AuthzRequest{UserID: 7, OrganizationID: 70, Scope: "pano:read", ObjectType: addon.ObjectPano, ObjectID: 100})
-	if want := (entity.Request{UserID: 7, Scope: "pano:read", ObjectType: entity.ObjectPano, ObjectID: 100}); got != want {
+	if want := (entity.Request{UserID: 7, OrganizationID: 70, Scope: "pano:read", ObjectType: entity.ObjectPano, ObjectID: 100}); got != want {
 		t.Errorf("%+v, want %+v", got, want)
 	}
 }

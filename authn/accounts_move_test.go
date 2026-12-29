@@ -21,6 +21,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/agentrq/agentrq-pro/authn"
 	"github.com/agentrq/agentrq-pro/authn/internal/controller"
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
@@ -154,7 +155,7 @@ func TestTakeAndGiveBack(t *testing.T) {
 		if root.Email != repository.RootEmail || root.Name != repository.RootName || !root.CreatedAt.Equal(made) {
 			t.Errorf("root is %+v", root)
 		}
-		s.must(s.db.AutoMigrate(&model.Account{})) // as the next start does
+		s.must(authn.MakeTables(s.db, &model.Account{})) // as the next start does
 		if m, err := s.mover().GiveBack(); err != nil || m != (entity.Moved{}) {
 			t.Errorf("again, put back %+v, %v", m, err)
 		}
@@ -253,7 +254,7 @@ func TestARefusedMove(t *testing.T) {
 		}
 		_, err := s.mover().Take()
 		s.must(err)
-		s.must(s.db.AutoMigrate(&model.ServerAccount{}))
+		s.must(authn.MakeTables(s.db, &model.ServerAccount{}))
 		for _, want := range []entity.Moved{{DroppedEmpty: true}, {}} {
 			if got, err := m.Take(); got != want || err != nil {
 				t.Errorf("%+v, %v, want %+v", got, err, want)
@@ -310,7 +311,7 @@ func TestAViewNamedUsersIsNoTable(t *testing.T) {
 		}
 		// An older release's, with root alone and then with somebody else.
 		s.must(s.db.Exec("DROP VIEW users").Error)
-		s.must(s.db.AutoMigrate(&model.ServerAccount{}))
+		s.must(authn.MakeTables(s.db, &model.ServerAccount{}))
 		s.must(s.db.Exec("INSERT INTO users (id, email) VALUES (500, ?)", repository.RootEmail).Error)
 		if moved, err := HaveMoved(s.db); !moved || err != nil {
 			t.Errorf("beside root's: moved %v, %v", moved, err)
@@ -341,7 +342,7 @@ func TestTheReadmeSettlesWhatAnOlderReleaseLeft(t *testing.T) {
 		s.must(err)
 		moved := s.dump(model.AccountsTable)
 
-		s.must(s.db.AutoMigrate(&model.ServerAccount{}))
+		s.must(authn.MakeTables(s.db, &model.ServerAccount{}))
 		for id, email := range map[int]string{1: repository.RootEmail, 500: "Ada@example.com", 501: "newcomer@example.com"} {
 			s.must(s.db.Table("users").Create(map[string]any{"id": id, "created_at": at, "updated_at": at, "email": email}).Error)
 		}
@@ -377,7 +378,7 @@ func TestTheReadmeSettlesWhatAnOlderReleaseLeft(t *testing.T) {
 		// Back and forth goes on as before, with the newcomer.
 		_, err = s.mover().GiveBack()
 		s.must(err)
-		s.must(s.db.AutoMigrate(&model.Account{}))
+		s.must(authn.MakeTables(s.db, &model.Account{}))
 		_, err = s.mover().Take()
 		s.must(err)
 		s.must(s.db.Exec("DELETE FROM " + model.AccountsTable + " WHERE id = 501 AND email = 'newcomer@example.com'").Error)
@@ -597,9 +598,9 @@ func (s *store) reset(way string) {
 	var err error
 	if way == "take" {
 		_, err = s.mover().GiveBack()
-		s.must(s.db.AutoMigrate(&model.Account{}))
+		s.must(authn.MakeTables(s.db, &model.Account{}))
 	} else {
-		s.must(s.db.AutoMigrate(&model.Account{}))
+		s.must(authn.MakeTables(s.db, &model.Account{}))
 		_, err = s.mover().Take()
 	}
 	s.must(err)

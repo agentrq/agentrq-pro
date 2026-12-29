@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -103,60 +104,60 @@ func count(t testing.TB, db *gorm.DB, table string) (n int64) {
 // defaultFor makes a system default, unless its kind has one.
 func defaultFor(t testing.TB, r Repository, id int64, kind string, value int64, at time.Time) bool {
 	t.Helper()
-	made, err := r.CreateDefault(ctx, model.Limit{ID: id, CreatedAt: at, UpdatedAt: at, Kind: kind, Value: value})
+	made, err := r.CreateLimit(ctx, model.Limit{ID: id, CreatedAt: at, UpdatedAt: at, Kind: kind, Value: value})
 	must(t, err)
 	return made
 }
 
-// The system's rows alone are read, changed and removed: a plan's, which a
-// later release writes, stays as it is.
-func TestDefaultRows(t *testing.T) {
+// Each plan has its own row of a kind, and what is done to one leaves the
+// others as they are.
+func TestLimitRows(t *testing.T) {
 	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
 		r, at := repo(db), time.Now().Truncate(time.Second)
 		set(t, db, 1, 2, "agents", model.Default)
-		for _, read := range []func(context.Context, string) (model.Limit, error){r.GetDefault, r.HoldDefault} {
-			if _, err := read(ctx, "agents"); !errors.Is(err, ErrNotFound) {
-				t.Errorf("with none set: %v", err)
-			}
+		if _, err := r.HoldLimit(ctx, 0, "agents"); !errors.Is(err, ErrNotFound) {
+			t.Errorf("with none set: %v", err)
 		}
 		if !defaultFor(t, r, 2, "machines", 4, at) || !defaultFor(t, r, 3, "agents", 3, at) || defaultFor(t, r, 4, "agents", 9, at) {
 			t.Error("a kind has one default, made once")
 		}
-		for _, read := range []func(context.Context, string) (model.Limit, error){r.GetDefault, r.HoldDefault} {
-			if l, err := read(ctx, "agents"); err != nil || l.ID != 3 || l.Value != 3 {
-				t.Errorf("read %+v, %v", l, err)
+		for plan, id := range map[int16]int64{0: 3, 2: 1} {
+			if l, err := r.HoldLimit(ctx, plan, "agents"); err != nil || l.ID != id {
+				t.Errorf("plan %d: %+v, %v", plan, l, err)
 			}
 		}
 		later := at.Add(time.Minute)
-		must(t, r.SaveDefault(ctx, model.Limit{Kind: "agents", Value: 5, UpdatedAt: later}))
-		rows, err := r.ListDefaults(ctx)
-		if err != nil || len(rows) != 2 || rows[0].ID != 3 || rows[0].Value != 5 || !rows[0].CreatedAt.Equal(at) || !rows[0].UpdatedAt.Equal(later) || rows[1].Kind != "machines" || !rows[1].UpdatedAt.Equal(at) {
+		must(t, r.SaveLimit(ctx, model.Limit{Kind: "agents", Value: 5, UpdatedAt: later}), r.SaveLimit(ctx, model.Limit{Plan: 2, Kind: "agents", Value: 6, UpdatedAt: at}))
+		rows, err := r.ListLimits(ctx)
+		if err != nil || len(rows) != 3 || rows[0].ID != 3 || rows[0].Value != 5 || !rows[0].CreatedAt.Equal(at) || !rows[0].UpdatedAt.Equal(later) || rows[1].Kind != "machines" || !rows[1].UpdatedAt.Equal(at) || rows[2].Plan != 2 || rows[2].Value != 6 {
 			t.Errorf("saved %+v, %v", rows, err)
+		}
+		if rows, err := r.ListLimitsOf(ctx, "agents", []int16{2, 0, 7}); err != nil || len(rows) != 2 || rows[0].ID != 3 || rows[1].ID != 1 {
+			t.Errorf("two plans' agents: %+v, %v", rows, err)
 		}
 		last := later.Add(time.Minute)
 		for _, c := range []struct {
 			kind  string
 			least int64
 			want  bool
-		}{{"agents", 6, false}, {"things", 0, false}, {"agents", 5, true}} {
-			if moved, err := r.SaveDefaultTime(ctx, c.kind, c.least, last); err != nil || moved != c.want {
+		}{{"agents", 7, false}, {"things", 0, false}, {"agents", 5, true}} {
+			if moved, err := r.SaveLimitTimes(ctx, c.kind, c.least, last); err != nil || moved != c.want {
 				t.Errorf("%s, at least %d: moved %v, %v", c.kind, c.least, moved, err)
 			}
 		}
-		if l, err := r.GetDefault(ctx, "agents"); err != nil || !l.UpdatedAt.Equal(last) || l.Value != 5 {
-			t.Errorf("moved to %+v, %v", l, err)
+		rows, err = r.ListLimits(ctx)
+		if err != nil || !rows[0].UpdatedAt.Equal(last) || !rows[1].UpdatedAt.Equal(at) || !rows[2].UpdatedAt.Equal(last) {
+			t.Errorf("moved to %+v, %v", rows, err)
 		}
-		must(t, r.DeleteDefault(ctx, "agents"), r.DeleteDefault(ctx, "machines"))
+		must(t, r.DeleteLimit(ctx, 0, "agents"), r.DeleteLimit(ctx, 0, "machines"))
 		if n := count(t, db, "addon_limits_limits"); n != 1 {
 			t.Errorf("%d rows are left, want the plan's", n)
 		}
 		must(t, db.Migrator().DropTable(&model.Limit{}))
-		for _, read := range []func(context.Context, string) (model.Limit, error){r.GetDefault, r.HoldDefault} {
-			if _, err := read(ctx, "agents"); err == nil || errors.Is(err, ErrNotFound) {
-				t.Errorf("without a table: %v", err)
-			}
+		if _, err := r.HoldLimit(ctx, 0, "agents"); err == nil || errors.Is(err, ErrNotFound) {
+			t.Errorf("without a table: %v", err)
 		}
-		if err := r.SaveDefault(ctx, model.Limit{Kind: "agents"}); err == nil {
+		if err := r.SaveLimit(ctx, model.Limit{Kind: "agents"}); err == nil {
 			t.Error("saved without a table")
 		}
 	})
@@ -209,6 +210,24 @@ func TestCounts(t *testing.T) {
 		for account, want := range map[int64]bool{ada: true, nobody: false} {
 			if held, err := r.HoldOrganization(ctx, account); err != nil || held != want {
 				t.Errorf("%d: held %v, %v", account, held, err)
+			}
+		}
+		// Bob's second account is in Ada's organization, and Cy left it: what
+		// each of its accounts runs is counted, and nobody else's.
+		must(t, db.Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role) VALUES (99, ?, ?, ?, 2)", time.Now(), ada*10, bob).Error,
+			db.Exec("INSERT INTO addon_authn_frozen (id, created_at, organization_id, user_id) VALUES (98, ?, ?, 12)", time.Now(), ada*10).Error,
+			session(db, 20, 99, "claude-code", "running"), session(db, 21, 99, "acp-login", "running"), session(db, 22, 98, "claude-code", "starting"), session(db, 23, 98, "claude-code", "exited"))
+		each, err := r.CountSessionsOfEach(ctx, ada*10, model.ActiveStatuses, model.SignInKind)
+		if slices.Sort(each); err != nil || !slices.Equal(each, []int64{1, 1, 2}) {
+			t.Errorf("of each account: %v, %v", each, err)
+		}
+		// In the order of the organizations, whatever that of the accounts.
+		for accounts, want := range map[*[]int64][]model.Membership{
+			{bob, 99, nobody, 98}: {{ID: 99, OrganizationID: ada * 10}, {ID: bob, OrganizationID: bob * 10}},
+			{nobody}:              nil,
+		} {
+			if got, err := r.ListMemberships(ctx, *accounts); err != nil || !slices.Equal(got, want) {
+				t.Errorf("of %v: %+v, %v", *accounts, got, err)
 			}
 		}
 	})

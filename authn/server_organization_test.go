@@ -25,6 +25,7 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/agentrq/agentrq-pro/authn/internal/controller"
+	"github.com/agentrq/agentrq-pro/authn/internal/license"
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
 	"github.com/agentrq/agentrq-pro/authn/internal/repository"
 	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
@@ -101,7 +102,8 @@ func (s *site) forgetBlock() {
 func (s *site) putBack() {
 	s.t.Helper()
 	_, err := mover(s.Host("authn")).GiveBack()
-	must(s.t, err, s.DB().AutoMigrate(&model.Account{}))
+	must(s.t, err)
+	must(s.t, MakeTables(s.DB(), &model.Account{}))
 }
 
 // addRoot makes root's account, under id, as an earlier release kept it.
@@ -256,12 +258,46 @@ func TestAFirstSignInMakesAnOrganization(t *testing.T) {
 	owners = owners[1:] // root's was there
 	first := s.organizations()
 	got := s.organization(owners[0])
-	if got.Name != "Personal" || got.Plan != "free" || len(got.Members) != 1 || got.Members[0] != (struct{ UserID, Name, Email, Role string }{b62(owners[0]), ada.name, ada.email, "admin"}) {
+	if got.Name != "Personal" || got.Plan != "licensed" || len(got.Members) != 1 || got.Members[0] != (struct{ UserID, Name, Email, Role string }{b62(owners[0]), ada.name, ada.email, "admin"}) {
 		t.Errorf("their organization is %+v", got)
 	}
 	s.browser().signIn("github", "")
 	if again := s.organizations(); !slices.Equal(again, first) {
 		t.Errorf("signed in again, they have %v, want %v", again, first)
+	}
+}
+
+// The Organization tab says what everybody works on: the license the add-on
+// runs on, with its type alone. What is stored stays, for an add-on with plans
+// that is turned on later.
+func TestThePlanIsTheLicense(t *testing.T) {
+	good := map[string]license.License{
+		"commercial-key":    {Type: license.Commercial, ServerName: "agentrq.example"},
+		"noncommercial-key": {Type: license.NonCommercial, ServerName: "agentrq.example"},
+		"older-key":         {ServerName: "agentrq.example"},
+	}
+	for name, c := range map[string]struct{ server, teams, want string }{
+		"a commercial key":                 {"commercial-key", "", `"licensed","licenseType":"commercial"`},
+		"a noncommercial key":              {"noncommercial-key", "", `"licensed","licenseType":"noncommercial"`},
+		"a key whose type cannot be read":  {"older-key", "", `"licensed"`},
+		"Teams' own, none of the server's": {"", "noncommercial-key", `"licensed","licenseType":"noncommercial"`},
+		"the server's goes before Teams'":  {"commercial-key", "noncommercial-key", `"licensed","licenseType":"commercial"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := serve(t, map[string]string{"teams": "licenseKey: " + c.teams}, func(h *addon.Host) {
+				fakeCover(t, good)
+				h.LicenseEdition, h.LicenseKey = license.NonCommercial, c.server
+			})
+			s.AddUser(101, "Ada")
+			status, body := s.Call(101, http.MethodGet, "/organization", "")
+			if status != http.StatusOK || !strings.Contains(body, `"name":"Personal","unnamed":true,"plan":`+c.want+`,"invitePeople":false,"people":1,"invited":0,"seats":0,"members":[`) || strings.Contains(body, "agentrq.example") || strings.Contains(body, "-key") {
+				t.Errorf("%d %s", status, body)
+			}
+			var plans []int
+			if must(t, s.DB().Table("addon_authn_organizations").Distinct().Pluck("plan", &plans).Error); !slices.Equal(plans, []int{int(model.PlanFree)}) {
+				t.Errorf("stored as %v", plans)
+			}
+		})
 	}
 }
 
@@ -312,15 +348,12 @@ func (s *site) failMembers(reads bool) {
 
 // A person whose organization could not be made is signed in all the same,
 // refused while it cannot be, and has it, once, at the next request.
-func TestAnOrganizationNotMadeIsMadeByTheNextRequest(t *testing.T) {
+func TestAnOrganizationNotMadeIsMadeLater(t *testing.T) {
 	s := serve(t, nil, nil)
 	b := s.browser()
 	s.failMembers(false)
-	if end := b.signIn("google", ""); end != "/" {
+	if end := b.signIn("google", ""); end != "/login?error=signInFailed" {
 		t.Fatalf("the sign-in ends at %q", end)
-	}
-	if status, body, _ := b.open(origin + authPath + "user"); status != http.StatusServiceUnavailable {
-		t.Errorf("with no organization, a request answers %d %s", status, body)
 	}
 	s.wantOwners("while it fails", 1)
 	s.FailDB(nil)
@@ -336,6 +369,7 @@ func TestAnOrganizationNotMadeIsMadeByTheNextRequest(t *testing.T) {
 	}
 	wg.Wait()
 	s.wantOwners("the next requests", 1, user)
+	b.signIn("google", "")
 	if who := b.me(); who.ID != b62(user) {
 		t.Errorf("signed in as %+v", who)
 	}
@@ -493,6 +527,9 @@ func TestMembershipsAndOrganizations(t *testing.T) {
 	onEachDatabase(t, func(st *starts) {
 		st.start("off", false, func(t *testing.T, s *site) { accountidtest.AddUser(t, s.Server, 7, "Ada") })
 		st.start("on", true, func(t *testing.T, s *site) {
+			if Inviting() {
+				t.Error("nobody turned inviting on")
+			}
 			if !Built() {
 				t.Error("the add-on runs, and Built says it does not")
 			}
@@ -502,10 +539,68 @@ func TestMembershipsAndOrganizations(t *testing.T) {
 			if len(members) != 2 || members[1].ID != 7 || members[1].UserID != 7 || len(orgs) != 2 || !slices.Contains(orgs, members[1].OrganizationID) {
 				t.Errorf("the memberships are %+v, and the organizations %v", members, orgs)
 			}
+			var names []string
+			if must(t, OrganizationNames(s.DB()).Pluck("name", &names).Error); len(names) != 2 || names[0] == "" {
+				t.Errorf("they are called %q", names)
+			}
+			var admins []int64
+			if must(t, Admins(s.DB()).Pluck("user_id", &admins).Error); len(admins) != 2 || !slices.Contains(admins, 7) {
+				t.Errorf("the admins are %v", admins)
+			}
 			for user, want := range map[int64]bool{7: true, 8: false} {
 				if held, err := HoldOrganization(s.DB(), user); held != want || err != nil {
 					t.Errorf("the organization of %d is held: %v, %v", user, held, err)
 				}
+				id := int64(1) // of none
+				if want {
+					id = monoflake.IDFromBase62(s.organization(user).ID).Int64()
+				}
+				if held, err := HoldPeople(s.DB(), id); held != want || err != nil {
+					t.Errorf("the people of organization %d are held: %v, %v", id, held, err)
+				}
+			}
+		})
+	})
+}
+
+// What another add-on finds an organization's accounts by.
+func TestAccountsOfAnOrganization(t *testing.T) {
+	onEachDatabase(t, func(st *starts) {
+		st.start("on", true, func(t *testing.T, s *site) {
+			s.AddUser(7, "Ada")
+			s.Call(7, "GET", "/organization", "")
+			org := monoflake.IDFromBase62(s.organization(7).ID).Int64()
+			var ids []int64
+			must(t, OrganizationAccounts(s.DB(), org).Scan(&ids).Error)
+			if !slices.Equal(ids, []int64{7}) {
+				t.Errorf("the accounts are %v", ids)
+			}
+			if person, in, err := AccountOf(s.DB(), 7); err != nil || person != 7 || in != org {
+				t.Errorf("account 7 is of %d in %d, %v", person, in, err)
+			}
+			if _, _, err := AccountOf(s.DB(), 8); !errors.Is(err, ErrNoMembership) {
+				t.Errorf("an account of none: %v", err)
+			}
+		})
+	})
+}
+
+// A start forgets who was to be told of new organizations, so an add-on that
+// was turned off is told of none; who asks after it is told.
+func TestOnNewOrganization(t *testing.T) {
+	onEachDatabase(t, func(st *starts) {
+		told := 0
+		tell := func(*gorm.DB, int64) error { told++; return nil }
+		OnNewOrganization(tell)
+		t.Cleanup(func() { OnNewOrganization(nil) })
+		st.start("on", true, func(t *testing.T, s *site) {
+			for i, want := range []int{0, 1} {
+				id := int64(7 + i)
+				s.AddUser(id, "Ada"+strings.Repeat("a", i))
+				if status, body := s.Call(id, "GET", "/organization", ""); status != http.StatusOK || told != want {
+					t.Errorf("%d: %d %s, told of %d, want %d", id, status, body, told, want)
+				}
+				OnNewOrganization(tell)
 			}
 		})
 	})

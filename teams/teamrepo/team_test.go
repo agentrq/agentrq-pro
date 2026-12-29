@@ -930,6 +930,7 @@ func TestListTeamWorkspacesBySharedName(t *testing.T) {
 func TestASharesTeamWorkspace(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
 		ctx := context.Background()
+		db.Create([]Workspace{{ID: 100, UserID: 10}, {ID: 200, UserID: 11}, {ID: 300, UserID: 10}})
 		db.Create(&teammodel.Team{ID: 2, Name: "alpha", Version: 1})
 		db.Create(&teammodel.TeamMember{ID: 2, TeamID: 2, UserID: 10})
 		db.Create(&teammodel.TeamMember{ID: 3, TeamID: 1, UserID: 11})
@@ -1001,6 +1002,7 @@ func TestASharesTeamWorkspace(t *testing.T) {
 func TestWorkspaceShares(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
 		ctx := context.Background()
+		db.Create(&Workspace{ID: 100, UserID: 10})
 		db.Create(&teammodel.Team{ID: 2, Name: "alpha", Version: 1})
 		db.Create(&teammodel.TeamMember{ID: 2, TeamID: 2, UserID: 10})
 		share := func(id, team, workspace, user int64, at time.Time) teammodel.WorkspaceShare {
@@ -1012,6 +1014,9 @@ func TestWorkspaceShares(t *testing.T) {
 		}
 		if got := lastActivity(db, 1); got != "workspace.shared 10 ws:100 {}" {
 			t.Errorf("sharing recorded %q", got)
+		}
+		if _, _, err := r.SetWorkspaceShare(ctx, share(4, 1, 103, 10, teamT0), sharedIn(), testIDs, v, act()); !errors.Is(err, addon.ErrNotFound) || teamVersion(db, 1) != v {
+			t.Errorf("sharing a workspace that is gone = %v, the team at version %d", err, teamVersion(db, 1))
 		}
 		if _, _, err := r.SetWorkspaceShare(ctx, share(4, 1, 101, 11, teamT0), sharedIn(), testIDs, v, act()); !errors.Is(err, addon.ErrNotFound) {
 			t.Errorf("sharing with a team the sharer is not in returned %v, want addon.ErrNotFound", err)
@@ -1073,6 +1078,7 @@ func TestWorkspaceShares(t *testing.T) {
 func TestWorkspaceShareParts(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
 		ctx := context.Background()
+		db.Create(&Workspace{ID: 100, UserID: 10})
 		parts := func(s WorkspaceShareWithTeam) string {
 			return fmt.Sprintf("tasks hidden %v, memory hidden %v", s.HideTasks, s.HideMemory)
 		}
@@ -1331,6 +1337,14 @@ func TestTeamStatementFailures(t *testing.T) {
 			_, _, err := r.SetWorkspaceShare(ctx, share, sharedIn(), testIDs, 1, act())
 			return err
 		}},
+		{"locking the workspace before writing", "query", "workspaces", 0, nil, func(r *Repo) error {
+			_, _, err := r.SetWorkspaceShare(ctx, share, sharedIn(), testIDs, 1, act())
+			return err
+		}},
+		{"holding the workspace", "update", "workspaces", 0, nil, func(r *Repo) error {
+			_, _, err := r.SetWorkspaceShare(ctx, share, sharedIn(), testIDs, 1, act())
+			return err
+		}},
 		{"counting the workspace's shares", "query", "addon_teams_workspace_shares", 0, nil, func(r *Repo) error {
 			_, _, err := r.SetWorkspaceShare(ctx, share, sharedIn(), testIDs, 1, act())
 			return err
@@ -1367,6 +1381,10 @@ func TestTeamStatementFailures(t *testing.T) {
 			_, _, err := r.SetWorkspaceShare(ctx, holdTasks, sharedIn(), testIDs, 2, act())
 			return err
 		}},
+		{"holding the workspace to unshare", "query", "workspaces", 0, nil, func(r *Repo) error {
+			_, err := deleteWorkspaceShare(ctx, r, 5, 1, 11, 1, act())
+			return err
+		}},
 		{"deleting a share", "delete", "addon_teams_workspace_shares", 0, nil, func(r *Repo) error {
 			_, err := deleteWorkspaceShare(ctx, r, 5, 1, 11, 1, act())
 			return err
@@ -1375,6 +1393,7 @@ func TestTeamStatementFailures(t *testing.T) {
 			_, err := deleteWorkspaceShare(ctx, r, 5, 1, 11, 1, act())
 			return err
 		}},
+		{"holding the doc", "update", "pano_docs", 0, nil, func(r *Repo) error { _, _, err := r.SetPanoDocShare(ctx, panoShare, 1, act()); return err }},
 		{"reading the doc to share", "query", "pano_docs", 0, nil, func(r *Repo) error { _, _, err := r.SetPanoDocShare(ctx, panoShare, 1, act()); return err }},
 		{"storing a doc share", "create", "addon_teams_pano_doc_shares", 0, nil, func(r *Repo) error { _, _, err := r.SetPanoDocShare(ctx, panoShare, 1, act()); return err }},
 		{"recording a doc share", "create", "addon_teams_management_activities", 0, nil, func(r *Repo) error { _, _, err := r.SetPanoDocShare(ctx, panoShare, 1, act()); return err }},
@@ -1386,6 +1405,7 @@ func TestTeamStatementFailures(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
 				db.Create(&teammodel.TeamMember{ID: 2, TeamID: 1, UserID: 11})
+				db.Create(&Workspace{ID: 100, UserID: 10})
 				db.Create(&teammodel.WorkspaceShare{ID: 9, TeamID: 1, WorkspaceID: 5, UserID: 11})
 				db.Create(&PanoDoc{ID: 7, UserID: 10, Title: "plan", ExpiresAt: teamT0.Add(time.Hour)})
 				db.Create(&teammodel.PanoDocShare{ID: 19, TeamID: 1, DocID: 9, UserID: 11})

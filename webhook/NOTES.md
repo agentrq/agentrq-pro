@@ -18,7 +18,8 @@ A workspace's **webhooks** are sent its events (`task.created`, `workspace.merge
   A deleted workspace keeps its webhooks until the hourly sweep, or
   `workspace.deleted` would reach nobody; the sweep waits for a day without a
   delivery and for every one still to be sent, 3 days at most. A deleted
-  account's go at once, on or off: its data is sent nowhere any more.
+  or emptied account's go at once, on or off: its data is sent nowhere any
+  more.
 - **The message waits in its delivery's row, never in the queue's files.**
   A file on an instance's disk cannot be deleted with its webhook: fq takes
   out no single job, and a hook has no disk while the add-on is off. The

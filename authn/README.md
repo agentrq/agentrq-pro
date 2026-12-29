@@ -131,9 +131,10 @@ What somebody did in a second account stays in the database, under that account'
 | Setting | Env var | |
 |---|---|---|
 | `enabled` | `AGENTRQ_AUTHN_ENABLED` | Off by default. Read at every start. |
-| `google.clientId`, `google.clientSecret` | `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID`, `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET` | Read at the first start. With no client id there is no Google button. |
-| `github.clientId`, `github.clientSecret` | `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GITHUB_CLIENT_ID`, `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GITHUB_CLIENT_SECRET` | Read at the first start. With no client id there is no GitHub button. |
+| `google.clientId`, `google.clientSecret` | `AGENTRQ_AUTHN_OAUTH2_CLI_GOOGLE_CLIENT_ID`, `AGENTRQ_AUTHN_OAUTH2_CLI_GOOGLE_CLIENT_SECRET` | Read at the first start. With no client id there is no Google button. |
+| `github.clientId`, `github.clientSecret` | `AGENTRQ_AUTHN_OAUTH2_CLI_GITHUB_CLIENT_ID`, `AGENTRQ_AUTHN_OAUTH2_CLI_GITHUB_CLIENT_SECRET` | Read at the first start. With no client id there is no GitHub button. |
 | `oauth2Providers` | none | Any other providers, each with a button. |
+| `invitePeople` | none | Off by default. On, the admins of an organization can invite others to it. |
 
 Each entry of `oauth2Providers` has:
 
@@ -155,13 +156,92 @@ With [regions](https://github.com/agentrq/agentrq/blob/main/docs/SETUP_PRODUCTIO
 
 ## Organizations
 
-Everyone has one organization, named **Personal**, on the **Free** plan, and is its admin. The **Organization** tab of a person's Settings page shows its name, its plan and its people with their role. It is to read only.
+Everyone has an organization of their own, named **Personal**, and is its admin. Where people can be invited, [they can make more](#more-than-one-organization). The **Organization** tab of a person's Settings page shows its name, its plan and its people with their role. While nobody can be invited and nobody else is in, it is to read only, but for [deleting it](#deleting-an-organization). The plan is **Licensed (Commercial)** or **Licensed (Noncommercial)**: everybody works on the license the add-on runs on, and the word is the type of its key, not the edition chosen on the License tab. A new key is told from the next start on, as the add-on runs on the one it started with. While the [Stripe add-on](../stripe/README.md) runs, the tab names no plan, and the **Billing** page does.
 
 - **People who have an account already** get theirs at the first start with the add-on on, root too. So does anyone whose account an older release made since. The server's log says how many there are and how many it made. If any account would be left without one, the server does not start, and the log says why.
 - **New people** get theirs at their first sign-in.
-- **Deleting an account** deletes its Personal organization, with the add-on on or off.
+- **Deleting an account** deletes the organizations the person founded, with the add-on on or off. While others are in one of them, that is refused: remove them first. With the add-on off, what their accounts in their other organizations hold is deleted once it is on again. What the person has in other people's organizations is closed, as when they are removed.
 
-`GET /api/v1/organization` answers the signed-in person's own organization, and no one else's. While the database cannot be read, requests are refused with a 503 and nobody is signed out.
+**Each person in an organization has an account there of their own.** Joining makes it, empty: what is in it is that person's, and nobody else sees or uses it, an admin neither. To share work, use [teams](../teams/README.md). The profile menu switches between a person's accounts.
+
+**Who is removed or leaves finds it closed.** Their next request is refused, what they have open closes within a minute, and nothing runs in it. Nothing in it is deleted: invited again and joined, they have it all back. Public links they created keep working. A person's own account is never closed by this. With [Teams](../teams/README.md), the closed account leaves every team that others are in and its open invitations are withdrawn, so nobody reads anything of it there; joining again does not put it back in those teams.
+
+- `GET /api/v1/organization` answers the organization of the account the person works on, their own unless they switched. It says whether people can be invited (`invitePeople`), how many are joined or invited (`people`) and how many of them are invited (`invited`), how many seats there are (`seats`, 0 for no limit), for how many an order is open that is not paid yet (`ordered`), with the page that has more (`plansUrl`), since when each member is in (`joinedAt`), and whether it still has no name of its own (`unnamed`).
+- `GET /api/v1/organizations` lists their accounts, as `{accounts: [{accountId, name, role}], canCreate, unsubscribed}`, their Personal one first. `unsubscribed` is `{accountId, name, url}` of an organization of theirs without a subscription when that is why they cannot make one, and absent otherwise. Another person's organization goes by that person's name while it is still called Personal.
+- `POST /api/v1/organization` with `{name}` makes an organization, and answers it with the person's `accountId` in it. With no name it makes their own where they have none, and answers that.
+
+### More than one organization
+
+With `authn.invitePeople` on, the profile menu has **Create organization** below the user's organizations, for whoever may make one. It asks for a name, by the rules for a name below, and the user is the new one's admin and moves to it.
+
+- **It starts empty**, with an account of its own for the founder, as every member has: nothing of one organization is seen from another. Inviting, roles, seats, limits, the plan and the bill are its own. The free trial stays once for each user.
+- **The Personal one stays what it is.** Only its account holds what the person made before.
+- **A user has at most 10** of their own, the Personal one among them. Deleted ones do not count.
+- **While plans are on sale, at most one of their own is without a subscription.** A subscription that runs, a trial, a payment that is late but still tried, and a plan an admin of the server gave count as one; never subscribed, unpaid and ended do not. One that Billing sells nothing to is left out: no admin of the server has decided on it, it is paid at a price unknown here, or it is unpaid in another account of Stripe's. Until it has one or is deleted, **Create organization** is not in the menu, and the page at its address names that organization and leads to its Billing. Those there are stay. Organizations they were invited to are not theirs. With no plans on sale nothing changes.
+- **Somebody with none**, having deleted theirs or only ever joined others', makes theirs the same way, whether people can be invited or not.
+- **Root has one**, as root works on its own account alone.
+- **The export** on the Profile tab is of the organization the person is working on.
+
+### Several people in one organization
+
+With `authn.invitePeople` on, an organization's admins invite others by email, as an admin or a member:
+
+- **It needs a name of its own first.** Every organization begins as Personal, and nobody is invited to one still called that: whoever invites the first person is asked for a name where they invite. Admins change it in the settings. A name is 1 to 60 characters, without a web address or characters that hide or turn text, and not one that reads as Personal or has AgentRQ in it, as it goes into emails.
+- **Nobody is in before they said yes.** The invitation's email has a link to a page that says who invites them, to what, as what and until when. A sign-in started there is the yes. Somebody who is signed in answers with a button. Only the invited address counts: the link alone lets nobody in.
+- **Somebody who signs in without the link** is asked once whether they join. If they answer later, the invitation stays open until it ends.
+- **A server that sends no email** gives the admin the link, to pass on. So does one that has emailed an address three times within a day, from any organization.
+- **Somebody new who is invited** has no organization of their own. They get one when they answer no or later, go on without the invitation, or once it is gone. Somebody in no organization at all can make their own, and none is made by itself.
+- **Somebody in no organization** reaches only their invitations and making their own, beside what the server itself leaves them: exporting their data, deleting the account and signing out. Every other request is refused with `no_account`.
+- **A sign-in** starts in the only organization somebody has. With several, in their own if its plan lets it work, else in the first they joined that can. A browser keeps the one it was on last.
+- **Sending again** makes a new link, and the one before is of no use. An organization sends at most 50 invitations a day, and the same one again after a minute.
+- **An invitation** ends after 7 days. Until then it takes one of the seats of the organization's plan, and one of the server's license while the address has no account.
+- **Joining needs a free seat** where the plan counts them. The seats can be fewer than people and invitations, as after they were lowered in Stripe. Then the first to say yes get in. Nobody joins an organization without a running plan either, nor while nobody can say how many seats there are, as during a change of them. While an order is not paid yet, its seats count. The others read one sentence whatever the reason is: that they can’t join right now, and whom to ask. Their invitation stays open and works later. Nobody who is in is removed. The admins see how many can join now, and how many seats there are too few.
+- **When the license has no room**, people can still be invited. Somebody new is told at the sign-in that there is none, and can sign in once there is. The admin is not told, as the answer would tell which addresses have an account.
+- **Where no plan limits the people**, an organization has at most 20 open invitations.
+- **Admins** invite, change roles, take invitations back and remove people. A member reads the list and can leave. Whoever founded the organization always stays an admin, and cannot leave or be removed. The open invitations of an admin who goes, or is made a member, go too.
+- **Turned off again**, nobody is invited and nobody joins. Who is in stays, and can be removed.
+
+The **Organization** tab is where all this is done. It says how many seats are taken where the plan counts them, an open invitation among them, and why nobody more can be invited when none is free or there is no plan. The profile menu lists a person’s accounts, and the invitations they have not answered. The invitation's page is at `/organization-invitation`, and opens signed out.
+
+Somebody who is in no organization gets the page at `/no-organization` instead of the app: their open invitations, making an organization of their own, exporting their data, deleting their account and signing out. Nothing is made until they ask.
+
+| Route, under `/api/v1/organization` | |
+|---|---|
+| `PUT /` | `{name}` renames it, for its admins |
+| `GET /invitations` | `{invitePeople, people, seats, invitations: [{id, email, role, invitedBy, createdAt, expiresAt}]}`: `people` are joined and invited, `seats` is 0 for no limit |
+| `POST /invitations` | `{email, role}`, the role `admin` or `member`. Answers `{invitation, link}`, the link only when no email was sent |
+| `POST /invitations/:id/send` | Sends it again, and answers the same |
+| `DELETE /invitations/:id` | Takes an invitation back |
+| `PUT /members/:userId` | `{role}` |
+| `DELETE /members/:userId` | Removes a member |
+| `DELETE /membership` | Leaves the organization |
+
+They work on the account the person is on. A refusal has a `reason`, such as `notAdmin` or `noSeat`, and with `noSeat` the `url` of the page with the plans. A yes that lets nobody in now is refused with `notNow`, and a change while others hold the organization with `busy`: both can be tried again.
+
+| Route, under `/api/v1/organization-invitations` | The signed-in person's side, whichever account they work on |
+|---|---|
+| `GET /` | `{invitations: [{id, organizationName, invitedByName, role, email, expiresAt}]}`, the open ones to their address, which is masked |
+| `POST /open` | `{token}`, the part of the link after `#`. Answers `{invitation, emailMatches}` |
+| `POST /:id/accept` | Joins, and answers the `accountId` to work on |
+| `POST /:id/decline` | Ends the invitation |
+| `POST /later` | Signing in does not ask about the open ones again |
+
+Before a sign-in, `POST /api/v1/auth/invitation` with `{token}` answers the invitation of a link, and `POST /api/v1/auth/invitation/yes` keeps the yes for the sign-in that is started next with `invitation=yes`. A link that is of no use, for whatever reason, is answered with 410 and `invitationGone`.
+
+While the database cannot be read, requests are refused with a 503 and nobody is signed out.
+
+### Deleting an organization
+
+Whoever founded an organization can delete it, on the **Organization** tab while working on it, once they belong to another one and nobody else is in it. Open invitations are taken back. They type its name to confirm.
+
+- **Nobody works in it from that moment**, and its agents stop. The server then deletes everything their account holds, for good, as an account's deletion does, and goes on with it after a restart. It goes over the account again for ten minutes, for what was being written as it closed.
+- **The person stays**, with their sign-in, their settings and their other organizations. Their next sign-in takes them to one of those.
+- **A subscription** of it ends at once and no money is paid back, where the [Stripe add-on](../stripe/README.md) sells them.
+- **The export** on the Profile tab holds the account's data. Take it first.
+
+It is `DELETE /api/v1/organization` with `{name}`. Somebody who has only this one organization deletes their account instead. Root's organization cannot be deleted.
+
+Somebody who deleted their organization and later leaves their last other one, or is removed from it, is in none: they can create a new organization, which starts empty, export their data, delete their account, or be invited again. A new one can be made from a minute after the deletion. While they are still in another organization, **Create organization** in the profile menu makes it.
 
 ## What a sign-in needs
 

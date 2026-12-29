@@ -44,18 +44,33 @@ func (m *MockRepository) EXPECT() *MockRepositoryMockRecorder {
 	return m.recorder
 }
 
-// AddIssueBlocker mocks base method.
-func (m *MockRepository) AddIssueBlocker(arg0 context.Context, arg1 projectrepo.IssueChange, arg2, arg3 int64) error {
+// AddIssueActivity mocks base method.
+func (m *MockRepository) AddIssueActivity(arg0 context.Context, arg1 projectmodel.IssueActivity) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "AddIssueBlocker", arg0, arg1, arg2, arg3)
+	ret := m.ctrl.Call(m, "AddIssueActivity", arg0, arg1)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
-// AddIssueBlocker indicates an expected call of AddIssueBlocker.
-func (mr *MockRepositoryMockRecorder) AddIssueBlocker(arg0, arg1, arg2, arg3 interface{}) *gomock.Call {
+// AddIssueActivity indicates an expected call of AddIssueActivity.
+func (mr *MockRepositoryMockRecorder) AddIssueActivity(arg0, arg1 interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AddIssueBlocker", reflect.TypeOf((*MockRepository)(nil).AddIssueBlocker), arg0, arg1, arg2, arg3)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AddIssueActivity", reflect.TypeOf((*MockRepository)(nil).AddIssueActivity), arg0, arg1)
+}
+
+// CountIssueBlockers mocks base method.
+func (m *MockRepository) CountIssueBlockers(arg0 context.Context, arg1 int64) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CountIssueBlockers", arg0, arg1)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CountIssueBlockers indicates an expected call of CountIssueBlockers.
+func (mr *MockRepositoryMockRecorder) CountIssueBlockers(arg0, arg1 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountIssueBlockers", reflect.TypeOf((*MockRepository)(nil).CountIssueBlockers), arg0, arg1)
 }
 
 // CountIssueLinks mocks base method.
@@ -118,6 +133,20 @@ func (mr *MockRepositoryMockRecorder) CreateIssue(arg0, arg1, arg2 interface{}) 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateIssue", reflect.TypeOf((*MockRepository)(nil).CreateIssue), arg0, arg1, arg2)
 }
 
+// CreateIssueBlocker mocks base method.
+func (m *MockRepository) CreateIssueBlocker(arg0 context.Context, arg1 projectmodel.IssueBlocker) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CreateIssueBlocker", arg0, arg1)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// CreateIssueBlocker indicates an expected call of CreateIssueBlocker.
+func (mr *MockRepositoryMockRecorder) CreateIssueBlocker(arg0, arg1 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateIssueBlocker", reflect.TypeOf((*MockRepository)(nil).CreateIssueBlocker), arg0, arg1)
+}
+
 // CreateIssueLink mocks base method.
 func (m *MockRepository) CreateIssueLink(arg0 context.Context, arg1 projectmodel.IssueLink) (projectmodel.IssueLink, error) {
 	m.ctrl.T.Helper()
@@ -160,6 +189,21 @@ func (m *MockRepository) DeleteIssue(arg0 context.Context, arg1 projectrepo.Issu
 func (mr *MockRepositoryMockRecorder) DeleteIssue(arg0, arg1 interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteIssue", reflect.TypeOf((*MockRepository)(nil).DeleteIssue), arg0, arg1)
+}
+
+// DeleteIssueBlocker mocks base method.
+func (m *MockRepository) DeleteIssueBlocker(arg0 context.Context, arg1, arg2 int64) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteIssueBlocker", arg0, arg1, arg2)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// DeleteIssueBlocker indicates an expected call of DeleteIssueBlocker.
+func (mr *MockRepositoryMockRecorder) DeleteIssueBlocker(arg0, arg1, arg2 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteIssueBlocker", reflect.TypeOf((*MockRepository)(nil).DeleteIssueBlocker), arg0, arg1, arg2)
 }
 
 // GetIssue mocks base method.
@@ -235,6 +279,36 @@ func (m *MockRepository) GetTeamMember(arg0 context.Context, arg1, arg2 int64) (
 func (mr *MockRepositoryMockRecorder) GetTeamMember(arg0, arg1, arg2 interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetTeamMember", reflect.TypeOf((*MockRepository)(nil).GetTeamMember), arg0, arg1, arg2)
+}
+
+// HasIssueBlocker mocks base method.
+func (m *MockRepository) HasIssueBlocker(arg0 context.Context, arg1, arg2 int64) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "HasIssueBlocker", arg0, arg1, arg2)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// HasIssueBlocker indicates an expected call of HasIssueBlocker.
+func (mr *MockRepositoryMockRecorder) HasIssueBlocker(arg0, arg1, arg2 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "HasIssueBlocker", reflect.TypeOf((*MockRepository)(nil).HasIssueBlocker), arg0, arg1, arg2)
+}
+
+// IssueBlockerPath mocks base method.
+func (m *MockRepository) IssueBlockerPath(arg0 context.Context, arg1, arg2 int64) ([]int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "IssueBlockerPath", arg0, arg1, arg2)
+	ret0, _ := ret[0].([]int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// IssueBlockerPath indicates an expected call of IssueBlockerPath.
+func (mr *MockRepositoryMockRecorder) IssueBlockerPath(arg0, arg1, arg2 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IssueBlockerPath", reflect.TypeOf((*MockRepository)(nil).IssueBlockerPath), arg0, arg1, arg2)
 }
 
 // LinkPanoDoc mocks base method.
@@ -344,6 +418,35 @@ func (mr *MockRepositoryMockRecorder) LockIssue(arg0, arg1 interface{}) *gomock.
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LockIssue", reflect.TypeOf((*MockRepository)(nil).LockIssue), arg0, arg1)
 }
 
+// LockIssueCounter mocks base method.
+func (m *MockRepository) LockIssueCounter(arg0 context.Context, arg1 int64) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "LockIssueCounter", arg0, arg1)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// LockIssueCounter indicates an expected call of LockIssueCounter.
+func (mr *MockRepositoryMockRecorder) LockIssueCounter(arg0, arg1 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LockIssueCounter", reflect.TypeOf((*MockRepository)(nil).LockIssueCounter), arg0, arg1)
+}
+
+// LockIssues mocks base method.
+func (m *MockRepository) LockIssues(arg0 context.Context, arg1 []int64) (map[int64]projectmodel.Issue, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "LockIssues", arg0, arg1)
+	ret0, _ := ret[0].(map[int64]projectmodel.Issue)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// LockIssues indicates an expected call of LockIssues.
+func (mr *MockRepositoryMockRecorder) LockIssues(arg0, arg1 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LockIssues", reflect.TypeOf((*MockRepository)(nil).LockIssues), arg0, arg1)
+}
+
 // LogIssueLinkAdded mocks base method.
 func (m *MockRepository) LogIssueLinkAdded(arg0 context.Context, arg1 projectmodel.Issue, arg2 projectmodel.IssueLink, arg3 time.Time) error {
 	m.ctrl.T.Helper()
@@ -356,20 +459,6 @@ func (m *MockRepository) LogIssueLinkAdded(arg0 context.Context, arg1 projectmod
 func (mr *MockRepositoryMockRecorder) LogIssueLinkAdded(arg0, arg1, arg2, arg3 interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LogIssueLinkAdded", reflect.TypeOf((*MockRepository)(nil).LogIssueLinkAdded), arg0, arg1, arg2, arg3)
-}
-
-// RemoveIssueBlocker mocks base method.
-func (m *MockRepository) RemoveIssueBlocker(arg0 context.Context, arg1 projectrepo.IssueChange, arg2 int64) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "RemoveIssueBlocker", arg0, arg1, arg2)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// RemoveIssueBlocker indicates an expected call of RemoveIssueBlocker.
-func (mr *MockRepositoryMockRecorder) RemoveIssueBlocker(arg0, arg1, arg2 interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RemoveIssueBlocker", reflect.TypeOf((*MockRepository)(nil).RemoveIssueBlocker), arg0, arg1, arg2)
 }
 
 // RemoveIssueLink mocks base method.

@@ -20,7 +20,7 @@
         </template>
       </FormField>
       <FormField label="Target date" optional>
-        <template #default="f"><input :id="f.id" v-model="targetDate" type="date" data-test="milestone-target" :class="fieldClass(false)" /></template>
+        <template #default="f"><input :id="f.id" v-model="targetDate" v-closes-on-pick type="date" data-test="milestone-target" :class="fieldClass(false)" /></template>
       </FormField>
       <FormField label="Description" optional>
         <template #default="f">
@@ -46,6 +46,7 @@ import ModalShell from '../../../../agentrq/frontend/src/components/ModalShell.v
 import ProjectMark from './ProjectMark.vue';
 import { createMilestone, deleteMilestone, updateMilestone } from '../../api';
 import { projectProblem } from '../../composables/useProjects';
+import { vClosesOnPick } from '../../utils/datePicker';
 import { PRIMARY_BUTTON, QUIET_DANGER_BUTTON, SECONDARY_BUTTON, fieldClass } from '../../../../agentrq/frontend/src/utils/formStyles';
 
 const props = defineProps({

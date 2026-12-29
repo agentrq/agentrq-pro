@@ -107,11 +107,15 @@ func (m *memory) right(k key) bool {
 	return ok && of && m.relations[k] == org
 }
 
-func (m *memory) GetMembership(context.Context, int64, model.ObjectType, int64) (bool, error) {
+func (m *memory) IsAdmin(context.Context, int64, int64) (bool, error) {
+	return false, nil
+}
+
+func (m *memory) GetMembership(context.Context, int64, int64, model.ObjectType, int64) (bool, error) {
 	return false, repository.ErrNotFound
 }
 
-func (m *memory) CountOwned(context.Context, int64, model.ObjectType, int64) (int64, error) {
+func (m *memory) CountOwned(context.Context, int64, int64, model.ObjectType, int64) (int64, error) {
 	return 0, nil
 }
 
@@ -123,6 +127,17 @@ func (m *memory) GetOwner(_ context.Context, t model.ObjectType, id int64) (int6
 		return owner, nil
 	}
 	return 0, repository.ErrNotFound
+}
+
+func (m *memory) CountNobodys(_ context.Context, t model.ObjectType, id int64) (int64, error) {
+	if owner, there := m.owners[key{t, id}]; there && owner == 0 {
+		return 1, nil
+	}
+	return 0, nil
+}
+
+func (m *memory) CountSessions(context.Context, int64, int64, int64) (int64, error) {
+	return 0, nil
 }
 
 // ids are those of the objects of type t whose owner has an organization, in

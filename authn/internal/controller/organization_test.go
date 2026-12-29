@@ -38,6 +38,8 @@ type fakeRepository struct {
 	move                                error
 	did                                 []string
 	moved                               []entity.Move
+	joined                              []model.Joined
+	list                                error
 	snapshot                            bool
 }
 
@@ -84,6 +86,12 @@ func (f *fakeRepository) CreateMember(_ context.Context, m model.Member) (bool, 
 	return true, nil
 }
 
+func (f *fakeRepository) GetGuest(context.Context, int64) (model.Guest, error) {
+	return model.Guest{}, repository.ErrNotFound
+}
+
+func (f *fakeRepository) DeleteGuest(context.Context, int64) error { return nil }
+
 func (f *fakeRepository) CountAccounts(context.Context, int64) (int64, error) { return 1, nil }
 
 func (f *fakeRepository) CreateOrganization(_ context.Context, o model.Organization) error {
@@ -95,6 +103,8 @@ func (f *fakeRepository) CreateOrganization(_ context.Context, o model.Organizat
 	}
 	return nil
 }
+
+func (f *fakeRepository) TellNew(context.Context, int64) error { return nil }
 
 func (f *fakeRepository) ListAccountsWithoutPersonal(context.Context) ([]int64, error) {
 	return []int64{8}, nil
@@ -138,6 +148,14 @@ func (f *fakeRepository) ListMembers(_ context.Context, id int64) ([]model.Membe
 	return nil, nil
 }
 
+func (f *fakeRepository) HasMember(_ context.Context, userID, accountID int64) (bool, error) {
+	return userID == 7 && accountID == 8, f.list
+}
+
+func (f *fakeRepository) ListJoined(context.Context, int64) ([]model.Joined, error) {
+	return f.joined, f.list
+}
+
 func (f *fakeRepository) CountMembers(context.Context, int64) (int64, error) { return 0, nil }
 
 func (f *fakeRepository) SaveMemberID(_ context.Context, oldID, newID int64) error {
@@ -146,6 +164,8 @@ func (f *fakeRepository) SaveMemberID(_ context.Context, oldID, newID int64) err
 }
 
 func (f *fakeRepository) SaveMemberUser(context.Context, int64, int64) error { return nil }
+
+func (f *fakeRepository) SaveInviter(context.Context, int64, int64) error { return nil }
 
 // fakePeople knows account 7 alone.
 type fakePeople struct{ err error }
@@ -170,6 +190,7 @@ func orgsOn(f *fakeRepository, people error, resets func() ([]addon.AccountIDRes
 		NextID:          func() int64 { next++; return next },
 		Count:           func(_ context.Context, c addon.Count) { *counted = append(*counted, c) },
 		AccountIDResets: func(_ context.Context, since time.Time) ([]addon.AccountIDReset, error) { return resets() },
+		HasPlans:        func() bool { return false },
 	}), counted
 }
 
@@ -202,7 +223,7 @@ func TestIDOf(t *testing.T) {
 	if n := strings.Count(log.String(), `"action":"organization.create"`); n != 1 || !strings.Contains(log.String(), `"user_id":"00000000007"`) {
 		t.Errorf("logged %s", log)
 	}
-	if len(Telemetry) != 1 || Telemetry[0].Name != (*counted)[0].Action {
+	if len(Telemetry) != 6 || Telemetry[0].Name != (*counted)[0].Action {
 		t.Errorf("registers %+v", Telemetry)
 	}
 }
@@ -239,8 +260,11 @@ func TestIDOfFails(t *testing.T) {
 func TestOf(t *testing.T) {
 	o, _ := orgsOn(&fakeRepository{}, nil, nil)
 	org, err := o.Of(context.Background(), 7)
-	want := []entity.Member{{Account: entity.Account{ID: 7, Name: "Ada"}, Role: entity.RoleAdmin}, {Account: entity.Account{ID: 5}, Role: entity.RoleMember}}
-	if err != nil || org.ID != 71 || org.Name != "Personal" || org.Plan != entity.PlanFree || !reflect.DeepEqual(org.Members, want) {
+	want := []entity.Member{{Account: entity.Account{ID: 7, Name: "Ada"}, Role: entity.RoleAdmin, Founder: true}, {Account: entity.Account{ID: 5}, Role: entity.RoleMember}}
+	for i := range org.Members {
+		org.Members[i].JoinedAt = time.Time{} // TestOrganizationToEntity
+	}
+	if err != nil || org.ID != 71 || org.Name != "Personal" || org.Plan != entity.PlanLicensed || !reflect.DeepEqual(org.Members, want) {
 		t.Errorf("answered %+v, %v", org, err)
 	}
 	for name, c := range map[string]struct {
@@ -250,6 +274,46 @@ func TestOf(t *testing.T) {
 		o, _ := orgsOn(&c.f, c.people, nil)
 		if org, err := o.Of(context.Background(), 7); !errors.Is(err, errDown) || org.ID != 0 {
 			t.Errorf("%s not read: %+v, %v", name, org, err)
+		}
+	}
+	gone, _ := orgsOn(&fakeRepository{organization: repository.ErrNotFound}, nil, nil)
+	if org, err := gone.Of(context.Background(), 7); !errors.Is(err, ErrNoAccount) || org.ID != 0 {
+		t.Errorf("deleted: %+v, %v", org, err)
+	}
+}
+
+func TestWorksOn(t *testing.T) {
+	o, _ := orgsOn(&fakeRepository{}, nil, nil)
+	for account, want := range map[int64]bool{8: true, 9: false} {
+		if may, err := o.WorksOn(context.Background(), 7, account); may != want || err != nil {
+			t.Errorf("on %d: %v, %v", account, may, err)
+		}
+	}
+	o, _ = orgsOn(&fakeRepository{list: errDown}, nil, nil)
+	if _, err := o.WorksOn(context.Background(), 7, 8); !errors.Is(err, errDown) {
+		t.Errorf("not read, it answers %v", err)
+	}
+}
+
+// Where a person can work: their own is there from the first, and one whose
+// account is gone is not.
+func TestWorkplaces(t *testing.T) {
+	// Their own, and their accounts in the organizations of 7 and of 5.
+	joined := []model.Joined{{AccountID: 8, OwnerID: 8, Name: "Personal", Role: model.RoleAdmin}, {AccountID: 90, OwnerID: 7, Name: "Personal", Role: model.RoleMember}, {AccountID: 50, OwnerID: 5, Name: "Personal", Role: model.RoleMember}}
+	f := &fakeRepository{joined: joined}
+	o, counted := orgsOn(f, nil, nil)
+	got, err := o.Workplaces(context.Background(), 8)
+	want := []entity.Workplace{{AccountID: 8, Name: "Personal", Role: entity.RoleAdmin}, {AccountID: 90, Name: "Ada", Role: entity.RoleMember}}
+	if err != nil || !slices.Equal(got, want) || len(*counted) != 1 {
+		t.Errorf("answered %+v, %v, counted %v, want %+v", got, err, *counted, want)
+	}
+	for name, c := range map[string]struct {
+		f      fakeRepository
+		people error
+	}{"their own": {fakeRepository{read: errDown}, nil}, "the list": {fakeRepository{list: errDown}, nil}, "the people": {fakeRepository{joined: joined}, errDown}} {
+		o, _ := orgsOn(&c.f, c.people, nil)
+		if got, err := o.Workplaces(context.Background(), 8); got != nil || !errors.Is(err, errDown) {
+			t.Errorf("%s not read: %+v, %v", name, got, err)
 		}
 	}
 }

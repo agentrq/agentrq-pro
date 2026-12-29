@@ -89,7 +89,9 @@ func testHost(db *gorm.DB, c addon.Config) (addon.Host, *heard) {
 		Origin:          "https://agentrq.example",
 		// covered, which every test's cover is, takes this key.
 		LicenseEdition: "commercial", LicenseKey: "good", LicenseNames: []string{"agentrq.example"},
-		UserID: func(c fiber.Ctx) string { return c.Get("X-User") },
+		// The two ids differ, so that a route that asks for the wrong one finds nothing.
+		PersonID:  func(fiber.Ctx) string { return "person" },
+		AccountID: func(c fiber.Ctx) string { return c.Get("X-User") },
 		Request: func(fiber.Ctx) (context.Context, context.CancelFunc) {
 			return context.WithCancel(context.Background())
 		},
@@ -139,6 +141,42 @@ func teamDB(t *testing.T) *gorm.DB {
 	return db
 }
 
+// An account the sign-in add-on closes and keeps leaves the teams others are
+// in.
+func TestAFrozenAccountLeavesItsTeams(t *testing.T) {
+	db := teamDB(t)
+	for _, row := range []any{
+		&teammodel.Team{ID: 1, Name: "core", Version: 1},
+		&teammodel.TeamMember{ID: 1, TeamID: 1, UserID: 10}, &teammodel.TeamMember{ID: 2, TeamID: 1, UserID: 20},
+	} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := accountFrozen(db, 10); err != nil {
+		t.Fatal(err)
+	}
+	var left []int64
+	if err := db.Model(&teammodel.TeamMember{}).Pluck("user_id", &left).Error; err != nil || !slices.Equal(left, []int64{20}) {
+		t.Errorf("the team's members are %v, %v", left, err)
+	}
+}
+
+// A server that was set up without Teams has none of its rows, so nothing of
+// them is touched.
+func TestFreezingWithoutTeams(t *testing.T) {
+	all := addon.Registered()
+	addon.Reset()
+	defer func() {
+		for _, a := range all {
+			addon.Register(a)
+		}
+	}()
+	if err := accountFrozen(nil, 10); err != nil {
+		t.Error(err)
+	}
+}
+
 // Teams registers itself from its init, off by default, with its tables,
 // its hooks and its store kept like the server's skills.
 func TestTeamsRegisters(t *testing.T) {
@@ -151,7 +189,7 @@ func TestTeamsRegisters(t *testing.T) {
 		t.Errorf("registered as %+v", a)
 	}
 	if len(a.Models) != len(teammodel.Models()) || a.Hooks.WorkspaceDeleted == nil || a.Hooks.WorkspaceIDReset == nil || a.Hooks.PanoDocDeleted == nil ||
-		a.Hooks.WorkspaceDeleting == nil || a.Hooks.AccountDeleting == nil || a.Hooks.AccountDeleted == nil || a.Hooks.AccountIDReset == nil {
+		a.Hooks.WorkspaceDeleting == nil || a.Hooks.AccountDeleting == nil || a.Hooks.AccountDeleted == nil || a.Hooks.AccountEmptied == nil || a.Hooks.AccountIDReset == nil {
 		t.Errorf("%d models, hooks %+v", len(a.Models), a.Hooks)
 	}
 }

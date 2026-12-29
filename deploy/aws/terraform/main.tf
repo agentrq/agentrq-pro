@@ -145,10 +145,10 @@ ephemeral "random_password" "jwt" {
   special = false
 }
 
-# Exactly 32 bytes: agentrq encrypts its settings with it. Never rename the
-# secret or raise its version: either makes a new key, and a server that exists
-# cannot read its database with it.
-ephemeral "random_password" "workspace_token_key" {
+# Exactly 32 bytes: agentrq encrypts its settings with it. A higher version, or
+# another address without a moved block, makes a new key, which cannot read the
+# database there is.
+ephemeral "random_password" "encryption_key" {
   length  = 32
   special = false
 }
@@ -172,13 +172,13 @@ ephemeral "random_password" "prometheus_token" {
 
 locals {
   secrets = {
-    rp-licence          = { description = "The agentrq-rp licence key.", env = "AGENTRQ_RP_LICENSE_KEY" }
-    db-password         = { description = "The database's password.", env = "AGENTRQ_POSTGRES_PASSWORD" }
-    jwt                 = { description = "agentrq-pro's JWT secret.", env = "AGENTRQ_AUTH_JWT_SECRET" }
-    workspace-token-key = { description = "agentrq-pro's workspace token key.", env = "AGENTRQ_SECRETS_ENCRYPTION_KEY" }
-    root-access-token   = { description = "The admin console's root access token (https://app.<domain>/admin/login).", env = "AGENTRQ_AUTH_ROOT_ACCESS_TOKEN" }
-    prometheus-token    = { description = "The token for the /metrics/ paths.", env = "AGENTRQ_PROMETHEUS_TOKEN" }
-    cluster             = { description = "The secret the tasks share to reach each other.", env = "AGENTRQ_CLUSTER_SECRET" }
+    rp-licence        = { description = "The agentrq-rp licence key.", env = "AGENTRQ_RP_LICENSE_KEY" }
+    db-password       = { description = "The database's password.", env = "AGENTRQ_POSTGRES_PASSWORD" }
+    jwt               = { description = "agentrq-pro's JWT secret.", env = "AGENTRQ_AUTH_JWT_SECRET" }
+    encryption-key    = { description = "agentrq-pro's encryption key.", env = "AGENTRQ_SECRETS_ENCRYPTION_KEY" }
+    root-access-token = { description = "The admin console's root access token (https://app.<domain>/admin/login).", env = "AGENTRQ_AUTH_ROOT_ACCESS_TOKEN" }
+    prometheus-token  = { description = "The token for the /metrics/ paths.", env = "AGENTRQ_PROMETHEUS_TOKEN" }
+    cluster           = { description = "The secret the tasks share to reach each other.", env = "AGENTRQ_CLUSTER_SECRET" }
   }
 }
 
@@ -188,6 +188,16 @@ resource "aws_secretsmanager_secret" "this" {
   description = each.value.description
   kms_key_id  = aws_kms_key.this.arn
   tags        = var.tags
+
+  # The encryption key had another name: an apply must not replace it.
+  lifecycle {
+    ignore_changes = [name_prefix]
+  }
+}
+
+moved {
+  from = aws_secretsmanager_secret.this["workspace-token-key"]
+  to   = aws_secretsmanager_secret.this["encryption-key"]
 }
 
 resource "aws_secretsmanager_secret_version" "rp_licence" {
@@ -196,35 +206,23 @@ resource "aws_secretsmanager_secret_version" "rp_licence" {
   secret_string_wo_version = var.licence_version
 }
 
-# A change of the encryption key (../README.md). Before the new key is made,
-# the module copies the current one into a secret of its own, one for each
-# change, and keeps it: a backup from before a change opens only with it. The
-# value is read and written without reaching the state or a plan, and each
-# copy is written once.
-ephemeral "aws_secretsmanager_secret_version" "key" {
-  count     = var.key_changes > 0 ? 1 : 0
-  secret_id = aws_secretsmanager_secret.this["workspace-token-key"].arn
-  # A deployment made anew with key_changes above 0 has its key written first.
-  depends_on = [aws_secretsmanager_secret_version.workspace_token_key]
-}
-
-resource "aws_secretsmanager_secret" "earlier_key" {
-  count       = var.key_changes
-  name_prefix = "${var.name}/earlier-key-${count.index + 1}-"
-  description = "An earlier encryption key of agentrq-pro, for the backups made before it was changed."
-  kms_key_id  = aws_kms_key.this.arn
-  tags        = var.tags
+# The keys that an earlier module copied when a key was changed, and kept: an
+# old backup opens only with one of them. They stay in Secrets Manager, and the
+# module lets go of them. Without this, an apply would delete them.
+removed {
+  from = aws_secretsmanager_secret.earlier_key
 
   lifecycle {
-    prevent_destroy = true
+    destroy = false
   }
 }
 
-resource "aws_secretsmanager_secret_version" "earlier_key" {
-  count                    = var.key_changes
-  secret_id                = aws_secretsmanager_secret.earlier_key[count.index].id
-  secret_string_wo         = ephemeral.aws_secretsmanager_secret_version.key[0].secret_string
-  secret_string_wo_version = 1
+removed {
+  from = aws_secretsmanager_secret_version.earlier_key
+
+  lifecycle {
+    destroy = false
+  }
 }
 
 # Not RDS's managed password: that rotates, and agentrq-pro reads its
@@ -241,10 +239,15 @@ resource "aws_secretsmanager_secret_version" "jwt" {
   secret_string_wo_version = 1
 }
 
-resource "aws_secretsmanager_secret_version" "workspace_token_key" {
-  secret_id                = aws_secretsmanager_secret.this["workspace-token-key"].id
-  secret_string_wo         = ephemeral.random_password.workspace_token_key.result
+resource "aws_secretsmanager_secret_version" "encryption_key" {
+  secret_id                = aws_secretsmanager_secret.this["encryption-key"].id
+  secret_string_wo         = ephemeral.random_password.encryption_key.result
   secret_string_wo_version = 1
+}
+
+moved {
+  from = aws_secretsmanager_secret_version.workspace_token_key
+  to   = aws_secretsmanager_secret_version.encryption_key
 }
 
 resource "aws_secretsmanager_secret_version" "root_access_token" {
@@ -502,7 +505,7 @@ resource "aws_iam_role_policy" "execution_secrets" {
       {
         Effect   = "Allow"
         Action   = "secretsmanager:GetSecretValue"
-        Resource = concat([for s in aws_secretsmanager_secret.this : s.arn], aws_secretsmanager_secret.pro_licence[*].arn, local.other_key_arns)
+        Resource = concat([for s in aws_secretsmanager_secret.this : s.arn], aws_secretsmanager_secret.pro_licence[*].arn)
       },
       {
         Effect   = "Allow"
@@ -587,30 +590,13 @@ locals {
   ] : [])
 
   container_secrets = concat(
-    [for k, s in aws_secretsmanager_secret.this : { name = local.secrets[k].env, valueFrom = k == "workspace-token-key" ? local.key_ref : s.arn }],
+    [for k, s in aws_secretsmanager_secret.this : { name = local.secrets[k].env, valueFrom = s.arn }],
     [for s in aws_secretsmanager_secret.pro_licence : { name = "AGENTRQ_LICENSE_KEY", valueFrom = s.arn }],
-    # The encryption key under its old name too, the only one agentrq-pro
-    # v0.4.4 and older read: the same secret, so the same value.
-    [{ name = "AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY", valueFrom = local.key_ref }],
-    # Only read with: the new key before it is written with, or what a change
-    # of key has not reached yet.
-    [for ref in local.other_key_refs : { name = "AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY", valueFrom = ref }],
   )
 
-  # The key written with, and in a change without stopping the new one, which
-  # waits under the label NEXT until the last rollout.
-  next_key       = "${aws_secretsmanager_secret.this["workspace-token-key"].arn}::NEXT:"
-  key_ref        = var.key_rollout == "swap" ? local.next_key : aws_secretsmanager_secret.this["workspace-token-key"].arn
-  other_key_refs = var.key_rollout == "new" ? [local.next_key] : local.other_key_arns
-
-  # The second key: that of before, while it is being changed; or that of the
-  # restored database's time (restored_key). Which change's copy, else 0.
-  second_key     = var.restored_key > 0 ? var.restored_key : var.key_changing ? var.key_changes : 0
-  other_key_arns = local.second_key > 0 ? [aws_secretsmanager_secret.earlier_key[local.second_key - 1].arn] : []
-
-  # What `agentrq rekey` is given: the database and the two keys.
+  # What `agentrq rekey` is given: the database and the key.
   rekey_environment = [for e in local.environment : e if startswith(e.name, "AGENTRQ_POSTGRES_") || contains(["ENV", "AGENTRQ_SQLITE_ENABLED"], e.name)]
-  rekey_secrets     = [for s in local.container_secrets : s if startswith(s.name, "AGENTRQ_SECRETS_ENCRYPTION_") || s.name == "AGENTRQ_POSTGRES_PASSWORD"]
+  rekey_secrets     = [for s in local.container_secrets : s if contains(["AGENTRQ_SECRETS_ENCRYPTION_KEY", "AGENTRQ_POSTGRES_PASSWORD"], s.name)]
 }
 
 resource "aws_ecs_task_definition" "this" {
@@ -682,18 +668,16 @@ resource "aws_ecs_task_definition" "this" {
     aws_secretsmanager_secret_version.pro_licence,
     aws_secretsmanager_secret_version.db_password,
     aws_secretsmanager_secret_version.jwt,
-    aws_secretsmanager_secret_version.workspace_token_key,
+    aws_secretsmanager_secret_version.encryption_key,
     aws_secretsmanager_secret_version.root_access_token,
     aws_secretsmanager_secret_version.prometheus_token,
     aws_secretsmanager_secret_version.cluster,
-    aws_secretsmanager_secret_version.earlier_key,
   ]
 }
 
-# While the key changes: `agentrq rekey`, run by hand as a task of its own
+# `agentrq rekey`, run by hand as a task of its own when the key changes
 # (../README.md). The image's own entry point is the proxy.
 resource "aws_ecs_task_definition" "rekey" {
-  count                    = local.second_key > 0 ? 1 : 0
   family                   = "${var.name}-rekey"
   requires_compatibilities = ["FARGATE"]
   network_mode             = "awsvpc"
@@ -725,7 +709,7 @@ resource "aws_ecs_task_definition" "rekey" {
     }
   }])
 
-  depends_on = [aws_secretsmanager_secret_version.earlier_key]
+  depends_on = [aws_secretsmanager_secret_version.encryption_key]
 }
 
 # ---- the load balancer: TCP through, the client's address kept.

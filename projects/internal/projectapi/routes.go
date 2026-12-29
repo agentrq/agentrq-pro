@@ -28,13 +28,15 @@ type handler struct {
 	projects project.Controller
 	issues   issue.Controller
 	userID   func(c fiber.Ctx) string
+	request  func(c fiber.Ctx) (context.Context, context.CancelFunc)
 }
 
 // Routes registers the projects and issues routes on the signed-in router;
-// userID is the signed-in user's id, in a request.
-func Routes(projects project.Controller, issues issue.Controller, userID func(c fiber.Ctx) string) func(r fiber.Router) {
+// userID is the signed-in user's id, in a request, and request the server's
+// Host.Request.
+func Routes(projects project.Controller, issues issue.Controller, userID func(c fiber.Ctx) string, request func(c fiber.Ctx) (context.Context, context.CancelFunc)) func(r fiber.Router) {
 	return func(r fiber.Router) {
-		h := &handler{router: r, projects: projects, issues: issues, userID: userID}
+		h := &handler{router: r, projects: projects, issues: issues, userID: userID, request: request}
 		h.registerTeamRoutes()
 		h.registerProjectRoutes()
 		h.registerIssueRoutes()
@@ -54,8 +56,12 @@ var (
 	teamPathTeam    = []string{"teamId"}
 )
 
-func newContext(c fiber.Ctx) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(c.Context(), requestTimeout)
+// newContext is the server's context of a request, by which a task it makes
+// says who made it.
+func (h *handler) newContext(c fiber.Ctx) (context.Context, context.CancelFunc) {
+	ctx, done := h.request(c)
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	return ctx, func() { cancel(); done() }
 }
 
 // sessionUser is the signed-in user.

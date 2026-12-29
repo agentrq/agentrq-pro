@@ -86,12 +86,19 @@
 
 ## Organizations
 
-- **A person's default organization is the one whose membership has their
-  account's id.** There is no flag for it: `addon_authn_members.id` is the
-  account id for that membership, and an id from the server's generator for
-  any other. The primary key then keeps it to one each, so two sign-ins or two
+- **A membership's id is that person's account in that organization**: all
+  they make there is under it. Their Personal organization's is their user id;
+  any other is from the server's generator. The primary key then keeps it to one
+  own each, so two sign-ins or two
   starts at once can't make two, and a later membership is never taken for it.
   Never ask for the default by `user_id`.
+- **The founder's membership is `id = user_id` or `founded`** (`founders`).
+  Never take a founder's account for the person's id: asked that way, another
+  organization of theirs has no founder, and its admin can be removed, its
+  subscription is never cancelled and nobody is told its data is deleted.
+- **One organization without a subscription** (`mayOwn`) is asked under the
+  person's lock, of the plans add-on (`limit.Unsubscribed`) in the same
+  transaction. Asked before it, two requests at once make two.
 - **That id moves with the account.** When root becomes id 1, the membership's
   `id` moves as well as its `user_id`; with `user_id` alone, root would get a
   second organization. An organization's own id is not an account's, and stays.
@@ -111,4 +118,99 @@
 - **A sign-in goes on when its organization can't be made.** The next request
   makes it.
 - **The API takes no organization id.** One that does must check that the
-  person is a member.
+  person is a member. `/organization` goes by the account worked on, which the
+  server has asked `WorksOn` about, and `/organizations` by the person.
+- **`WorksOn` reads the row each time, and keeps nothing.** It is asked at
+  every request on an account that is not the person's id, agents' too: a cache
+  would let somebody removed go on, on the other instances most of all. A read
+  that fails is an error, never a no, which would close what everybody has open.
+- **Nobody works on an account but its person**, so `Shared` is always false.
+- **Who is out is frozen, never deleted**: the membership moves to
+  `addon_authn_frozen`, and joining again takes it back under the same id. A new
+  id would lose them everything. A frozen account is in `ClosedAccounts`, and a
+  session of it is `addon.ErrNotSignedIn`: it must never be taken for a new
+  person and given an organization.
+- **Whatever ends a membership calls `ClosedChanged`**, or what runs in the
+  account goes on until the list is next read.
+- **The founder is the one membership whose id is its `user_id`.** Never take
+  the first to join, or an admin, for them.
+- **An invitation is a row of its own, never a member's with a mark.**
+  Authorization and an older server give rights by the member rows.
+- **Whatever changes how many are in, or goes by a role, begins with
+  `HoldOrganization`** and reads after it. Without it two take the last seat,
+  or somebody removed meanwhile still invites. Ask the server for accounts and
+  its license before the transaction: they come on another connection.
+- **A member's row is written only at their yes** (`Invitees`), never by a
+  sign-in or a list being read, and only for an address a provider verified. A
+  link's token is a secret that proves no address.
+- **A token stays out of addresses, logs and the sign-in's state**, which the
+  provider sees: in the link it is in the fragment, then in a body or in the
+  cookie of a yes. The database has its hash.
+- **A yes is for the sign-in it was said by**: its cookie is bound to that
+  one's state, or another in the same browser would join.
+- **Inviting answers the same whether the address has an account or not**, also
+  with the license full: anybody may invite to their own organization, and could
+  ask for any address. (With exactly one account free, signing up a second
+  person still tells: the server counts a kept place only without an account.)
+  An invitation made without room is `Unreserved`, or those
+  kept would lock each other out as they sign in.
+- **An answer by button passes `ownPage`**: it has no body, and a sibling host's
+  page sends the session's cookie too.
+- **Addresses are compared by `FoldEmail`**, never `strings.ToLower`, by which
+  two mailboxes can be one.
+- **A link of no use has one answer**, whatever the reason: anybody may ask.
+- **An admin's open invitations go with their role**, or they come back by one
+  made to another address of theirs.
+- **Who joins is counted after the membership is written** (`hasSeat`), in the
+  transaction that holds the organization: a refusal undoes all of it, and who
+  was in already is never refused. Invitations are not counted there: with more
+  of them than seats, nobody could join.
+- **The plan is read once, after the wait for the organization** (`PlanOf`): it
+  can end, or get fewer seats, while a yes waits. "Closed" is an answer of its
+  own there, as a closed plan has no number of seats and that is "no limit"
+  elsewhere: everybody invited could be in before one seat is paid for.
+- **The end of an invitation is looked at as it is used** (`UseInvitation`), in
+  the same transaction: it can pass while a yes waits.
+- **Who is invited is told one thing** (`ErrNotNow`), on the page and after
+  signing in: they are not in, and what was bought is not theirs to know.
+- **Who holds an organization waits 5 seconds at most for any row** on Postgres
+  (`HoldWait`), as everybody who joins or goes waits for them.
+- **Invitations end, and where no plan has seats their number is limited**: each
+  keeps an account of the license, and everybody has an organization to invite to.
+- **Whoever makes somebody another organization holds their Personal one**, so
+  does the deletion of their account: the cap of 10 and the list of what goes
+  with them would miss one otherwise.
+- **A founded organization of a deleted account is marked, never removed**, and
+  `Accounts.Get` still answers its account: the server empties only an account
+  it can read.
+- **Who has no organization of their own has a row in `addon_authn_guests`.**
+  With neither, it is made: at a sign-in, a request or a start, so that an
+  account from before and a write that failed get theirs. Whatever ends
+  somebody's own on purpose must store the row, or the next request makes it
+  again.
+- **The founder stays an admin**, or the next start stops (`CountPersonal`).
+- **A name that reads as AgentRQ or a disguised Personal is refused**, our own
+  team's too: its invitation would seem to be from us, or to the invited's own.
+- **Deleting the founder's account is refused in `AccountDeleting`, not
+  later**: the rows go with the organization, and others are still in it.
+- **A deleted organization keeps its row and its founder's membership**, or
+  the next start makes the person a new one. It is marked, not removed, and
+  whatever lists or joins organizations leaves marked ones out.
+- **The deletion holds the organization before it counts the people**, as a
+  join does: so none lands in a deleted one.
+- **The server allows one `ClosedAccounts`, and it is this add-on's.** Another
+  adds its own to it (`AlsoClose`), and its `Message` then stands for every
+  account on the list, the frozen ones too.
+- **Whoever deleted theirs is in no organization** (`HasNone`), which the
+  server asks before anything a closed account is told: the routes left open to
+  them are `NoAccount`'s, not `ClosedAccounts`'.
+- **The mark is the job**: every server empties what is marked, at its start
+  and every minute, and `EmptyAccount` asks for the mark again inside its
+  transaction.
+- **An account is emptied again until ten minutes after the deletion**
+  (`settle`): another server hears of the closing late, and what it writes
+  behind the only emptying would stay for good.
+- **Making one anew empties and removes the old one first** (`Forget`), and
+  stores the guest row in the same transaction: a marked row left behind empties
+  the new organization's account too. Not for a minute after the deletion
+  (`heard`), while a server that has not heard may still write to it.

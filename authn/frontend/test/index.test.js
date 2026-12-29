@@ -4,13 +4,18 @@
 
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { loginErrorMessage } from '../../../agentrq/frontend/src/utils/loginRedirect.js'
 import addOn from '../index.js'
+import { supervisorPart } from '../supervisor'
 
 describe('the sign-in add-on', () => {
   it('registers under the name the server knows it by', () => {
     expect(addOn.name).toBe('authn')
+  })
+
+  it('adds the supervisor workspace of an account in an organization to the shell', () => {
+    expect(addOn.shell).toBe(supervisorPart)
   })
 
   it('says what the block, its switch and each provider setting do', () => {
@@ -20,6 +25,7 @@ describe('the sign-in add-on', () => {
       'authn.google', 'authn.google.clientId', 'authn.google.clientSecret',
       'authn.github', 'authn.github.clientId', 'authn.github.clientSecret',
       'authn.oauth2Providers', ...Object.keys(fields).map((k) => `authn.oauth2Providers.${k}`),
+      'authn.invitePeople',
     ])
   })
 
@@ -31,7 +37,7 @@ describe('the sign-in add-on', () => {
 
   it('is called by its name on the config page, its providers in the order of the login page', () => {
     expect(addOn.adminConfig.titles).toEqual({ authn: 'Sign-in' })
-    expect(addOn.adminConfig.order).toEqual({ authn: ['google', 'github', 'oauth2Providers'] })
+    expect(addOn.adminConfig.order).toEqual({ authn: ['google', 'github', 'oauth2Providers', 'invitePeople'] })
   })
 
   it('edits the other providers as a list, their secret hidden', () => {
@@ -67,5 +73,32 @@ describe('the sign-in add-on', () => {
   it.each(['signInExpired', 'signInFailed', 'licenseUserLimit', 'googleEmailUnverified', 'githubEmailUnverified', 'oauth2EmailUnverified'])('sends %s, which the login page explains', (code) => {
     expect(readFileSync(resolve(__dirname, '../../internal/handler/handler.go'), 'utf-8')).toContain(code.replace(/^(google|github|oauth2)/, ''))
     expect(loginErrorMessage(code)).not.toBe('')
+  })
+})
+
+describe('the accounts in the profile menu', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  const listed = async (accounts, canCreate, invitations = []) => {
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      const body = url.endsWith('/organizations') ? { accounts, canCreate } : { invitations }
+      return { ok: true, status: 200, headers: new Headers(), json: async () => body }
+    }))
+    return (await addOn.accounts()).map((a) => [a.name, a.to])
+  }
+  const fay = { accountId: '7', name: 'Fay', role: 'member' }
+  const own = { accountId: '8', name: 'Personal', role: 'admin' }
+
+  it('offers to create an organization to who may, below the organizations and invitations', async () => {
+    expect(await listed([own, fay], true, [{ id: '30', organizationName: 'Engine Works' }])).toEqual([
+      ['Personal', undefined], ['Fay', undefined], ['Engine Works', '/organization-invitation?list=1'], ['Create organization', '/new-organization'],
+    ])
+    const page = addOn.pages.find((p) => p.path === '/new-organization')
+    expect(page.meta.public).toBe(true)
+    expect((await page.component()).default).toBeTruthy()
+  })
+
+  it('does not to who may not', async () => {
+    expect(await listed([own, fay], false)).toEqual([['Personal', undefined], ['Fay', undefined]])
   })
 })

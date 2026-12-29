@@ -37,10 +37,10 @@
                 <li v-for="m in members" :key="m.userId" data-test="member-row" class="py-2.5 flex items-center gap-3">
                   <OwnerAvatar :owner="m" size="md" />
                   <div class="flex-1 min-w-0">
-                    <p class="text-sm font-bold text-gray-900 dark:text-zinc-100 truncate">{{ m.name || m.email }}<span v-if="isMe(m)" class="ml-1 text-[11px] font-medium text-gray-400">(you)</span></p>
+                    <p class="text-sm font-bold text-gray-900 dark:text-zinc-100 truncate">{{ m.name || m.email }}<span v-if="m.you" class="ml-1 text-[11px] font-medium text-gray-400">(you)</span></p>
                     <p v-if="m.name" class="text-[11px] text-gray-500 dark:text-zinc-400 truncate">{{ m.email }}</p>
                   </div>
-                  <button v-if="!isMe(m)" type="button" data-test="member-remove" @click="removing = m" :disabled="busy || stale"
+                  <button v-if="!m.you" type="button" data-test="member-remove" @click="removing = m" :disabled="busy || stale"
                           class="text-[10px] font-bold uppercase tracking-widest text-red-600 dark:text-red-400 hover:underline disabled:opacity-40">Remove</button>
                 </li>
               </ul>
@@ -154,7 +154,6 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import { DANGER_BUTTON, FIELD, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
-import { fetchUser } from '../../../agentrq/frontend/src/api';
 import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait';
 import { createTeamInvitation, deleteTeam, fetchTeamActivities, leaveTeam as apiLeaveTeam, listTeamInvitations, listTeamMembers, removeTeamMember, revokeTeamInvitation } from '../api';
 import { rememberTeam, useTeamStore } from '../teamStore';
@@ -200,7 +199,6 @@ const navTabs = computed(() => [
 ]);
 const version = () => store.getTeam(teamId.value)?.version;
 
-const me = ref(null);
 const members = ref([]);
 const invitations = ref([]);
 const activities = ref(null);
@@ -220,8 +218,6 @@ const inviting = ref(false);
 const inviteErr = ref('');
 const inviteLink = ref({ link: '', email: '', emailSent: false });
 const emailRef = ref(null);
-
-const isMe = (m) => String(m.userId) === String(me.value?.id);
 
 const select = (id) => router.replace(teamSettings(teamId.value, id));
 
@@ -245,10 +241,7 @@ async function load() {
   stale.value = true;
   unread.value = false;
   try {
-    const [m, i] = await read(async () => {
-      me.value ??= await fetchUser();
-      return Promise.all([listTeamMembers(id), listTeamInvitations(id)]);
-    });
+    const [m, i] = await read(() => Promise.all([listTeamMembers(id), listTeamInvitations(id)]));
     members.value = m?.members || [];
     invitations.value = i?.invitations || [];
     store.setVersion(id, i?.version ?? m?.version);

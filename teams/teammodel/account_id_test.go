@@ -55,6 +55,8 @@ func TestEveryAccountColumnMoves(t *testing.T) {
 			"addon_teams_invitations.team_id":                       "a team",
 			"addon_teams_invitations.email":                         "an address",
 			"addon_teams_invitations.token_hash":                    "a hash",
+			"addon_teams_invitation_emails.email_hash":              "a hash",
+			"addon_teams_invitation_emails.sends":                   "a count",
 			"addon_teams_workspace_shares.id":                       "its own id",
 			"addon_teams_workspace_shares.team_id":                  "a team",
 			"addon_teams_workspace_shares.workspace_id":             "a workspace",

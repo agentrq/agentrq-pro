@@ -35,16 +35,25 @@ type (
 		RollbackToSavepoint(ctx context.Context) error
 		ReleaseSavepoint(ctx context.Context) error
 
-		// GetMembership is whether the person is in the organization of the
-		// relation that counts for the object; ErrNotFound for no such
-		// relation.
-		GetMembership(ctx context.Context, userID int64, t model.ObjectType, id int64) (bool, error)
-		// CountOwned is how many objects of type t with that id are the
-		// person's, or are of an owner whose Personal organization they are in.
-		CountOwned(ctx context.Context, userID int64, t model.ObjectType, id int64) (int64, error)
+		// IsAdmin is whether userID is an admin of the organization.
+		IsAdmin(ctx context.Context, userID, organizationID int64) (bool, error)
+
+		// GetMembership is whether the object, in the organization of the
+		// relation that counts for it, is of accountID, an account of the
+		// person's; ErrNotFound for no such relation.
+		GetMembership(ctx context.Context, userID, accountID int64, t model.ObjectType, id int64) (bool, error)
+		// CountOwned is how many objects of type t with that id are of
+		// accountID, an account of the person's.
+		CountOwned(ctx context.Context, userID, accountID int64, t model.ObjectType, id int64) (int64, error)
 		// GetOwner is who the object is of; ErrNotFound for one that is not
 		// there, or is nobody's.
 		GetOwner(ctx context.Context, t model.ObjectType, id int64) (int64, error)
+		// CountNobodys is how many objects of type t with that id are
+		// nobody's, as a built-in hook is.
+		CountNobodys(ctx context.Context, t model.ObjectType, id int64) (int64, error)
+		// CountSessions is how many sessions that name the workspace are of
+		// accountID, an account of the person's.
+		CountSessions(ctx context.Context, userID, accountID, workspaceID int64) (int64, error)
 		// CountObjects are the objects of type t whose owner has a Personal
 		// organization, and those of them with a relation that counts.
 		CountObjects(ctx context.Context, t model.ObjectType) (model.Counts, error)
@@ -140,38 +149,52 @@ func table(t model.ObjectType) (string, error) {
 	return "", fmt.Errorf("%w: %d", ErrObjectType, t)
 }
 
-func (r *repository) GetMembership(ctx context.Context, userID int64, t model.ObjectType, id int64) (bool, error) {
+// IsAdmin is whether userID is an admin of the organization.
+func (r *repository) IsAdmin(ctx context.Context, userID, organizationID int64) (bool, error) {
+	db := r.conn(ctx)
+	var n int64
+	err := db.Table("(?) AS a", authn.Admins(db)).Where("a.organization_id = ? AND a.user_id = ?", organizationID, userID).Count(&n).Error
+	return n > 0, err
+}
+
+// GetMembership is whether the object is userID's on accountID: of that
+// account, which is theirs, in the organization its relation names. ErrNotFound when it has no relation
+// that counts.
+func (r *repository) GetMembership(ctx context.Context, userID, accountID int64, t model.ObjectType, id int64) (bool, error) {
 	name, err := table(t)
 	if err != nil {
 		return false, err
 	}
 	db := r.conn(ctx)
-	var member []bool
+	var theirs []bool
 	err = db.Table("addon_authz_relations AS r").
 		Joins("JOIN "+name+" AS o ON o.id = r.object_id").
-		Joins("JOIN (?) AS own ON own.organization_id = r.organization_id AND own.user_id = o.user_id", authn.Memberships(db)).
-		Joins("LEFT JOIN (?) AS m ON m.organization_id = r.organization_id AND m.user_id = ?", authn.Memberships(db), userID).
-		Where("r.object_type = ? AND r.object_id = ?", t, id).Pluck("m.id IS NOT NULL", &member).Error
+		Joins("JOIN (?) AS own ON own.organization_id = r.organization_id AND own.id = o.user_id", authn.Memberships(db)).
+		Where("r.object_type = ? AND r.object_id = ?", t, id).Select("own.user_id = ? AND o.user_id = ?", userID, accountID).Scan(&theirs).Error
 	if err != nil {
 		return false, err
 	}
-	if len(member) == 0 {
+	if len(theirs) == 0 {
 		return false, ErrNotFound
 	}
-	return member[0], nil
+	return theirs[0], nil
 }
 
-func (r *repository) CountOwned(ctx context.Context, userID int64, t model.ObjectType, id int64) (n int64, err error) {
+func (r *repository) CountOwned(ctx context.Context, userID, accountID int64, t model.ObjectType, id int64) (n int64, err error) {
 	name, err := table(t)
 	if err != nil {
 		return 0, err
 	}
-	db := r.conn(ctx)
-	err = db.Table(name+" AS o").
-		Joins("LEFT JOIN (?) AS own ON own.id = o.user_id", authn.Memberships(db)).
-		Joins("LEFT JOIN (?) AS m ON m.organization_id = own.organization_id AND m.user_id = ?", authn.Memberships(db), userID).
-		Where("o.id = ? AND (o.user_id = ? OR m.id IS NOT NULL)", id, userID).Count(&n).Error
+	err = theirs(r.conn(ctx), name, userID, accountID).Where("o.id = ?", id).Count(&n).Error
 	return n, err
+}
+
+// theirs are the rows of table as o that are of accountID, when that is an
+// account of the person's: their own, or one they have in an organization.
+func theirs(db *gorm.DB, table string, userID, accountID int64) *gorm.DB {
+	return db.Table(table+" AS o").
+		Joins("LEFT JOIN (?) AS own ON own.id = o.user_id", authn.Memberships(db)).
+		Where("o.user_id = ? AND (o.user_id = ? OR own.user_id = ?)", accountID, userID, userID)
 }
 
 func (r *repository) GetOwner(ctx context.Context, t model.ObjectType, id int64) (int64, error) {
@@ -189,6 +212,21 @@ func (r *repository) GetOwner(ctx context.Context, t model.ObjectType, id int64)
 	return owner[0], nil
 }
 
+func (r *repository) CountNobodys(ctx context.Context, t model.ObjectType, id int64) (n int64, err error) {
+	name, err := table(t)
+	if err != nil {
+		return 0, err
+	}
+	err = r.conn(ctx).Table(name).Where("id = ? AND user_id = 0", id).Count(&n).Error
+	return n, err
+}
+
+func (r *repository) CountSessions(ctx context.Context, userID, accountID, workspaceID int64) (n int64, err error) {
+	db := r.conn(ctx)
+	err = theirs(db, "sessions", userID, accountID).Where("o.workspace_id = ?", workspaceID).Count(&n).Error
+	return n, err
+}
+
 // CountObjects is one statement, which sees one moment: what is made meanwhile
 // is in both of its counts, or in none.
 func (r *repository) CountObjects(ctx context.Context, t model.ObjectType) (n model.Counts, err error) {
@@ -199,7 +237,7 @@ func (r *repository) CountObjects(ctx context.Context, t model.ObjectType) (n mo
 	db := r.conn(ctx)
 	err = db.Table(name+" AS o").Joins("JOIN (?) AS m ON m.id = o.user_id", authn.Memberships(db)).
 		Joins("LEFT JOIN addon_authz_relations AS r ON r.object_type = ? AND r.object_id = o.id", t).
-		Joins("LEFT JOIN (?) AS own ON own.organization_id = r.organization_id AND own.user_id = o.user_id", authn.Memberships(db)).
+		Joins("LEFT JOIN (?) AS own ON own.organization_id = r.organization_id AND own.id = o.user_id", authn.Memberships(db)).
 		Select("COUNT(*) AS objects, COUNT(own.id) AS related").Scan(&n).Error
 	return n, err
 }
@@ -261,7 +299,7 @@ func (r *repository) deleteStray(ctx context.Context, t model.ObjectType, where 
 	}
 	db := r.conn(ctx)
 	and, args := where(name)
-	res := db.Where("object_type = ? AND NOT EXISTS (SELECT 1 FROM "+name+` AS o JOIN (?) AS own ON own.user_id = o.user_id
+	res := db.Where("object_type = ? AND NOT EXISTS (SELECT 1 FROM "+name+` AS o JOIN (?) AS own ON own.id = o.user_id
 WHERE o.id = addon_authz_relations.object_id AND own.organization_id = addon_authz_relations.organization_id)`, t, authn.Memberships(db)).
 		Where(and, args...).Delete(&model.Relation{})
 	return res.RowsAffected, res.Error

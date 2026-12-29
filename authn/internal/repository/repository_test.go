@@ -22,7 +22,9 @@ import (
 
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
 	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
+	"github.com/agentrq/agentrq-pro/internal/frozen"
 	"github.com/agentrq/agentrq-pro/internal/people/peopletest"
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 const errDown err = "database unavailable"
@@ -81,7 +83,7 @@ func TestMain(m *testing.M) {
 			db, err := columnstest.Open(d, &gorm.Config{Logger: logger.Discard})
 			check(err)
 			check(peopletest.Migrate(db))
-			check(db.AutoMigrate(&model.Account{}, &model.Organization{}, &model.Member{}))
+			check(db.AutoMigrate(&model.Account{}, &model.Organization{}, &model.Member{}, &model.Frozen{}, &model.Invitation{}, &model.InvitationEmails{}, &model.Guest{}))
 			conns, err := db.DB()
 			check(err)
 			check(conns.Close())
@@ -202,6 +204,7 @@ func (s *store) fail(op string, nth int) (stop func()) {
 		"row":    func() error { return c.Row().Before("gorm:row").Register(name, f) },
 		"update": func() error { return c.Update().Before("gorm:update").Register(name, f) },
 		"delete": func() error { return c.Delete().Before("gorm:delete").Register(name, f) },
+		"raw":    func() error { return c.Raw().Before("gorm:raw").Register(name, f) },
 	}[op]())
 	return func() { on = false }
 }
@@ -274,6 +277,152 @@ func TestOrganization(t *testing.T) {
 	})
 }
 
+// A person works on the accounts of their own memberships and nobody else's,
+// as the database has them now, on every instance at once. A read that failed
+// is no answer.
+func TestWhereAPersonWorks(t *testing.T) {
+	onEach(t, func(t *testing.T, s *store) {
+		p, q, r := personal(7), personal(8), personal(9)
+		p.Organization.Name = "Acme"
+		for _, o := range []model.Personal{r, q, p} {
+			s.must(s.db.Create(&o.Member).Error)
+			s.must(s.db.Create(&o.Organization).Error)
+		}
+		// 8 joined 9's before they had their own, and 7's after.
+		for id, m := range map[int64]model.Member{
+			3: {CreatedAt: at.Add(time.Hour), OrganizationID: p.Organization.ID, Role: model.RoleMember},
+			4: {CreatedAt: at.Add(-time.Hour), OrganizationID: r.Organization.ID, Role: model.RoleAdmin},
+		} {
+			m.ID, m.UserID = id, 8
+			s.must(s.db.Create(&m).Error)
+		}
+		other := s.again()
+		may := func(user, account int64, want bool) {
+			t.Helper()
+			for _, on := range []*store{s, other} {
+				if got, err := on.HasMember(ctx, user, account); got != want || err != nil {
+					t.Errorf("%d works on %d: %v, %v", user, account, got, err)
+				}
+			}
+		}
+		may(7, 7, true)
+		may(8, 8, true)
+		may(8, 3, true)
+		may(8, 4, true)
+		may(8, 7, false) // the founder's account is the founder's alone
+		may(8, 9, false)
+		may(7, 8, false)
+		may(7, 3, false) // and a member's is the member's
+		may(8, 5, false) // no such account
+		may(5, 7, false)
+		joined, err := s.ListJoined(ctx, 8)
+		want := []model.Joined{
+			{AccountID: 8, OwnerID: 8, Name: "Personal", Role: model.RoleAdmin},
+			{AccountID: 4, OwnerID: 9, Name: "Personal", Role: model.RoleAdmin},
+			{AccountID: 3, OwnerID: 7, Name: "Acme", Role: model.RoleMember},
+		}
+		if err != nil || !slices.Equal(joined, want) {
+			t.Errorf("8 works on %+v, %v, want %+v", joined, err, want)
+		}
+		if joined, err := s.ListJoined(ctx, 5); err != nil || len(joined) != 0 {
+			t.Errorf("nobody works on %+v, %v", joined, err)
+		}
+		s.must(s.db.Exec("DELETE FROM addon_authn_members WHERE id = 3").Error)
+		may(8, 3, false)
+		may(8, 4, true)
+		s.fail("query", 1)
+		s.fail("row", 1)
+		if got, err := s.HasMember(ctx, 8, 4); got || !errors.Is(err, errDown) {
+			t.Errorf("not read: %v, %v", got, err)
+		}
+		if got, err := s.ListJoined(ctx, 8); len(got) != 0 || !errors.Is(err, errDown) {
+			t.Errorf("not read: %v, %v", got, err)
+		}
+	})
+}
+
+// Who is out leaves their account behind, one in each organization, until they
+// are in again.
+func TestFrozen(t *testing.T) {
+	onEach(t, func(t *testing.T, s *store) {
+		s.must(s.db.Create(&[]model.Member{
+			{ID: 7, OrganizationID: 70, UserID: 7, Role: model.RoleAdmin},
+			{ID: 90, OrganizationID: 70, UserID: 8, Role: model.RoleMember},
+			{ID: 91, OrganizationID: 80, UserID: 8, Role: model.RoleMember},
+		}).Error)
+		frozen := func(organization, user, want int64) {
+			t.Helper()
+			got, err := s.GetFrozen(ctx, organization, user)
+			if got != want || (want == 0) != errors.Is(err, ErrNotFound) || want != 0 && err != nil {
+				t.Errorf("%d left %d in %d, %v, want %d", user, got, organization, err, want)
+			}
+		}
+		listed := func(want ...int64) {
+			t.Helper()
+			if ids, err := s.ListFrozen(ctx); err != nil || !slices.Equal(ids, want) {
+				t.Errorf("frozen are %v, %v, want %v", ids, err, want)
+			}
+		}
+		listed()
+		frozen(70, 8, 0)
+		s.must(s.SaveFrozen(ctx, model.Frozen{ID: 92, CreatedAt: at, OrganizationID: 60, UserID: 8}))
+		s.must(s.FreezeMemberships(ctx, 8))
+		listed(90, 91, 92)
+		frozen(70, 8, 90)
+		frozen(80, 8, 91)
+		frozen(70, 7, 0)
+		s.must(s.DeleteFrozen(ctx, 90))
+		listed(91, 92)
+		frozen(70, 8, 0)
+
+		stop := s.fail("create", 1)
+		if err := s.FreezeMemberships(ctx, 8); !errors.Is(err, errDown) {
+			t.Errorf("not frozen: %v", err)
+		}
+		stop()
+
+		s.fail("query", 1)
+		s.fail("create", 1)
+		s.fail("delete", 1)
+		for name, step := range map[string]func() error{
+			"one not read": func() error { _, err := s.GetFrozen(ctx, 70, 8); return err },
+			"not listed":   func() error { _, err := s.ListFrozen(ctx); return err },
+			"none read":    func() error { return s.FreezeMemberships(ctx, 8) },
+			"not saved":    func() error { return s.SaveFrozen(ctx, model.Frozen{ID: 93}) },
+			"not let go":   func() error { return s.DeleteFrozen(ctx, 91) },
+		} {
+			if err := step(); !errors.Is(err, errDown) {
+				t.Errorf("%s: %v", name, err)
+			}
+		}
+	})
+}
+
+// Who listens is told of each frozen account that is not its person's own,
+// and a refusal fails the freezing.
+func TestAFrozenAccountIsToldOf(t *testing.T) {
+	onEach(t, func(t *testing.T, s *store) {
+		var told []int64
+		var answer error
+		frozen.On(func(_ *gorm.DB, id int64) error {
+			told = append(told, id)
+			return answer
+		})
+		defer frozen.On(nil)
+		s.must(s.SaveFrozen(ctx, model.Frozen{ID: 92, CreatedAt: at, OrganizationID: 60, UserID: 8}))
+		s.must(s.SaveFrozen(ctx, model.Frozen{ID: 7, CreatedAt: at, OrganizationID: 70, UserID: 7}))
+		s.must(s.db.Create(&model.Member{ID: 93, CreatedAt: at, OrganizationID: 80, UserID: 8, Role: model.RoleMember}).Error)
+		s.must(s.FreezeMemberships(ctx, 8))
+		if !slices.Equal(told, []int64{92, 93}) {
+			t.Errorf("told of %v", told)
+		}
+		answer = errDown
+		if err := s.SaveFrozen(ctx, model.Frozen{ID: 94, CreatedAt: at, OrganizationID: 90, UserID: 8}); !errors.Is(err, errDown) {
+			t.Errorf("a refusal: %v", err)
+		}
+	})
+}
+
 // What another add-on reads the organizations by.
 func TestMembershipsAndOrganizations(t *testing.T) {
 	onEach(t, func(t *testing.T, s *store) {
@@ -289,6 +438,70 @@ func TestMembershipsAndOrganizations(t *testing.T) {
 		s.must(Organizations(s.db).Scan(&ids).Error)
 		if len(ids) != 1 || ids[0] != p.Organization.ID {
 			t.Errorf("the organizations are %v", ids)
+		}
+		var named model.Organization
+		s.must(OrganizationNames(s.db).Scan(&named).Error)
+		if named.ID != p.Organization.ID || named.Name != p.Organization.Name || named.Name == "" {
+			t.Errorf("it is called %+v", named)
+		}
+		s.must(s.db.Create(&model.Member{ID: 9, OrganizationID: p.Organization.ID, UserID: 8, Role: model.RoleMember}).Error)
+		var admins []model.Member
+		s.must(Admins(s.db).Scan(&admins).Error)
+		if len(admins) != 1 || admins[0] != (model.Member{OrganizationID: p.Organization.ID, UserID: 7}) {
+			t.Errorf("the admins are %+v", admins)
+		}
+	})
+}
+
+// An organization has the accounts of its members and the frozen ones, and
+// each account is one person's in one organization.
+func TestOrganizationAccounts(t *testing.T) {
+	onEach(t, func(t *testing.T, s *store) {
+		s.must(s.db.Create(&[]model.Member{
+			{ID: 7, OrganizationID: 70, UserID: 7, Role: model.RoleAdmin},
+			{ID: 90, OrganizationID: 70, UserID: 8, Role: model.RoleMember},
+			{ID: 8, OrganizationID: 80, UserID: 8, Role: model.RoleAdmin},
+		}).Error)
+		s.must(s.db.Create(&[]model.Frozen{{ID: 91, OrganizationID: 70, UserID: 9}, {ID: 92, OrganizationID: 80, UserID: 7}}).Error)
+		for of, want := range map[int64][]int64{70: {7, 90, 91}, 80: {8, 92}, 1: nil} {
+			var ids []int64
+			s.must(OrganizationAccounts(s.db, of).Scan(&ids).Error)
+			slices.Sort(ids)
+			if !slices.Equal(ids, want) {
+				t.Errorf("organization %d has the accounts %v", of, ids)
+			}
+		}
+		// Of several, and as a part of another statement.
+		var ids []int64
+		s.must(s.db.Model(&model.Member{}).Where("id IN (?)", OrganizationAccounts(s.db, s.db.Model(&model.Member{}).Select("organization_id").Where("id = ?", 8))).Pluck("id", &ids).Error)
+		if !slices.Equal(ids, []int64{8}) {
+			t.Errorf("of the organization of account 8 the members are %v", ids)
+		}
+		for account, want := range map[int64][2]int64{7: {7, 70}, 90: {8, 70}, 91: {9, 70}, 92: {7, 80}} {
+			if person, org, err := AccountOf(s.db, account); err != nil || person != want[0] || org != want[1] {
+				t.Errorf("account %d is of %d in %d, %v", account, person, org, err)
+			}
+		}
+		if _, _, err := AccountOf(s.db, 9); !errors.Is(err, ErrNotFound) {
+			t.Errorf("a person with no account of that id: %v", err)
+		}
+		// A person's new id reaches both.
+		s.must(s.SaveMemberUser(ctx, 7, 70))
+		for _, account := range []int64{7, 92} {
+			if person, _, err := AccountOf(s.db, account); err != nil || person != 70 {
+				t.Errorf("after the move, account %d is of %d, %v", account, person, err)
+			}
+		}
+		for nth, what := range map[int]string{2: "frozen accounts", 1: "memberships"} {
+			stop := s.fail("update", nth)
+			if err := s.SaveMemberUser(ctx, 8, 9); !errors.Is(err, errDown) {
+				t.Errorf("%s not moved: %v", what, err)
+			}
+			stop()
+		}
+		s.fail("row", 1)
+		if _, _, err := AccountOf(s.db, 7); !errors.Is(err, errDown) {
+			t.Errorf("not read: %v", err)
 		}
 	})
 }
@@ -309,6 +522,64 @@ func TestHoldPersonal(t *testing.T) {
 		s.must(s.db.Take(&after).Error)
 		if after != before {
 			t.Errorf("holding made %+v of %+v", after, before)
+		}
+	})
+}
+
+// Another add-on's step runs in the transaction that makes an organization, and
+// its error undoes it.
+func TestTellNew(t *testing.T) {
+	t.Cleanup(func() { OnNewOrganization(nil) })
+	onEach(t, func(t *testing.T, s *store) {
+		OnNewOrganization(nil)
+		p := personal(7)
+		create := func() error {
+			return s.Transaction(ctx, func(r Repository) error {
+				if err := r.CreateOrganization(ctx, p.Organization); err != nil {
+					return err
+				}
+				return r.TellNew(ctx, p.Organization.ID)
+			})
+		}
+		there := func() (n int64) { s.must(Organizations(s.db).Count(&n).Error); return n }
+		OnNewOrganization(func(*gorm.DB, int64) error { return errDown })
+		if err := create(); !errors.Is(err, errDown) || there() != 0 {
+			t.Errorf("refused: %v, %d there", err, there())
+		}
+		// What is to follow the commit follows it, and nothing follows none.
+		after := 0
+		follow := func(refuse error) {
+			OnNewOrganization(func(tx *gorm.DB, _ int64) error {
+				addon.AfterCommit(tx, func(context.Context) {
+					if after++; there() != 1 {
+						t.Error("before the organization is there")
+					}
+				})
+				return refuse
+			})
+		}
+		follow(errDown)
+		if err := create(); !errors.Is(err, errDown) || after != 0 {
+			t.Errorf("refused: %v, and followed %d times", err, after)
+		}
+		follow(nil)
+		if err := create(); err != nil || after != 1 {
+			t.Errorf("made: %v, and followed %d times", err, after)
+		}
+		s.must(s.db.Exec("DELETE FROM addon_authn_organizations").Error)
+		OnNewOrganization(func(tx *gorm.DB, id int64) error {
+			var n int64
+			if err := Organizations(tx).Where("id = ?", id).Count(&n).Error; err != nil || n != 1 || id != p.Organization.ID {
+				t.Errorf("told of %d before it is there: %v", id, err)
+			}
+			return nil
+		})
+		if err := create(); err != nil || there() != 1 {
+			t.Errorf("made: %v, %d there", err, there())
+		}
+		OnNewOrganization(nil)
+		if err := s.TellNew(ctx, 1); err != nil {
+			t.Errorf("nobody to tell: %v", err)
 		}
 	})
 }

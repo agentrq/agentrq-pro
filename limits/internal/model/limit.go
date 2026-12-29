@@ -24,8 +24,7 @@ type Limit struct {
 	ID        int64     `gorm:"primaryKey;autoIncrement:false"`
 	CreatedAt time.Time `gorm:"not null"`
 	UpdatedAt time.Time `gorm:"not null"`
-	// Plan is SystemDefault, or the plan the limit is of. This release reads
-	// and writes the system's alone, and leaves any other as it is.
+	// Plan is SystemDefault, or the plan the limit is of.
 	Plan int16 `gorm:"not null;uniqueIndex:uk_addon_limits_limits_plan_kind,priority:1"`
 	// Kind is the key of a limit.Kind.
 	Kind string `gorm:"type:varchar(32);not null;uniqueIndex:uk_addon_limits_limits_plan_kind,priority:2"`
@@ -56,6 +55,10 @@ type Job struct {
 
 // TableName is the jobs' table.
 func (Job) TableName() string { return "addon_limits_jobs" }
+
+// Membership is what is read of who is in an organization: the account, whose
+// id is the membership's.
+type Membership struct{ ID, OrganizationID int64 }
 
 // Session is what is read of the server's sessions, an agent's on a machine.
 type Session struct {

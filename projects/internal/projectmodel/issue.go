@@ -39,10 +39,11 @@ func (s IssueStatus) String() string {
 }
 
 // IssueStatusOfTask is the status an issue takes from its current task's;
-// unknown for one an issue never follows (cron).
+// unknown for one an issue never follows (cron). One paused as somebody left
+// is still to be begun.
 func IssueStatusOfTask(status string) IssueStatus {
 	switch status {
-	case "notstarted":
+	case "notstarted", "paused":
 		return IssueStatusNotStarted
 	case "ongoing":
 		return IssueStatusOngoing
@@ -57,8 +58,9 @@ func IssueStatusOfTask(status string) IssueStatus {
 }
 
 // OpenTaskStatuses are the statuses of a task still being worked on: an
-// issue has at most one task in them.
-var OpenTaskStatuses = []string{"notstarted", "ongoing", "blocked"}
+// issue has at most one task in them. A paused schedule has one of them too:
+// the repository reads that as the cron it is.
+var OpenTaskStatuses = []string{"notstarted", "paused", "ongoing", "blocked"}
 
 // OpenTaskStatus is whether a task in status is still being worked on.
 func OpenTaskStatus(status string) bool {

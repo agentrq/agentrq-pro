@@ -607,7 +607,7 @@ func TestAnOrganizationWithNoPlaceLeftCreatesAndJoinsNoTeam(t *testing.T) {
 			"joining from the inbox": errOf(f.c.AcceptInvitationByID(f.ctx, dave, rs.Invitation.ID)),
 		} {
 			te, ok := err.(*teamentity.TeamError)
-			if !ok || te.Kind != teamentity.TeamForbidden || te.Reason != teamentity.OrganizationLimitReason || !strings.HasPrefix(te.Message, "Your organization has reached its limit of teams (1).") {
+			if !ok || te.Kind != teamentity.TeamForbidden || te.Reason != teamentity.OrganizationLimitReason || !strings.HasPrefix(te.Message, "You have reached your limit of teams (1).") {
 				t.Errorf("%s: %#v", what, err)
 			}
 		}

@@ -57,7 +57,7 @@
       </template>
 
       <template v-else-if="state === 'organizationLimit'">
-        <h1 class="text-xl font-black text-gray-900 dark:text-white leading-tight">Your organization has no place for one more team</h1>
+        <h1 class="text-xl font-black text-gray-900 dark:text-white leading-tight">You have no place for one more team</h1>
         <p data-test="accept-organization-limit" class="text-sm text-gray-500 dark:text-zinc-400">{{ err.message }} You can accept the invitation once there is a place.</p>
         <button type="button" data-test="accept-again" @click="load" class="block text-[11px] font-black uppercase tracking-widest text-gray-700 dark:text-zinc-200 underline">Try again</button>
         <router-link to="/" class="inline-flex text-[11px] font-black uppercase tracking-widest text-gray-700 dark:text-zinc-200 underline">Go to AgentRQ</router-link>

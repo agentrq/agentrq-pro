@@ -6,6 +6,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -51,8 +52,9 @@ var Telemetry = []addon.TelemetryAction{{Name: ActionRelate}}
 type (
 	// Controller decides what a signed-in person may do.
 	Controller interface {
-		// Check is whether the person is in the organization the object
-		// belongs to; true when the request names none.
+		// Check is whether the object, in its organization, is the person's;
+		// true when the request names none. On a route of the organization's
+		// administration it is whether the person is its admin.
 		Check(ctx context.Context, r entity.Request) (bool, error)
 		// CatchUp gives every object without an organization its owner's. The
 		// first start that cannot must not go on. A later one does, as Check
@@ -95,6 +97,11 @@ var relateFor = 3 * time.Second
 func New(p Params) Controller { return &controller{Params: p} }
 
 func (c *controller) Check(ctx context.Context, r entity.Request) (bool, error) {
+	// With no organization there is nobody's to administer: the route's own
+	// add-on answers.
+	if AdminOnly(r.Scope) && r.OrganizationID != 0 {
+		return c.Repository.IsAdmin(ctx, r.UserID, r.OrganizationID)
+	}
 	if r.ObjectType == "" {
 		return true, nil
 	}
@@ -102,7 +109,10 @@ func (c *controller) Check(ctx context.Context, r entity.Request) (bool, error) 
 	if stored == 0 {
 		return false, fmt.Errorf("%w: %q", repository.ErrObjectType, r.ObjectType)
 	}
-	member, err := c.Repository.GetMembership(ctx, r.UserID, stored, r.ObjectID)
+	// A person has an account in each organization they are in: only what is
+	// of the one worked on is to be had there.
+	account := cmp.Or(r.AccountID, r.UserID)
+	member, err := c.Repository.GetMembership(ctx, r.UserID, account, stored, r.ObjectID)
 	if !errors.Is(err, repository.ErrNotFound) {
 		return member, err
 	}
@@ -110,12 +120,22 @@ func (c *controller) Check(ctx context.Context, r entity.Request) (bool, error) 
 	// whose first workspace comes before the person's organization.
 	o := object{r.ObjectType, r.ObjectID}
 	if at, ok := c.tried.Load(o); !ok || c.Now().Sub(at.(time.Time)) >= retryAfter {
-		if there := c.relate(ctx, r); !there {
-			return true, nil // the server answers for what is not there
+		if owned := c.relate(ctx, r); !owned {
+			// What is not there is refused as another's is, so no answer
+			// tells the two apart: not every route looks before it reads a
+			// request. What is nobody's is everybody's to ask about.
+			n, err := c.Repository.CountNobodys(ctx, stored, r.ObjectID)
+			if n > 0 || err != nil || r.ObjectType != entity.ObjectWorkspace {
+				return n > 0, err
+			}
+			// A session outlives its workspace, and is asked about by it: its
+			// owner goes on to see and stop it.
+			n, err = c.Repository.CountSessions(ctx, r.UserID, account, r.ObjectID)
+			return n > 0, err
 		}
 	}
 	// Not by the relation, which may not have been written.
-	owned, err := c.Repository.CountOwned(ctx, r.UserID, stored, r.ObjectID)
+	owned, err := c.Repository.CountOwned(ctx, r.UserID, account, stored, r.ObjectID)
 	return owned > 0, err
 }
 
@@ -133,7 +153,7 @@ func (c *controller) relate(ctx context.Context, r entity.Request) bool {
 	}
 	if err != nil {
 		zlog.Error().Err(err).Str("object_type", string(r.ObjectType)).Str("object_id", monoflake.ID(r.ObjectID).String()).
-			Msg("[authz] an object of this one's owner has no organization and could not be given its owner's: only its owner's organization can open it")
+			Msg("[authz] an object of this one's owner has no organization and could not be given its owner's: only its owner can open it")
 	}
 	if created > 0 {
 		zlog.Info().Str("object_type", string(r.ObjectType)).Str("object_id", monoflake.ID(r.ObjectID).String()).Int64("created", created).
@@ -156,7 +176,7 @@ func (c *controller) CatchUp(ctx context.Context) error {
 	}
 	if err != nil {
 		zlog.Error().Err(err).Int64("objects", n.Objects).Int64("relations", n.Related).Int64("created", n.Created).Int64("deleted", n.Deleted).
-			Msg("[authz] not every object could be given its organization: the server goes on, and only its owner's organization can open such an object; " + advice)
+			Msg("[authz] not every object could be given its organization: the server goes on, and only its owner can open such an object; " + advice)
 		return nil
 	}
 	zlog.Info().Int64("objects", n.Objects).Int64("relations", n.Related).Int64("created", n.Created).Int64("deleted", n.Deleted).

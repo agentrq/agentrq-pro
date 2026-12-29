@@ -106,6 +106,8 @@ type TeamMember struct {
 	Email    string    `json:"email"`
 	Picture  string    `json:"picture"`
 	JoinedAt time.Time `json:"joinedAt"`
+	// You marks the caller's own row.
+	You bool `json:"you,omitempty"`
 }
 
 // ListTeamMembersResponse is a team's members, at the team's version.

@@ -8,10 +8,17 @@
   tests of what the add-on does with a database are at the top folder.
 - **`addon_authz_relations` names organizations, never accounts**, so nothing
   moves when an account's id does.
-- **The roles are not looked at.** `addon_authn_members` stores them; being a
-  member is enough.
-- **The owner's organization is the membership whose id is the account's own**
-  (`authn.Memberships`): the Personal one, whatever others they are in.
+- **The admins' routes are one table**, `internal/controller/admin.go`. A new
+  `billing…` route goes there, or a test fails.
+- **Being in the object's organization is not enough**: the object is of an
+  account of the person's that the request works on, or it is refused: a
+  person has one in each organization. With a colleague let through, a
+  route that reads its body before it looks for the object tells them which
+  ids there are. A role is looked at only on the admins' routes.
+- **The owner of an object is an account, and its organization the membership
+  whose id that is** (`authn.Memberships`), never one of the person's: a person
+  has an account in each organization they are in. By the person instead, a
+  first start finds objects without an organization and refuses.
 - **`id` is the database's own counter.** A hook runs while the add-on is off,
   without a `Host` to ask for an id.
 - **`authz` imports `authn`**, so it registers, builds and starts after it,
@@ -27,10 +34,15 @@
   its owner's at once, so a person of an older release costs one write, not
   one a page. The owner's organization then answers, whether the relation was written or not.
   An object that got none is tried again once a minute, not by every request.
+- **What is not there is refused**, as another's object is: an add-on's route
+  may read a request before it looks for the object, so only the check can
+  answer both alike. What is nobody's, as a built-in hook is, is not refused.
+  Nor is a workspace that is gone, for who has a session that names it: the
+  server asks about a session by its workspace, and keeps the session.
 - **A relation counts only while the object's owner is in its organization.**
-  Any other is wrong today: the check takes it for none, and the request, or
-  the next start, replaces it. What lets a person leave an organization has to give the objects
-  they made there another owner first, or change this.
+  Any other is wrong: the check takes it for none, and the request, or the
+  next start, replaces it. So a frozen account's objects lose theirs at a
+  start, and get them again at their first request once it is thawed.
 - **`addon_authz_fills` has one row once the first fill is complete**, written
   in its transaction. An empty `addon_authz_relations` cannot say it: the hooks
   write to it before. Only without that row does `CatchUp` stop a start.

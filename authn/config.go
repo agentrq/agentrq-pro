@@ -39,17 +39,31 @@ func turnedOnBy(restore string) string {
 	return enabledEnv
 }
 
-// defaults seed the block, its settings those the server's auth block has for
-// signing in, under the env vars servers set them with today.
-const defaults = `enabled: false
-google:
-  clientId: ${AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID}
-  clientSecret: ${AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET}
-github:
-  clientId: ${AGENTRQ_ACCOUNTS_OAUTH2_CLI_GITHUB_CLIENT_ID}
-  clientSecret: ${AGENTRQ_ACCOUNTS_OAUTH2_CLI_GITHUB_CLIENT_SECRET}
-oauth2Providers: []
-`
+// defaults seed the block, its settings those the server's auth block had for
+// signing in. Only the values they expand to are stored and compared, so a
+// server may change the variables' names between two starts.
+func defaults() []byte {
+	client := func(provider string) string {
+		names := clientEnv(provider)
+		return "  clientId: ${" + names + "_CLIENT_ID}\n  clientSecret: ${" + names + "_CLIENT_SECRET}\n"
+	}
+	return []byte("enabled: false\ngoogle:\n" + client("GOOGLE") + "github:\n" + client("GITHUB") + "oauth2Providers: []\ninvitePeople: false\n")
+}
+
+// clientEnv is how the names of both variables of a provider's client start.
+// Where neither of these is set, the older names are read, which a server set up
+// before them still has: always both of one kind, as an id needs its own secret.
+func clientEnv(provider string) string {
+	names := "AGENTRQ_AUTHN_OAUTH2_CLI_" + provider
+	for _, name := range []string{names + "_CLIENT_ID", names + "_CLIENT_SECRET"} {
+		switch os.Getenv(name) {
+		case "", `""`, "''": // docker's --env-file keeps the quotes, and the server drops them
+		default:
+			return names
+		}
+	}
+	return "AGENTRQ_ACCOUNTS_OAUTH2_CLI_" + provider
+}
 
 // adopts takes the sign-in settings over from the server's auth block, as an
 // admin saved them or the environment set them.
@@ -65,6 +79,8 @@ type (
 		Google          clientConfig   `yaml:"google"`
 		GitHub          clientConfig   `yaml:"github"`
 		OAuth2Providers []oauth2Config `yaml:"oauth2Providers"`
+		// InvitePeople lets the admins of an organization invite others to it.
+		InvitePeople bool `yaml:"invitePeople"`
 	}
 
 	// clientConfig is an OAuth app at Google or GitHub; with no client id, its

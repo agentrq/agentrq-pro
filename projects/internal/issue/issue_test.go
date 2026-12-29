@@ -829,6 +829,11 @@ func TestStoreWorkRefusesAnotherStatus(t *testing.T) {
 	if n != 0 || len(f.bodies.tasks) != 0 {
 		t.Errorf("stored %d issue tasks, read bodies %v", n, f.bodies.tasks)
 	}
+	// One its agent makes for somebody who left waits for an admin, on its issue.
+	f.tasks.status = "paused"
+	if out, err := f.c.WorkOnIssue(f.ctx, projectentity.WorkOnIssueRequest{Ref: ref(iss.ID), WorkspaceID: backend}); err != nil || out.Task.Status != "paused" {
+		t.Errorf("a paused task working on an issue: %+v, %v", out.Issue, err)
+	}
 	c := f.c.(*controller)
 	err := f.db.Transaction(func(tx *gorm.DB) error {
 		return c.storeWork(&projectentity.IssueWork{TeamID: 1, IssueID: 424242})(tx, addon.Task{ID: 9, Status: "notstarted"})

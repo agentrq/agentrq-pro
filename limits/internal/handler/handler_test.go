@@ -27,7 +27,7 @@ type fake struct {
 }
 
 func (f *fake) Limits(context.Context) (entity.Limits, error) {
-	return entity.Limits{Kinds: []entity.Kind{{Key: "agents", Label: "Active agents", Help: "All."}}}, f.errs["list"]
+	return entity.Limits{Kinds: []entity.Kind{{Key: "agents", Label: "Active agent connections", Help: "All."}}}, f.errs["list"]
 }
 
 func (f *fake) Save(_ context.Context, changes ...entity.Change) error {
@@ -47,14 +47,34 @@ func (f *fake) Save(_ context.Context, changes ...entity.Change) error {
 	return f.errs["save"]
 }
 
-func (f *fake) Preview(_ context.Context, kind string, v entity.Value) (entity.Preview, error) {
-	f.did += "preview " + kind
+func (f *fake) Preview(_ context.Context, plan int16, kind string, v entity.Value) (entity.Preview, error) {
+	if f.did += "preview " + kind; plan != 0 {
+		f.did += fmt.Sprintf(" of plan %d", plan)
+	}
 	return entity.Preview{Shorter: true, Tasks: int64(v), All: true}, f.errs["preview"]
+}
+
+func (f *fake) PlanLimits(_ context.Context, plan int16) (entity.Limits, error) {
+	f.did += fmt.Sprintf("plan %d;", plan)
+	return entity.Limits{}, f.errs["list"]
+}
+
+func (f *fake) Allowed(context.Context, int16) (map[string]int64, error) { return nil, nil }
+
+func (f *fake) SavePlan(ctx context.Context, plan int16, changes ...entity.Change) error {
+	f.did += fmt.Sprintf("save %d;", plan)
+	return f.Save(ctx, changes...)
+}
+
+func (f *fake) Impact(_ context.Context, plan int16, values map[string]entity.Value) (entity.Impact, error) {
+	f.did += fmt.Sprintf("impact %d of %v", plan, values)
+	return entity.Impact{Organizations: 2, Over: map[string]int64{}, All: true}, f.errs["impact"]
 }
 
 func TestRoutes(t *testing.T) {
 	const (
-		listed = `{"defaults":[],"kinds":[{"key":"agents","label":"Active agents","help":"All.","category":{"title":"","help":""},"least":0,"deletes":false}]}`
+		listed = `{"defaults":[],"kinds":[{"key":"agents","label":"Active agent connections","help":"All.","category":{"title":"","help":""},"least":0,"deletes":false}]}`
+		noPlan = `{"error":{"message":"There is no such plan.","code":404}}`
 		failed = `{"error":{"message":"internal server error","code":500}}`
 	)
 	down := errors.New("the database's address")
@@ -80,6 +100,19 @@ func TestRoutes(t *testing.T) {
 		{"PUT", "/defaults/agents", `{"value":"3"}`, map[string]error{"save": controller.ErrLeast}, 400, `{"error":{"message":"` + controller.ErrLeast.Error() + `","code":400}}`, "agents=3 over any;"},
 		{"GET", "/defaults/data/preview?value=3", "", nil, 200, `{"shorter":true,"tasks":3,"all":true}`, "preview data"},
 		{"GET", "/defaults/data/preview", "", map[string]error{"preview": controller.ErrValue}, 400, `{"error":{"message":"` + controller.ErrValue.Error() + `","code":400}}`, "preview data"},
+		{"GET", "/plans/2", "", nil, 200, `{"limits":[],"kinds":[]}`, "plan 2;"},
+		{"GET", "/plans/2", "", map[string]error{"list": controller.ErrNoPlan}, 404, noPlan, "plan 2;"},
+		{"GET", "/plans/x", "", nil, 404, noPlan, ""},
+		{"PUT", "/plans/2", `{"changes":[{"kind":"machines","value":"3","was":"__DEFAULT__"}]}`, nil, 200, `{"limits":[],"kinds":[]}`, "save 2;machines=3 over -2;plan 2;"},
+		{"PUT", "/plans/2", `{"changes":[{"kind":"agents","value":"3","was":"4"}]}`, map[string]error{"save": controller.ErrPlansAgents}, 400, `{"error":{"message":"` + controller.ErrPlansAgents.Error() + `","code":400}}`, "save 2;agents=3 over 4;"},
+		{"PUT", "/plans/2", `3`, nil, 400, `{"error":{"message":"The request is not valid JSON.","code":400}}`, ""},
+		{"GET", "/plans/2/impact?agents=3", "", nil, 200, `{"organizations":2,"over":{},"all":true}`, "impact 2 of map[agents:3]"},
+		{"GET", "/plans/2/impact", "", map[string]error{"impact": down}, 500, failed, "impact 2 of map[]"},
+		{"GET", "/plans/0/impact", "", nil, 404, noPlan, ""},
+		// A path that names no plan is not the system default's.
+		{"GET", "/plans/x/data/preview?value=1", "", nil, 404, noPlan, ""},
+		{"GET", "/plans/0/data/preview?value=1", "", nil, 404, noPlan, ""},
+		{"GET", "/plans/2/data/preview?value=3", "", nil, 200, `{"shorter":true,"tasks":3,"all":true}`, "preview data of plan 2"},
 	} {
 		f := &fake{errs: c.errs}
 		app := fiber.New()

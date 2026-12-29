@@ -17,7 +17,7 @@ import (
 // RequestToEntity is the server's question. A type of a later release keeps
 // its name.
 func RequestToEntity(r addon.AuthzRequest) entity.Request {
-	return entity.Request{UserID: r.UserID, Scope: r.Scope, ObjectType: entity.ObjectType(r.ObjectType), ObjectID: r.ObjectID}
+	return entity.Request{UserID: r.UserID, AccountID: r.AccountID, OrganizationID: r.OrganizationID, Scope: r.Scope, ObjectType: entity.ObjectType(r.ObjectType), ObjectID: r.ObjectID}
 }
 
 // ObjectTypeToModel is how the type is stored; 0, which no type is, for an

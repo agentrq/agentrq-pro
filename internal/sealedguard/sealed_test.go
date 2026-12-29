@@ -29,6 +29,7 @@ import (
 	_ "github.com/agentrq/agentrq-pro/authz"
 	_ "github.com/agentrq/agentrq-pro/limits"
 	_ "github.com/agentrq/agentrq-pro/projects"
+	_ "github.com/agentrq/agentrq-pro/stripe"
 	_ "github.com/agentrq/agentrq-pro/teams"
 	_ "github.com/agentrq/agentrq-pro/webhook"
 )
@@ -79,6 +80,7 @@ var secretColumn = regexp.MustCompile(`(?i)nonce|secret|token|password|inputs|en
 
 // plainColumns are the columns so named that hold nothing encrypted.
 var plainColumns = map[string]string{
+	"addon_authn_invitations.token_hash": "a hash",
 	"addon_projects_issues.title_key":    "the title, lowercased",
 	"addon_projects_projects.name_key":   "the name, lowercased",
 	"addon_projects_team_keys.issue_key": "the letters a team's issue ids start with",

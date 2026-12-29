@@ -36,22 +36,22 @@ func TestSaveRequestToEntity(t *testing.T) {
 // for a system default is no limit here.
 func TestValues(t *testing.T) {
 	for v, stored := range map[entity.Value]int64{0: 0, 3: 3, entity.Unlimited: model.Unlimited} {
-		if got := ValueToModel(v); got != stored || ValueToEntityFromModel(got) != v {
-			t.Errorf("%d is stored as %d, and read as %d", v, got, ValueToEntityFromModel(got))
+		if got := ValueToModel(v); got != stored || ValueToEntityFromModel(model.Limit{Value: got}) != v {
+			t.Errorf("%d is stored as %d, and read as %d", v, got, ValueToEntityFromModel(model.Limit{Value: got}))
 		}
 	}
 	for _, stored := range []int64{model.Default, -9} {
-		if got := ValueToEntityFromModel(stored); got != entity.Unlimited {
+		if got := ValueToEntityFromModel(model.Limit{Value: stored}); got != entity.Unlimited {
 			t.Errorf("%d is read as %d", stored, got)
 		}
 	}
 }
 
 func TestLimitsToView(t *testing.T) {
-	agents, machines := KindToEntity(limit.Kind{Key: "agents", Label: "Active agents", Help: "All.", Unit: "each", Category: limit.Category{Title: "Agents", Help: "To run."}, Least: 1, Deletes: true}), entity.Kind{Key: "machines", Label: "Machines"}
+	agents, machines := KindToEntity(limit.Kind{Key: "agents", Label: "Active agent connections", Help: "All.", Unit: "each", Category: limit.Category{Title: "Agents", Help: "To run."}, Least: 1, Deletes: true}), entity.Kind{Key: "machines", Label: "Machines"}
 	for want, l := range map[string]entity.Limits{
 		`{"defaults":[],"kinds":[]}`: {},
-		`{"defaults":[{"kind":"agents","value":"3"},{"kind":"machines","value":"unlimited"}],"kinds":[{"key":"agents","label":"Active agents","help":"All.","unit":"each","category":{"title":"Agents","help":"To run."},"least":1,"deletes":true},{"key":"machines","label":"Machines","help":"","category":{"title":"","help":""},"least":0,"deletes":false}]}`: {
+		`{"defaults":[{"kind":"agents","value":"3"},{"kind":"machines","value":"unlimited"}],"kinds":[{"key":"agents","label":"Active agent connections","help":"All.","unit":"each","category":{"title":"Agents","help":"To run."},"least":1,"deletes":true},{"key":"machines","label":"Machines","help":"","category":{"title":"","help":""},"least":0,"deletes":false}]}`: {
 			Set: []entity.Limit{{Kind: agents, Value: 3}, {Kind: machines, Value: entity.Unlimited}}, Kinds: []entity.Kind{agents, machines}},
 	} {
 		if got, err := json.Marshal(LimitsToView(l)); err != nil || string(got) != want {
@@ -60,8 +60,46 @@ func TestLimitsToView(t *testing.T) {
 	}
 }
 
+// A plan's value that follows the system's is read, and written, as that.
+func TestPlansValues(t *testing.T) {
+	for stored, want := range map[int64]entity.Value{model.Default: entity.Default, model.Unlimited: entity.Unlimited, -9: entity.Unlimited, 4: 4} {
+		if got := ValueToEntityFromModel(model.Limit{Plan: 2, Value: stored}); got != want {
+			t.Errorf("%d is read as %d", stored, got)
+		}
+	}
+	for v, want := range map[entity.Value]string{entity.Default: "__DEFAULT__", entity.Unlimited: "unlimited", 4: "4"} {
+		if got := ValueToView(v); got != want || ValueToEntity(got) != v {
+			t.Errorf("%d is written as %q", v, got)
+		}
+	}
+	for path, want := range map[string]int16{"2": 2, "0": 0, "-1": 0, "x": 0, "40000": 0} {
+		if got, ok := PlanToEntity(path); ok != (want > 0) || ok && got != want {
+			t.Errorf("%q is the plan %d, %v", path, got, ok)
+		}
+	}
+	if got := ValuesToEntity(map[string]string{"agents": "3", "machines": "many"}); !reflect.DeepEqual(got, map[string]entity.Value{"agents": 3, "machines": entity.Unknown}) {
+		t.Errorf("a query is %v", got)
+	}
+}
+
+func TestPlansToView(t *testing.T) {
+	machines := entity.Kind{Key: "machines"}
+	const kind = `{"key":"machines","label":"","help":"","category":{"title":"","help":""},"least":0,"deletes":false}`
+	l := entity.Limits{Set: []entity.Limit{{Kind: machines, Value: 3}}, Kinds: []entity.Kind{machines}, Plans: []entity.Plan{{ID: 2, Name: "Pro", Agents: 10, Set: []entity.Limit{{Kind: machines, Value: 4}}}, {ID: 3, Name: "More"}}, PlansAway: true}
+	for want, answer := range map[string]any{
+		`{"defaults":[{"kind":"machines","value":"3"}],"kinds":[` + kind + `],"plans":[{"id":2,"name":"Pro","agentsIncluded":10,"limits":[{"kind":"machines","value":"4"}]},{"id":3,"name":"More","agentsIncluded":0,"limits":[]}],"plansAway":true}`: LimitsToView(l),
+		`{"limits":[{"kind":"machines","value":"3"}],"kinds":[` + kind + `]}`: PlanLimitsToView(l),
+		`{"shorter":true,"tasks":0,"all":false,"plansAway":true}`:             PreviewToView(entity.Preview{Shorter: true, PlansAway: true}),
+		`{"organizations":3,"over":{"agents":1},"all":true}`:                  ImpactToView(entity.Impact{Organizations: 3, Over: map[string]int64{"agents": 1}, All: true}),
+	} {
+		if got, err := json.Marshal(answer); err != nil || string(got) != want {
+			t.Errorf("answered %s, %v, want %s", got, err, want)
+		}
+	}
+}
+
 func TestPreviewToView(t *testing.T) {
-	if got := PreviewToView(entity.Preview{Shorter: true, Tasks: 3, All: true}); got != (view.PreviewResponse{Shorter: true, Tasks: 3, All: true}) {
+	if got := PreviewToView(entity.Preview{Shorter: true, Days: 30, Tasks: 3, All: true}); got != (view.PreviewResponse{Shorter: true, Days: 30, Tasks: 3, All: true}) {
 		t.Errorf("answered %+v", got)
 	}
 }
@@ -88,5 +126,12 @@ func TestChangeToModel(t *testing.T) {
 	}
 	if got := ChangeToModel(entity.Change{Kind: "agents", Value: 4}, row); got.Value != 4 {
 		t.Errorf("over whatever there is: %+v", got)
+	}
+}
+
+func TestMembershipsToEntity(t *testing.T) {
+	got := MembershipsToEntity([]model.Membership{{ID: 7, OrganizationID: 1}})
+	if len(got) != 1 || got[0] != (entity.Membership{ID: 7, OrganizationID: 1}) {
+		t.Errorf("%+v", got)
 	}
 }

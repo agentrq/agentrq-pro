@@ -8,9 +8,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/authn/internal/mapper"
+	"github.com/agentrq/agentrq-pro/authn/internal/model"
 	"github.com/agentrq/agentrq-pro/authn/internal/repository"
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -23,9 +25,17 @@ const Attempts = 10
 // did: not when the person has one already. repository.ErrNotFound when there
 // is no such account.
 func CreatePersonal(ctx context.Context, r repository.Repository, p entity.Organization) (bool, error) {
+	return createPersonal(ctx, r, p, func(repository.Repository) error { return nil })
+}
+
+// createPersonal does it after first, in one transaction.
+func createPersonal(ctx context.Context, r repository.Repository, p entity.Organization, first func(tx repository.Repository) error) (bool, error) {
 	row := mapper.PersonalToModel(p)
 	created := false
 	err := r.Transaction(ctx, func(tx repository.Repository) error {
+		if err := first(tx); err != nil {
+			return err
+		}
 		// The membership first: of two at once the second waits here for the
 		// first, then finds its row.
 		made, err := tx.CreateMember(ctx, row.Member)
@@ -39,15 +49,21 @@ func CreatePersonal(ctx context.Context, r repository.Repository, p entity.Organ
 		if there == 0 {
 			return repository.ErrNotFound
 		}
+		if err := tx.CreateOrganization(ctx, row.Organization); err != nil {
+			return err
+		}
+		if err := tx.DeleteGuest(ctx, row.Member.UserID); err != nil {
+			return err
+		}
 		created = true
-		return tx.CreateOrganization(ctx, row.Organization)
+		return tx.TellNew(ctx, row.Organization.ID)
 	})
 	return created && err == nil, err
 }
 
 // CreateMissingPersonal stores what personal gives for each account without a
 // Personal organization, all of them or, when any account would still not have
-// one, none: ErrCounts.
+// one, none: ErrCounts. Guests are left out.
 func CreateMissingPersonal(ctx context.Context, r repository.Repository, personal func(userID int64) entity.Organization) (entity.Counts, error) {
 	for attempt := 1; ; attempt++ {
 		var c entity.Counts
@@ -114,7 +130,8 @@ func MoveAccounts(ctx context.Context, r repository.Repository, moves []entity.M
 	})
 }
 
-// MoveAccount moves the memberships of the account oldID to newID, in the
+// MoveAccount moves the memberships and the invitations of the account oldID
+// to newID, in the
 // transaction r is on, the Personal one's own id with it. Again, it finds
 // nothing to move. When newID has a Personal organization already, that one
 // stays and oldID's goes: a person has one.
@@ -134,17 +151,72 @@ func MoveAccount(ctx context.Context, r repository.Repository, oldID, newID int6
 	if err := r.SaveMemberID(ctx, oldID, newID); err != nil {
 		return err
 	}
-	return r.SaveMemberUser(ctx, oldID, newID)
+	if err := r.SaveMemberUser(ctx, oldID, newID); err != nil {
+		return err
+	}
+	return r.SaveInviter(ctx, oldID, newID)
 }
 
-// DeleteAccount deletes a deleted account's Personal organization and every
-// membership of theirs, in the transaction r is on. Again, it finds nothing to
-// delete.
+// DeleteAccount deletes a deleted person's own organizations, every
+// membership of theirs and the invitations they made, in the transaction r is
+// on. Their accounts in others stay, frozen, so closed. Again, it finds
+// nothing to delete.
 func DeleteAccount(ctx context.Context, r repository.Repository, userID int64) error {
+	own, err := r.ListOwn(ctx, userID)
+	if err != nil {
+		return err
+	}
 	if err := deletePersonal(ctx, r, userID); err != nil {
 		return err
 	}
-	return r.DeleteMemberships(ctx, userID)
+	for _, o := range own {
+		if o.AccountID == userID {
+			continue
+		}
+		if err := closeFounded(ctx, r, o); err != nil {
+			return err
+		}
+	}
+	if err := r.FreezeMemberships(ctx, userID); err != nil {
+		return err
+	}
+	if err := r.DeleteMemberships(ctx, userID); err != nil {
+		return err
+	}
+	if err := r.DeleteGuest(ctx, userID); err != nil {
+		return err
+	}
+	return r.DeleteInvitationsFrom(ctx, userID)
+}
+
+// closeFounded deletes another organization of a deleted person's. What their
+// account in it holds is not the server's to clear with theirs, so it stays
+// marked, with their membership, and is emptied as any deleted one is.
+func closeFounded(ctx context.Context, r repository.Repository, o model.Own) error {
+	// Those left are of accounts that are gone.
+	if err := r.DeleteOthers(ctx, o.OrganizationID, o.AccountID); err != nil {
+		return err
+	}
+	if err := r.DeleteInvitationsOf(ctx, o.OrganizationID); err != nil {
+		return err
+	}
+	if o.Deleted {
+		return nil
+	}
+	return markDeleted(ctx, r, o.OrganizationID, o.AccountID)
+}
+
+// markDeleted deletes an organization that is not a Personal one's way: its
+// account is nobody's ever again, so it leaves the teams it shares at once.
+func markDeleted(ctx context.Context, r repository.Repository, organizationID, accountID int64) error {
+	marked, err := r.SaveDeleted(ctx, organizationID, time.Now().UTC())
+	if err != nil || !marked {
+		return err
+	}
+	if err := r.TellDeleted(ctx, organizationID); err != nil {
+		return err
+	}
+	return r.TellClosed(ctx, accountID)
 }
 
 // deletePersonal deletes a person's Personal organization with everyone's
@@ -158,6 +230,9 @@ func deletePersonal(ctx context.Context, r repository.Repository, userID int64) 
 		return err
 	}
 	if err := r.DeleteMembersOf(ctx, id); err != nil {
+		return err
+	}
+	if err := r.DeleteInvitationsOf(ctx, id); err != nil {
 		return err
 	}
 	return r.DeleteOrganization(ctx, id)

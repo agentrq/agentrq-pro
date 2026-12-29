@@ -1,6 +1,6 @@
 # Limits
 
-An admin sets how many agents, machines and other things an organization may have. When there is no place left, the next one is refused, with a text that says which limit was reached.
+An admin sets how many agent connections, machines and other things an organization may have. When there is no place left, the next one is refused, with a text that says which limit was reached.
 
 Everyone is in the [organization](../authn/README.md#organizations) of their own, and a limit is the organization's, never a person's.
 
@@ -20,7 +20,7 @@ Any valid AgentRQ Pro license key runs it, whichever add-ons the key names. It i
 
 | Limit | What is counted |
 |---|---|
-| Active agents | Agents that AgentRQ started on a machine, and that are starting or running. |
+| Active agent connections | Agents that AgentRQ started on a machine, and that are starting or running. |
 | Machines | Machines connected to the organization, online or not. |
 | Teams | Teams the organization is in, made or joined. For the [Teams add-on](../teams/README.md). |
 | Projects | Projects of the teams the organization is in, whoever made them, without the archived ones. For the [Projects add-on](../projects/README.md). |
@@ -35,7 +35,7 @@ Any valid AgentRQ Pro license key runs it, whichever add-ons the key names. It i
 - **A team's projects count for everybody in it.** So a project somebody else makes can bring an organization to its limit of projects, or over it. Nothing is taken away then, but its people can add none, in any of their teams, until enough are archived or deleted, or they leave a team. The refusal says how many.
 - **Lowering one of these limits stops and removes nothing.** It counts from the next one on.
 - **A change to one of them counts at once**, on every server on the same database, without a restart. How long finished work is kept is different: see below.
-- **The server's own license** may limit the running agents of a person too. Both hold, side by side.
+- **The server's own license** may limit the running agents of a user too. Both hold, side by side.
 
 ## How long finished work is kept
 
@@ -64,6 +64,28 @@ The page uses the admins' API, for a signed-in admin. There, `unlimited` is a va
 | `PUT /admin/v1/addons/limits/defaults` with `{"changes": [{"kind": "machines", "value": "3", "was": "unlimited"}]}` | Sets several, all or none. Answers 409 where a limit is no longer what `was` says, and names those in `kinds`. The page saves this way. |
 | `PUT /admin/v1/addons/limits/defaults/machines` with `{"value": "3"}` | Sets one, whatever it is now. |
 | `DELETE /admin/v1/addons/limits/defaults/machines` | Removes it: no limit. |
-| `GET /admin/v1/addons/limits/defaults/data/preview?value=90` | How many finished tasks 90 days would delete now. It deletes nothing. `shorter` is false, and nothing is counted, unless that is less than the time that counts now. `all` is false when there are more than it could count in 5 seconds. |
+| `GET /admin/v1/addons/limits/defaults/data/preview?value=90` | How many finished tasks 90 days would delete now. It deletes nothing. `shorter` is false, and nothing is counted, unless that is less than the time that counts now. `days` is the time it counted with. `all` is false when there are more than it could count in 5 seconds. With `plansAway` nothing was counted, as nothing is deleted now (see below). |
+
+## With plans
+
+The [Stripe add-on](../stripe/README.md) gives organizations plans, and each plan can have limits of its own. Without it everybody has the system defaults, and a plan's limits are kept and not looked at.
+
+- **A plan's limit counts for the organizations on that plan.** Where the plan has none, the system default counts, and so it does for an organization no admin has decided on yet.
+- **The active agent connections come from the plan itself**: how many it includes for each user, and the additional ones that are paid for. A plan that includes none has the system default, and the additional ones on top.
+- **Changing a plan's limit counts at once** for everybody on it. Lowering it stops and removes nothing.
+- **Data kept waits a day** when the plan's number changes, and when an organization comes to another plan.
+- **An organization that has no plan any more keeps its data**, and so does one whose subscription is at a price that is not known here.
+- **While the Stripe add-on is off, no finished task is deleted at all**, once an organization has come to it: only it knows who is on which plan. The page says so. When it is on again after a day or longer, the numbers of days wait a day, as if set anew.
+
+The Limits page shows what each plan says beside the system default. They are set on the Stripe add-on's **Plans** page, which uses this API:
+
+| Request | What it does |
+|---|---|
+| `GET /admin/v1/addons/limits/plans/2` | The limits of its own that a plan has. |
+| `PUT /admin/v1/addons/limits/plans/2` with `{"changes": [{"kind": "machines", "value": "3", "was": "__DEFAULT__"}]}` | Sets several, all or none. `__DEFAULT__` is the system default. |
+| `GET /admin/v1/addons/limits/plans/2/impact?machines=3&agents=5` | How many organizations are on the plan, and how many have more than these numbers. |
+| `GET /admin/v1/addons/limits/plans/2/data/preview?value=90` | How many finished tasks of theirs 90 days would delete now. |
+
+## The audit log
 
 Each change is in the audit log, as `admin.limit.save` or `admin.limit.delete`, with the admin who made it.

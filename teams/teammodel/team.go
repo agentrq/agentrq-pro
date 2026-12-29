@@ -48,6 +48,18 @@ type TeamInvitation struct {
 	// once. Invitations already expired when the column arrived were marked
 	// uncounted, so the first sweep is not a burst of old expiries.
 	ExpiryCountedAt *time.Time `gorm:"index:idx_team_invitations_expiry_counted_at_expires_at,priority:1"`
+	// Unreserved is one made while the server's license had no room: it holds
+	// no account of it, so that those held do not lock each other out.
+	Unreserved bool `gorm:"not null;default:false"`
+}
+
+// InvitationEmails counts the invitations emailed to an address since Since,
+// from all teams. It is no part of a team, or deleting one would start it anew.
+type InvitationEmails struct {
+	// EmailHash is the SHA-256 of the address, lowercase, which need not be kept.
+	EmailHash string    `gorm:"type:char(64);primaryKey"`
+	Since     time.Time `gorm:"not null"`
+	Sends     int64     `gorm:"not null"`
 }
 
 // WorkspaceShare lets a team's members read a workspace, and its forks.

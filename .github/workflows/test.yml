@@ -76,7 +76,10 @@ jobs:
       # layout. The end-to-end run (deploy/test/e2e.sh) needs privileged
       # containers and a licence key, so it is run by hand.
       - name: shellcheck
-        run: shellcheck -x deploy/*.sh deploy/offline/*.sh deploy/test/*.sh deploy/aws/test/*.sh
+        run: shellcheck -x deploy/*.sh deploy/offline/*.sh deploy/test/*.sh deploy/aws/test/*.sh scripts/release-mark*.sh
+
+      - name: The line a release's notes carry
+        run: sh scripts/release-mark-test.sh
 
       - name: setup.sh in every layout
         run: deploy/test/render-test.sh
@@ -94,12 +97,113 @@ jobs:
         env:
           OFFLINE_TEST_ENGINE: podman
 
-  test:
-    name: Test and build
+  checks:
+    name: Lint, vet, scripts and routes
     runs-on: ubuntu-latest
-    # The add-ons run on SQLite and on Postgres: the Go tests and the
-    # end-to-end checks run on both.
-    services:
+    steps:
+      - &checkout
+        name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+
+      - &go
+        name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            agentrq/backend/go.sum
+
+      - &link
+        name: Link the add-ons into agentrq
+        run: sh scripts/link.sh
+
+      # Which layer may use which: .golangci.yml.
+      - name: Lint layers
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.16.0
+          args: ./...
+
+      - name: Vet, scripts and timing tests
+        run: |
+          go vet ./...
+          # The add-ons' coverage is gated; scripts/ is tooling, tested too.
+          go test -race ./scripts/...
+          # The timing tests skip under -race, which slows them past meaning.
+          go test -run 'TestURLsStaysLinear|TestUnclosedTickRunsStayLinear' ./projects/internal/msglinks
+
+      # Every route, and every registration beside the REST router, is to
+      # have a case in the walk of who is answered what (people.yml). This
+      # much of it is quick, so it runs for every pull request.
+      - name: Every route has a case
+        run: go test -tags agentrq_qa -count=1 -run 'TestEveryRouteHasACase|TestEveryRegistration|TestEveryNamedTest|TestEveryActionOfTheAgentDoor' ./internal/peopleproof
+
+  race:
+    name: Go tests on SQLite (${{ matrix.group }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [authn, stripe, rest]
+    steps:
+      - *checkout
+      - *go
+      - *link
+
+      # Run the two longest suites separately. New packages outside
+      # those trees automatically join the third group.
+      - name: Go tests
+        env:
+          GROUP: ${{ matrix.group }}
+        run: |
+          go list ./... | grep -v /scripts/ > packages.txt
+          case "$GROUP" in
+            rest) grep -Ev '^github.com/agentrq/agentrq-pro/(authn|stripe)(/|$)' packages.txt ;;
+            *) grep -E "^github.com/agentrq/agentrq-pro/$GROUP(/|$)" packages.txt ;;
+          esac > selected.txt
+          go test -race -coverprofile="$GROUP.out" $(cat selected.txt)
+
+      - name: Save coverage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-${{ matrix.group }}
+          path: ${{ matrix.group }}.out
+          if-no-files-found: error
+          retention-days: 7
+
+  coverage:
+    name: Go coverage
+    needs: race
+    runs-on: ubuntu-latest
+    steps:
+      - *checkout
+      - *go
+      - *link
+      - name: Collect coverage
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-*
+          path: profiles
+          merge-multiple: true
+
+      # Keep one mode line and measure all statements together as before.
+      - name: Check combined coverage
+        run: |
+          awk 'NR == 1 || FNR > 1' profiles/*.out > cover.out
+          total=$(go tool cover -func=cover.out | awk '/^total:/ {print $3}')
+          echo "Go coverage: $total"
+          if [ "$total" != "100.0%" ]; then
+            go tool cover -func=cover.out | grep -v '100.0%$'
+            exit 1
+          fi
+
+  postgres:
+    name: Go tests on Postgres
+    runs-on: ubuntu-latest
+    services: &postgres
       postgres:
         image: postgres:18-alpine
         env:
@@ -113,55 +217,9 @@ jobs:
           --health-timeout 5s
           --health-retries 30
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          submodules: true
-
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache-dependency-path: |
-            go.sum
-            agentrq/backend/go.sum
-
-      - name: Set up Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26
-          cache: npm
-          cache-dependency-path: agentrq/frontend/package-lock.json
-
-      - name: Install the web app's packages
-        run: npm ci --no-audit --no-fund
-        working-directory: agentrq/frontend
-
-      - name: Link the add-ons into agentrq
-        run: sh scripts/link.sh
-
-      # Which layer may use which: .golangci.yml.
-      - name: Lint layers
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
-        with:
-          version: v2.16.0
-          args: ./...
-
-      - name: Go tests
-        run: |
-          go vet ./...
-          # The add-ons' coverage is gated; scripts/ is tooling, tested too.
-          go test -race ./scripts/...
-          go test -race -coverprofile=cover.out $(go list ./... | grep -v /scripts/)
-          # The timing tests skip under -race, which slows them past meaning.
-          go test -run 'TestURLsStaysLinear|TestUnclosedTickRunsStayLinear' ./projects/internal/msglinks
-          total=$(go tool cover -func=cover.out | awk '/^total:/ {print $3}')
-          echo "Go coverage: $total"
-          if [ "$total" != "100.0%" ]; then
-            go tool cover -func=cover.out | grep -v '100.0%$'
-            exit 1
-          fi
-
+      - *checkout
+      - *go
+      - *link
       # The repository tests run each case on SQLite, and on a database of
       # their own on this Postgres when AGENTRQ_TEST_POSTGRES_DSN is set.
       - name: Go tests on Postgres
@@ -169,6 +227,25 @@ jobs:
         env:
           AGENTRQ_TEST_POSTGRES_DSN: host=localhost port=5432 user=postgres password=postgres dbname=agentrq sslmode=disable
 
+  build:
+    name: Web tests and build
+    runs-on: ubuntu-latest
+    steps:
+      - *checkout
+      - *go
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: agentrq/frontend/package-lock.json
+
+      - &web-packages
+        name: Install the web app's packages
+        run: npm ci --no-audit --no-fund
+        working-directory: agentrq/frontend
+
+      - *link
       - name: Web tests
         run: npm run test:coverage
 
@@ -184,10 +261,45 @@ jobs:
           # sign with; a release is never built with it.
           CGO_ENABLED=0 go build -tags agentrq_qa -o agentrq-server github.com/agentrq/agentrq/backend/cmd/server
 
-      # The add-ons' end-to-end checks, on AgentRQ's own rig (qa/README.md):
-      # the real web app, with the add-ons linked in, against the server just
-      # built.
-      - name: Install the end-to-end checks' packages
+      - name: Share the QA server
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qa-server
+          path: agentrq-server
+          if-no-files-found: error
+          retention-days: 7
+
+  sqlite-e2e:
+    name: End-to-end checks on SQLite
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - *checkout
+      - &node
+        name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: |
+            agentrq/frontend/package-lock.json
+            agentrq/qa/package-lock.json
+
+      - *web-packages
+      - *link
+      # Playwright starts Vite alongside the prebuilt QA server.
+      - &server
+        name: Download the QA server
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: qa-server
+
+      - &executable
+        name: Restore execute permission
+        run: chmod +x agentrq-server
+
+      - &browsers
+        name: Install the end-to-end checks' packages
         run: |
           npm ci --no-audit --no-fund
           npx playwright install --with-deps chromium
@@ -196,6 +308,30 @@ jobs:
       - name: End-to-end checks
         run: agentrq/qa/node_modules/.bin/playwright test -c qa/playwright.config.js
 
+      - &report
+        name: Keep the end-to-end report
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: end-to-end-report-${{ github.job }}
+          path: |
+            agentrq/qa/playwright-report
+            qa/test-results
+          retention-days: 7
+
+  postgres-e2e:
+    name: End-to-end checks on Postgres
+    needs: build
+    runs-on: ubuntu-latest
+    services: *postgres
+    steps:
+      - *checkout
+      - *node
+      - *web-packages
+      - *link
+      - *server
+      - *executable
+      - *browsers
       # The same checks with the server on Postgres (QA_POSTGRES_HOST), on a
       # database of its own.
       - name: End-to-end checks on Postgres
@@ -206,12 +342,16 @@ jobs:
           PGPASSWORD: postgres
           QA_POSTGRES_HOST: localhost
 
-      - name: Keep the end-to-end report
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: end-to-end-report
-          path: |
-            agentrq/qa/playwright-report
-            qa/test-results
-          retention-days: 7
+      - *report
+
+  test:
+    name: Test and build
+    needs: [checks, race, coverage, postgres, build, sqlite-e2e, postgres-e2e]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every job to succeed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -e 'all(.[]; .result == "success")'

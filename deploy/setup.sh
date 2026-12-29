@@ -83,8 +83,7 @@
 #   --addr A                   this host's private address (a leader with a
 #                              follower, and a follower)
 #   --import-secrets F         KEY=VALUE lines: JWT_SECRET,
-#                              AGENTRQ_SECRETS_ENCRYPTION_KEY (32 bytes; its old
-#                              name, WORKSPACE_TOKEN_KEY, is taken too),
+#                              AGENTRQ_SECRETS_ENCRYPTION_KEY (32 bytes),
 #                              ROOT_ACCESS_TOKEN, PROMETHEUS_TOKEN (32): those of
 #                              the deployment an existing database belongs to
 #   --image I                  default docker.io/agentrq/agentrq-rp-pro:latest
@@ -460,10 +459,10 @@ esac
 # ---- the secrets: made once, kept; a follower takes the leader's
 
 # The key agentrq's stored settings are encrypted with is
-# AGENTRQ_SECRETS_ENCRYPTION_KEY since agentrq v0.28.3 (agentrq-pro v0.4.5).
-# Its old name is still written beside it, with the same value: agentrq-pro
-# v0.4.4 and older read the old one alone, and so does an earlier kit, here or
-# on a standby, which makes a new key when it finds none.
+# AGENTRQ_SECRETS_ENCRYPTION_KEY, the only name written here. A file from an
+# earlier kit has it under another, WORKSPACE_TOKEN_KEY, or
+# AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY in pro.env: both are read, as a server without
+# its key cannot read what it stored.
 #
 # as_compose VALUE: VALUE as compose hands it to agentrq, without a comment
 # after it, or quotes or spaces around it.
@@ -471,12 +470,29 @@ as_compose() {
 	printf '%s' "$1" |
 		sed "s/[[:space:]]#.*\$//; s/^[[:space:]]*//; s/[[:space:]]*\$//; s/^\"\(.*\)\"\$/\1/; s/^'\(.*\)'\$/\1/; s/^[[:space:]]*//; s/[[:space:]]*\$//"
 }
-# key_in FILE WHAT: FILE's key, under any of its names; two values stop.
+# first VALUE, second VALUE: the key the server writes with, and while the key
+# changes the other one, only read with: 65 bytes with a comma after the 32nd
+# are two. A comma can be part of a key.
+first() {
+	local LC_ALL=C
+	if [ -n "$(second "$1")" ]; then printf '%s' "${1:0:32}"; else printf '%s' "$1"; fi
+}
+second() {
+	local LC_ALL=C
+	[ "${#1}" -ne 65 ] || [ "${1:32:1}" != , ] || printf '%s' "${1:33}"
+}
+# key_in FILE WHAT: FILE's key, or both keys of a change, under any of its
+# names; two values stop. So does a line of its own for a second key, as an
+# earlier kit has during a change: without it, a part could not be read.
 key_in() {
 	[ -f "$1" ] || return 0
 	local line name v key="" first=""
 	while IFS= read -r line || [ -n "$line" ]; do
 		name=${line%%=*}
+		case $line in AGENTRQ_SECRETS_ENCRYPTION_KEY=*) ;; AGENTRQ_SECRETS_ENCRYPTION_*=?*)
+			die "$2 has a second encryption key, of a change an earlier kit began. Finish that first, where it was begun: sudo agentrq-rp-pro rekey. Then run this again. If the server there does not start any more, its image is newer than that kit and reads both keys from one line: in secrets.env and in pro.env, put the second key after the first, with only a comma between them, and remove its own line. Then run this again, and sudo agentrq-rp-pro rekey. Nothing was changed"
+			;;
+		esac
 		case $line in AGENTRQ_SECRETS_ENCRYPTION_KEY=* | WORKSPACE_TOKEN_KEY=* | AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY=*) ;; *) continue ;; esac
 		v=$(as_compose "${line#*=}")
 		[ -n "$v" ] || continue
@@ -539,15 +555,13 @@ refused() {
 	*) return 1 ;;
 	esac
 }
-imported_other=""
 if [ -n "$(opt import-secrets)" ]; then
 	f=$(opt import-secrets)
 	is_file "$f" || die "--import-secrets: $f $(is_file_why)"
 	v=$(key_in "$f" "--import-secrets: $f")
 	[ -n "$(kv "$f" JWT_SECRET)" ] && [ -n "$v" ] ||
-		die "--import-secrets: $f must hold JWT_SECRET and AGENTRQ_SECRETS_ENCRYPTION_KEY (or its old name, WORKSPACE_TOKEN_KEY)"
+		die "--import-secrets: $f must hold JWT_SECRET and AGENTRQ_SECRETS_ENCRYPTION_KEY"
 	SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]=$v
-	imported_other=$(kv "$f" AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY)
 	for k in JWT_SECRET ROOT_ACCESS_TOKEN PROMETHEUS_TOKEN; do
 		v=$(kv "$f" "$k")
 		# One that is refused does not take the place of one made before.
@@ -592,27 +606,23 @@ bytes() {
 	local LC_ALL=C
 	printf '%s' "${#1}"
 }
-# While the key changes (ctl.sh rekey), a second one is beside it, which the
+# While the key changes (ctl.sh rekey), a second one is after it, which the
 # server only reads with: it is kept, so that the server still reads what the
 # change has not reached. A standby takes the one in the leader's bundle.
-other=""
-if [ "$STANDBY" = yes ] && [ -n "$BUNDLE_DIR" ]; then
-	other=$(kv "$BUNDLE_DIR/secrets.env" AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY)
-else
-	other=$(secret AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY)
-	[ -n "$other" ] || other=$(kv "$DIR/pro.env" AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY)
-	[ -n "$other" ] || other=$imported_other
+key=$(first "${SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]}")
+other=$(second "${SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]}")
+if [ "$STANDBY" = no ] || [ -z "$BUNDLE_DIR" ]; then
+	for f in "$SECRETS" "$DIR/pro.env"; do
+		v=$(key_in "$f" "$f")
+		[ -n "$other" ] || [ "$(first "$v")" != "$key" ] || other=$(second "$v")
+	done
 fi
-other=$(as_compose "$other")
-key=${SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]}
-[ -z "$other" ] || [ "$(bytes "$other")" -eq 32 ] ||
-	die "AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY must be 32 bytes, not $(bytes "$other")"
-[ -z "$other" ] || SEC[AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY]=$other
+SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]=$key${other:+,$other}
 if [ -n "$key" ]; then
 	[ "$(bytes "$key")" -eq 32 ] ||
 		die "AGENTRQ_SECRETS_ENCRYPTION_KEY must be 32 bytes (agentrq encrypts its settings with it), not $(bytes "$key")"
 	# Compose would hand agentrq something else, and so another key.
-	! [[ $key =~ \$[A-Za-z_{$] || $key =~ ^[\"\'] ]] ||
+	! [[ $key,$other =~ \$[A-Za-z_{$] || $key =~ ^[\"\'] ]] ||
 		die "AGENTRQ_SECRETS_ENCRYPTION_KEY starts with a quote, or has a \$ before a letter, _, { or another \$: compose would change it on its way to agentrq, which could then not read its settings. This kit cannot run a server with that key"
 fi
 
@@ -621,7 +631,9 @@ fi
 # leader's in a new bundle, as its database is the leader's.
 had=""
 if [ -z "$LEADERS_KEY" ] || [ "$(saved DB)" != follower ] || [ "$(saved PROMOTED)" = yes ]; then
+	# In two steps: what stops key_in would be lost inside another $(...).
 	had=$(key_in "$DIR/pro.env" "$DIR/pro.env")
+	had=$(first "$had")
 fi
 # database_here: a folder that cannot be read counts, as ls then says so.
 database_here() { [ -d "$DATA/postgres" ] && [ -n "$(ls -A "$DATA/postgres" 2>&1)" ]; }
@@ -636,7 +648,7 @@ if [ -n "$key" ]; then
 	[ -z "$had" ] || [ "$had" = "$key" ] || [ "$STANDBY" = no ] || [ -n "$LEADERS_KEY" ] ||
 		die "this standby has two encryption keys, one given or in $SECRETS and one in $DIR/pro.env. It needs the leader's: $from_leader"
 	[ -z "$had" ] || [ "$had" = "$key" ] ||
-		die "the encryption key given is not the one this server runs with, which is in $DIR/pro.env. What it stored can be read with its own key only, so nothing is changed. To keep the server, put that key in $SECRETS too, and leave --import-secrets out. Only if its database has been replaced by one with the key given: delete the lines AGENTRQ_SECRETS_ENCRYPTION_KEY and AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY from $DIR/pro.env, and run this again. To change this server's key, use agentrq-rp-pro rekey instead"
+		die "the encryption key given is not the one this server runs with, which is in $DIR/pro.env. What it stored can be read with its own key only, so nothing is changed. To keep the server, put that key in $SECRETS too, and leave --import-secrets out. Only if its database has been replaced by one with the key given: delete every line with the server's key from $DIR/pro.env, and run this again. To change this server's key, use agentrq-rp-pro rekey instead"
 elif [ "$STANDBY" = yes ]; then
 	die "a standby takes the leader's encryption key, and there is none here or in a bundle: $from_leader"
 elif set_up_here; then
@@ -1148,6 +1160,30 @@ if [ -z "$RENDER" ] && [ ! -f "$VOLUME_CONF" ]; then
 	create_volume
 fi
 
+# image_reads_key DONE: stops, saying DONE, when the image is one that would
+# start without its key: agentrq-pro before v0.4.5 knows no line written here.
+# One that cannot be looked into stops only a run that would start it.
+image_reads_key() {
+	local rc=0
+	"$HERE/ctl.sh" reads-key "$IMAGE" || rc=$?
+	case $rc in
+	0) ;;
+	3) die "run setup.sh again with a newer image than that (--image). $1" ;;
+	*)
+		[ "$START" = no ] || [ "$STANDBY" = yes ] ||
+			die "docker could not look into the image $IMAGE (above): check its name, and that it can be pulled. $1"
+		say "docker could not look into the image $IMAGE (above). It has to be agentrq-pro v0.4.5 or later"
+		;;
+	esac
+}
+# Before a file is written: the server here goes on with those it has. Where
+# Docker does not run yet, only before the start.
+looked=
+if [ -z "$RENDER" ] && [ -e "$DIR/pro.env" ] && docker info >/dev/null 2>&1; then
+	image_reads_key "Nothing was changed"
+	looked=yes
+fi
+
 # ---- writing
 
 # writef FILE MODE [OWNER]: stdin into FILE, atomically. Owners are set
@@ -1171,23 +1207,34 @@ lock
 # Another look, for what holds no lock: an older kit's scripts, or an editor.
 [ "$(keys_now)" = "$seen" ] ||
 	die "$SECRETS or $DIR/pro.env changed while this ran, by another run or by hand. Neither was written: run setup.sh again"
+# Until the image was looked into, the unit does not start it at boot either.
+if [ -z "$RENDER" ] && [ -z "$looked" ]; then
+	systemctl disable agentrq-rp-pro.service >/dev/null 2>&1 || true
+fi
 
+# keys_of FILE: every key in it, under any name, one a line.
+keys_of() {
+	local line v
+	while IFS= read -r line || [ -n "$line" ]; do
+		case $line in AGENTRQ_SECRETS_ENCRYPTION_*=* | WORKSPACE_TOKEN_KEY=* | AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY=*) ;; *) continue ;; esac
+		v=$(as_compose "${line#*=}")
+		printf '%s\n%s\n' "$(first "$v")" "$(second "$v")"
+	done <"$1"
+}
 # A key that is no longer wanted here, as on a standby given another bundle, is
 # kept in old-keys.env: its database may still need it.
 keep_dropped() {
-	local f n v text="" added="" old=$DIR/old-keys.env
+	local f v text="" added="" old=$DIR/old-keys.env
 	[ ! -e "$old" ] || text=$(<"$old")$'\n'
 	for f in "$SECRETS" "$DIR/pro.env"; do
-		for n in AGENTRQ_SECRETS_ENCRYPTION_KEY WORKSPACE_TOKEN_KEY AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY; do
-			v=$(kv "$f" "$n")
-			[ -n "$(as_compose "$v")" ] || continue
-			[ "$(as_compose "$v")" != "$(as_compose "${SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]}")" ] || continue
-			[ "$(as_compose "$v")" != "$other" ] || continue
+		[ -f "$f" ] || continue
+		while IFS= read -r v; do
+			[ -n "$v" ] && [ "$v" != "$key" ] && [ "$v" != "$other" ] || continue
 			[[ $'\n'$text != *$'\n'"AGENTRQ_SECRETS_ENCRYPTION_KEY=$v"$'\n'* ]] || continue
 			text+="# a key setup.sh took off this server on $(date -u +%F):"$'\n'
 			text+="AGENTRQ_SECRETS_ENCRYPTION_KEY=$v"$'\n'
 			added=yes
-		done
+		done < <(keys_of "$f")
 	done
 	[ -n "$added" ] || return 0
 	printf '%s' "$text" | writef "$old" 0600
@@ -1199,14 +1246,11 @@ keep_dropped
 {
 	echo "# Written by setup.sh: the deployment's secrets. Keep a copy somewhere safe:"
 	echo "# AGENTRQ_SECRETS_ENCRYPTION_KEY encrypts agentrq's settings in the database."
-	echo "# WORKSPACE_TOKEN_KEY is its old name: keep both lines. Change the key with"
-	echo "# \`agentrq-rp-pro rekey\` (deploy/README.md), never by editing it here."
-	{
-		for k in "${!SEC[@]}"; do
-			[ -z "${SEC[$k]}" ] || envline "$k" "${SEC[$k]}"
-		done
-		envline WORKSPACE_TOKEN_KEY "${SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]}"
-	} | sort
+	echo "# Change it with \`agentrq-rp-pro rekey\` (deploy/README.md), never by editing it"
+	echo "# here."
+	for k in "${!SEC[@]}"; do
+		[ -z "${SEC[$k]}" ] || envline "$k" "${SEC[$k]}"
+	done | sort
 } | writef "$SECRETS" 0600
 {
 	echo "# Written by setup.sh: what it was told. Secrets are in secrets.env."
@@ -1329,9 +1373,6 @@ pg_host=db pg_port=5432
 	envline AGENTRQ_STORAGE_DIR /_storage
 	envline AGENTRQ_AUTH_JWT_SECRET "${SEC[JWT_SECRET]}"
 	envline AGENTRQ_SECRETS_ENCRYPTION_KEY "${SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]}"
-	# Its old name, the only one agentrq-pro v0.4.4 and older read.
-	envline AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY "${SEC[AGENTRQ_SECRETS_ENCRYPTION_KEY]}"
-	[ -z "$other" ] || envline AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY "$other"
 	envline AGENTRQ_AUTH_ROOT_ACCESS_TOKEN "${SEC[ROOT_ACCESS_TOKEN]}"
 	envline AGENTRQ_AUTH_ROOT_LOGIN_ENABLED true
 	[ "$SIGN_IN" != yes ] || envline AGENTRQ_AUTHN_ENABLED true
@@ -1415,7 +1456,7 @@ say "wrote $DIR (database: $DB, profiles: $profiles)"
 standby_code() {
 	[ "$STANDBY" = yes ] && [ -n "$other" ] || return 0
 	if [ -z "$RENDER" ] && ! "$DIR/ctl.sh" can-rekey; then
-		say "this standby has both keys, but its image ($IMAGE) could not be shown to read two, which takes agentrq-pro v0.7.0 or later (see above). Put that right, with --image if it is older, run this again, and take the code it then ends with to the leader"
+		say "this standby has both keys, but its image ($IMAGE) could not be shown to read two (see above). Put that right, with --image if it is an older one, run this again, and take the code it then ends with to the leader"
 		return 0
 	fi
 	local sum
@@ -1522,7 +1563,7 @@ Environment=TMPDIR=$CONTAINERD_TMP
 EOF
 	ln -sfn "$DIR/ctl.sh" /usr/local/sbin/agentrq-rp-pro
 	systemctl daemon-reload
-	systemctl enable agentrq-rp-pro-volume.service agentrq-rp-pro.service >/dev/null 2>&1
+	systemctl enable agentrq-rp-pro-volume.service >/dev/null 2>&1
 }
 
 # tmp_in_memory: containerd and its shims, those that run, have their folder for
@@ -1584,6 +1625,8 @@ units
 docker_state
 operator
 firewall
+image_reads_key "Nothing was started"
+systemctl enable agentrq-rp-pro.service >/dev/null 2>&1
 if [ "$START" = no ]; then
 	say "not started (--no-start): agentrq-rp-pro up starts it"
 	standby_code

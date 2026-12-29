@@ -80,6 +80,60 @@ func TestOrganizationSteps(t *testing.T) {
 		if missing, err := s.ListAccountsWithoutPersonal(ctx); !slices.Equal(missing, []int64{7, 8}) || err != nil {
 			t.Errorf("%v, %v", missing, err)
 		}
+		// A guest is none of them, unless they have their own all the same.
+		if _, err := s.GetGuest(ctx, 8); !errors.Is(err, ErrNotFound) {
+			t.Errorf("no guest: %v", err)
+		}
+		saved := func(when string, invitation, want int64) {
+			t.Helper()
+			s.must(s.SaveGuest(ctx, model.Guest{ID: 8, CreatedAt: at, InvitationID: invitation}))
+			if g, err := s.GetGuest(ctx, 8); g.InvitationID != want || g.ID != 8 || err != nil {
+				t.Errorf("%s: %+v, %v", when, g, err)
+			}
+		}
+		saved("a guest", 5, 5)
+		saved("with another invitation", 6, 6)
+		if gone, err := s.DeleteUndecided(ctx, 8); !gone || err != nil {
+			t.Errorf("undecided: %v, %v", gone, err)
+		}
+		saved("again", 5, 5)
+		is := func(when string, id int64, want bool) {
+			t.Helper()
+			if none, err := s.HasNone(ctx, id); none != want || err != nil {
+				t.Errorf("%s: %v, %v", when, none, err)
+			}
+		}
+		is("a guest", 8, true)
+		is("no guest", 7, false)
+		s.must(s.CreateMembers(ctx, []model.Member{memberRow(8, 88, 8, model.RoleAdmin)}))
+		is("with their own beside the row", 8, false)
+		s.must(s.DeleteMemberships(ctx, 8))
+		s.must(s.CreateMembers(ctx, []model.Member{memberRow(600, 88, 8, model.RoleMember)}))
+		is("in another", 8, true)
+		s.must(s.DeleteMemberships(ctx, 8))
+		s.must(s.CreateMembers(ctx, []model.Member{memberRow(8, 89, 8, model.RoleAdmin)}))
+		s.must(s.CreateOrganizations(ctx, []model.Organization{organizationRow(89)}))
+		is("with their own", 8, false)
+		if _, err := s.SaveDeleted(ctx, 89, at); err != nil {
+			t.Error(err)
+		}
+		is("with their own deleted", 8, true)
+		s.must(s.DeleteGuest(ctx, 8))
+		is("with their own deleted and no row", 8, true)
+		s.must(s.SaveGuest(ctx, model.Guest{ID: 8, CreatedAt: at, InvitationID: 6}))
+		s.must(s.DeleteOrganization(ctx, 89))
+		s.must(s.DeleteMemberships(ctx, 8))
+		s.must(s.SaveDecided(ctx, 8))
+		saved("decided", 6, 0)
+		if gone, err := s.DeleteUndecided(ctx, 8); gone || err != nil {
+			t.Errorf("decided: %v, %v", gone, err)
+		}
+		if missing, err := s.ListAccountsWithoutPersonal(ctx); !slices.Equal(missing, []int64{7}) || err != nil {
+			t.Errorf("beside a guest: %v, %v", missing, err)
+		}
+		if c, err := s.CountPersonal(ctx); c.Accounts != 1 || err != nil {
+			t.Errorf("beside a guest: %+v, %v", c, err)
+		}
 		if made, err := s.CreateMember(ctx, memberRow(7, 70, 7, model.RoleAdmin)); !made || err != nil {
 			t.Errorf("%v, %v", made, err)
 		}
@@ -91,6 +145,10 @@ func TestOrganizationSteps(t *testing.T) {
 		s.must(s.CreateOrganizations(ctx, []model.Organization{organizationRow(80)}))
 		if c, err := s.CountPersonal(ctx); c != (model.Counts{Accounts: 2, Members: 2, Organizations: 2}) || err != nil {
 			t.Errorf("%+v, %v", c, err)
+		}
+		s.must(s.DeleteGuest(ctx, 8))
+		if _, err := s.GetGuest(ctx, 8); !errors.Is(err, ErrNotFound) {
+			t.Errorf("a guest no longer: %v", err)
 		}
 		for id, want := range map[int64]int64{7: 1, 9: 0} {
 			if n, err := s.CountAccounts(ctx, id); n != want || err != nil {
@@ -245,6 +303,9 @@ func TestStepsNotRead(t *testing.T) {
 	}{
 		"the views": {"row", func() error { _, _, err := tables.ListViews(ctx, "users"); return err }},
 		"the uses":  {"row", func() error { _, err := tables.ListUses(ctx, "users"); return err }},
+		"has none":  {"row", func() error { _, err := s.HasNone(ctx, 7); return err }},
+		"deleted":   {"row", func() error { _, err := s.GetDeleted(ctx, 7); return err }},
+		"a guest":   {"query", func() error { _, err := s.GetGuest(ctx, 7); return err }},
 	} {
 		stop := s.fail(step.op, 1)
 		if err := step.do(); !errors.Is(err, errDown) {

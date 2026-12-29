@@ -7,6 +7,7 @@ package teams
 import (
 	"context"
 	"reflect"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -38,7 +39,8 @@ type Hooks struct {
 	// already.
 	MemberLeaving func(tx *gorm.DB, teamID, callerID, userID int64, at time.Time) error
 	// WorkspaceUnshared runs when a workspace stops being shared with a
-	// team, or its tasks, shared until then, are held back from the team.
+	// team, or its tasks, shared until then, are held back from the team:
+	// before the share's row changes, so its tasks are held before that.
 	WorkspaceUnshared func(tx *gorm.DB, teamID, workspaceID, userID int64, at time.Time) error
 	// PanoDocUnshared runs when a Pano doc leaves a team, its share gone. A
 	// doc deleted is told by the server's addon.Hooks.PanoDocDeleted, which
@@ -129,8 +131,18 @@ func moveAccountID(tx *gorm.DB, oldID, newID int64) error {
 		func(f func(*gorm.DB, int64, int64) error) error { return f(tx, oldID, newID) })
 }
 
+// accountFrozen is what Teams does, whether it is on or not, when the sign-in add-on
+// closes and keeps the account of somebody who is in an organization no more.
+func accountFrozen(tx *gorm.DB, accountID int64) error {
+	// A server set up without Teams, as a test's may be, has none of its rows.
+	if !slices.ContainsFunc(addon.Registered(), func(a addon.AddOn) bool { return a.Name == AddOn.Name }) {
+		return nil
+	}
+	return teamrepo.New(nil, hookDeps(nil)).Freeze(tx, accountID, time.Now())
+}
+
 // serverHooks are Teams' part in the server's own changes (teamrepo.Hooks),
-// and in an account's deletion, whether Teams is on or not.
+// and in an account's deletion and emptying, whether Teams is on or not.
 func serverHooks() addon.Hooks {
 	h := teamrepo.Hooks()
 	// The hooks write in the server's transaction, and add no one to a team.
@@ -142,6 +154,16 @@ func serverHooks() addon.Hooks {
 		}
 		addon.AfterCommit(tx, func(ctx context.Context) {
 			upkeep.AccountLeft(ctx, userID, teams.Left, teams.Ended, wakePurge)
+		})
+		return nil
+	}
+	h.AccountEmptied = func(tx *gorm.DB, userID int64, at time.Time) error {
+		teams, err := store.EmptyAccount(tx, userID, at)
+		if err != nil {
+			return err
+		}
+		addon.AfterCommit(tx, func(ctx context.Context) {
+			upkeep.AccountEmptied(ctx, userID, teams.Left, teams.Ended, wakePurge)
 		})
 		return nil
 	}

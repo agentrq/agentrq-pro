@@ -157,11 +157,11 @@ func (o objects) RelateOwners(ctx context.Context, t model.ObjectType, id int64)
 }
 
 func (o objects) IsMember(ctx context.Context, userID int64, t model.ObjectType, id int64) (bool, error) {
-	return o.GetMembership(ctx, userID, t, id)
+	return o.GetMembership(ctx, userID, userID, t, id)
 }
 
 func (o objects) IsOwners(ctx context.Context, userID int64, t model.ObjectType, id int64) (bool, error) {
-	n, err := o.CountOwned(ctx, userID, t, id)
+	n, err := o.CountOwned(ctx, userID, userID, t, id)
 	return n > 0, err
 }
 
@@ -222,51 +222,58 @@ func TestAnUnknownType(t *testing.T) {
 	}
 }
 
-// A member of the object's organization is one whichever membership it is, and
-// nobody else is. A relation to an organization the object's owner is not in is
-// none: it gives the object to nobody.
 func TestIsMember(t *testing.T) {
 	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		// Ada's account in Bob's organization, apart from her own.
+		const atBobs = int64(557)
 		for _, k := range kinds {
-			must(t, insert(db, k, 100, ada), db.Create(&model.Relation{CreatedAt: time.Now(), OrganizationID: bobs, ObjectType: k.stored, ObjectID: 100}).Error)
+			must(t, insert(db, k, 100, atBobs), db.Create(&model.Relation{CreatedAt: time.Now(), OrganizationID: bobs, ObjectType: k.stored, ObjectID: 100}).Error)
 		}
 		must(t, join(db, 555, bobs, stranger), join(db, 556, adas, bob))
+		// No account in it until she joins: that she is in another is nothing.
 		for _, k := range kinds {
 			for _, user := range []int64{ada, bob, stranger} {
-				if got, err := repo(db).IsMember(ctx, user, k.stored, 100); got || !errors.Is(err, repository.ErrNotFound) {
-					t.Errorf("%s, in an organization its owner is not in, account %d: %v, %v", k.of, user, got, err)
+				if got, err := repo(db).GetMembership(ctx, user, atBobs, k.stored, 100); got || !errors.Is(err, repository.ErrNotFound) {
+					t.Errorf("%s, of an account in no organization, for %d: %v, %v", k.of, user, got, err)
 				}
 			}
 		}
-		must(t, join(db, 557, bobs, ada))
+		must(t, join(db, atBobs, bobs, ada))
 		for _, k := range kinds {
-			for user, want := range map[int64]bool{ada: true, bob: true, stranger: true, 1234: false} {
-				if got, err := repo(db).IsMember(ctx, user, k.stored, 100); got != want || err != nil {
+			for user, want := range map[int64]bool{ada: true, bob: false, stranger: false, 1234: false} {
+				if got, err := repo(db).GetMembership(ctx, user, atBobs, k.stored, 100); got != want || err != nil {
 					t.Errorf("%s, account %d: %v, %v", k.of, user, got, err)
 				}
 			}
-			if _, err := repo(db).IsMember(ctx, ada, k.stored, 101); !errors.Is(err, repository.ErrNotFound) {
+			if _, err := repo(db).GetMembership(ctx, ada, atBobs, k.stored, 101); !errors.Is(err, repository.ErrNotFound) {
 				t.Errorf("%s with no relation: %v", k.of, err)
+			}
+		}
+		// From her own account it is not to be had.
+		for _, k := range kinds {
+			if got, err := repo(db).GetMembership(ctx, ada, ada, k.stored, 100); got || err != nil {
+				t.Errorf("%s, from another account of hers: %v, %v", k.of, got, err)
 			}
 		}
 		// The same id is another object under another type.
 		must(t, db.Model(&model.Relation{}).Where("object_type = ?", model.ObjectMachine).Update("organization_id", adas).Error)
 		for of, want := range map[model.ObjectType]bool{model.ObjectWorkspace: true, model.ObjectMachine: false, model.ObjectPano: true} {
-			if got, err := repo(db).IsMember(ctx, stranger, of, 100); got != want || err != nil {
-				t.Errorf("the stranger and the %d with the machine's id: %v, %v", of, got, err)
+			got, err := repo(db).GetMembership(ctx, ada, atBobs, of, 100)
+			if got != want || (err != nil) == want {
+				t.Errorf("Ada and the %d with the machine's id: %v, %v", of, got, err)
 			}
 		}
 	})
 }
 
-// Without a relation an object is its owner's, and of who is in the owner's
-// Personal organization: not in another the owner is in.
+// Without a relation an object is its owner's: not of who else is in their
+// organization.
 func TestIsOwners(t *testing.T) {
 	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
 		must(t, join(db, 555, bobs, ada), join(db, 556, adas, stranger))
 		for _, k := range kinds {
 			must(t, insert(db, k, 100, ada), insert(db, k, 101, 1234))
-			for user, want := range map[int64]bool{ada: true, bob: false, stranger: true, 1234: false} {
+			for user, want := range map[int64]bool{ada: true, bob: false, stranger: false, 1234: false} {
 				if got, err := repo(db).IsOwners(ctx, user, k.stored, 100); got != want || err != nil {
 					t.Errorf("%s, account %d: %v, %v", k.of, user, got, err)
 				}
@@ -314,6 +321,40 @@ func TestRelateOwners(t *testing.T) {
 	})
 }
 
+// What is not there is refused as another's is, so an answer never tells the
+// two apart. A built-in, which is nobody's, is everybody's to ask about.
+func TestCheckOfWhatIsNotThere(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		c := controller.New(controller.Params{Repository: repo(db).Repository, Now: time.Now,
+			Count: func(context.Context, addon.Count) {}})
+		check := func(user int64, k kind, id int64) bool {
+			got, err := c.Check(ctx, entity.Request{UserID: user, ObjectType: entity.ObjectType(k.of), ObjectID: id})
+			must(t, err)
+			return got
+		}
+		for _, k := range kinds {
+			must(t, insert(db, k, 100, ada))
+			if !check(ada, k, 100) || check(bob, k, 100) {
+				t.Errorf("%s: Ada's is not hers alone", k.of)
+			}
+			for _, id := range []int64{0, 999} {
+				if check(ada, k, id) || check(bob, k, id) {
+					t.Errorf("%s %d, which is not there, is not refused", k.of, id)
+				}
+			}
+		}
+		must(t, db.Table("sessions").Create(map[string]any{"id": 1, "user_id": ada, "machine_id": 100, "workspace_id": 998,
+			"kind": "claude-code", "status": "exited", "created_at": time.Now(), "updated_at": time.Now()}).Error)
+		if !check(ada, kinds[0], 998) || check(bob, kinds[0], 998) {
+			t.Error("a workspace gone, with a session of Ada's, is not hers alone")
+		}
+		must(t, insert(db, kinds[6], 400, 0))
+		if !check(bob, kinds[6], 400) {
+			t.Error("a built-in hook is refused")
+		}
+	})
+}
+
 // The first start fills the table, and a later one repairs what an older
 // release did meanwhile: made, deleted, a workspace's id reset. What is right
 // stays as it is.
@@ -336,18 +377,19 @@ func TestCatchUp(t *testing.T) {
 		}
 		wantRelations(t, db, first...)
 
-		// One of Ada's is in Bob's organization by now, as she is, which stays.
+		// One of Ada's names Bob's organization, which she has joined since: her
+		// own account is not in it.
 		must(t, join(db, 555, bobs, ada), db.Exec("UPDATE addon_authz_relations SET organization_id = 80 WHERE object_type = 2 AND object_id = 100").Error,
 			db.Exec("UPDATE workspaces SET id = 101 WHERE id = 100").Error,
 			db.Exec("DELETE FROM machines WHERE id = 200").Error,
 			insert(db, kinds[1], 201, bob),
 			// Its organization is not there.
 			db.Exec("UPDATE addon_authz_relations SET organization_id = 71 WHERE object_type = 3 AND object_id = 100").Error)
-		if c, err := repo(db).CatchUp(ctx); err != nil || c != (entity.Counts{Objects: 16, Related: 16, Created: 3, Deleted: 3}) {
+		if c, err := repo(db).CatchUp(ctx); err != nil || c != (entity.Counts{Objects: 16, Related: 16, Created: 4, Deleted: 4}) {
 			t.Errorf("after an older release: %+v, %v", c, err)
 		}
 		want := slices.Clone(first)
-		want[0], want[2], want[3] = "1:101:70", "2:100:80", "2:201:80"
+		want[0], want[3] = "1:101:70", "2:201:80"
 		wantRelations(t, db, want...)
 	})
 }
@@ -854,7 +896,7 @@ func TestReadsFail(t *testing.T) {
 	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
 		must(t, insert(db, kinds[0], 100, ada))
 		t.Run("the relation", func(t *testing.T) {
-			failNth(t, db, "query", 1, down)
+			failNth(t, db, "row", 1, down)
 			if member, err := repo(db).IsMember(ctx, ada, model.ObjectWorkspace, 100); member || !errors.Is(err, down) || errors.Is(err, repository.ErrNotFound) {
 				t.Errorf("%v, %v", member, err)
 			}

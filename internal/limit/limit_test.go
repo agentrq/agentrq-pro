@@ -5,6 +5,7 @@
 package limit
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -76,17 +77,17 @@ func TestTake(t *testing.T) {
 	var refusal *addon.Refusal
 	err := Take(tx, 7, things, 8, 9)
 	if !errors.As(err, &refusal) || refusal.Status != http.StatusForbidden ||
-		refusal.Message != "Your organization has reached its limit of active things (3). Drop one first, or ask the admin of this server for more." {
+		refusal.Message != "You have reached your limit of active things (3). Drop one first, or ask the admin of this server for more." {
 		t.Errorf("with no place left: %v", err)
 	}
 	// How many have to go is said as it is, and what else may help.
 	over, things.Note, things.Else = 6, "Those of others count too.", "leave"
-	if err := Take(tx, 7, things, 8, 9); err == nil || err.Error() != "Your organization has reached its limit of active things (3). Those of others count too. Drop 6 first, leave, or ask the admin of this server for more." {
+	if err := Take(tx, 7, things, 8, 9); err == nil || err.Error() != "You have reached your limit of active things (3). Those of others count too. Drop 6 first, leave, or ask the admin of this server for more." {
 		t.Errorf("far over the limit: %v", err)
 	}
 	// Where the limit is zero, nothing else helps.
 	places = 0
-	if err := Take(tx, 7, things, 8, 9); err == nil || err.Error() != "Your organization has reached its limit of active things (0). Those of others count too. Drop 6 first, or ask the admin of this server for more." {
+	if err := Take(tx, 7, things, 8, 9); err == nil || err.Error() != "You have reached your limit of active things (0). Those of others count too. Drop 6 first, or ask the admin of this server for more." {
 		t.Errorf("a limit of zero: %v", err)
 	}
 	places, over = 3, 0
@@ -103,6 +104,133 @@ func TestTake(t *testing.T) {
 	}
 	if ErrMeanwhile.Error() != "somebody else took a place meanwhile" {
 		t.Errorf("the error reads %q", ErrMeanwhile)
+	}
+}
+
+// What the add-on with plans says is passed on, and without one nobody has any.
+func TestPlans(t *testing.T) {
+	t.Cleanup(func() { HavePlans(nil); HaveValues(nil); HadPlans(nil) })
+	if p, err := PlanOf(nil, 7); err != nil || p != (Plan{}) {
+		t.Errorf("without plans: %+v, %v", p, err)
+	}
+	if all, err := AllPlans(t.Context()); err != nil || all != nil {
+		t.Errorf("without plans: %v, %v", all, err)
+	}
+	if ids, err := ClosedAccounts(t.Context()); err != nil || ids != nil {
+		t.Errorf("without plans, closed: %v, %v", ids, err)
+	}
+	if v, err := ValuesOf(t.Context(), 2); err != nil || v != nil {
+		t.Errorf("without limits: %v, %v", v, err)
+	}
+	tx, down := &gorm.DB{}, errors.New("down")
+	if away, err := PlansAway(tx); away || err != nil {
+		t.Errorf("without the add-on: %v, %v", away, err)
+	}
+	HadPlans(func(in *gorm.DB) (bool, error) { return in == tx, down })
+	if away, err := PlansAway(tx); !away || err != down {
+		t.Errorf("while it does not run: %v, %v", away, err)
+	}
+	HavePlans(&Plans{
+		Of: func(in *gorm.DB, account int64) (Plan, error) {
+			return Plan{ID: 2, Agents: account, Extra: 3}, nil
+		},
+		All: func(context.Context) ([]NamedPlan, error) { return []NamedPlan{{ID: 2, Name: "Pro"}}, nil },
+	})
+	if ids, err := ClosedAccounts(t.Context()); err != nil || ids != nil {
+		t.Errorf("plans that close none: %v, %v", ids, err)
+	}
+	plans.Load().Closed = func(context.Context) ([]int64, error) { return []int64{7}, down }
+	if ids, err := ClosedAccounts(t.Context()); err != down || !slices.Equal(ids, []int64{7}) {
+		t.Errorf("closed: %v, %v", ids, err)
+	}
+	HaveValues(func(_ context.Context, plan int16) (map[string]int64, error) {
+		return map[string]int64{"data": int64(plan)}, nil
+	})
+	if away, err := PlansAway(tx); away || err != nil {
+		t.Errorf("while it runs: %v, %v", away, err)
+	}
+	if p, err := PlanOf(tx, 7); err != nil || p != (Plan{ID: 2, Agents: 7, Extra: 3}) {
+		t.Errorf("the plan is %+v, %v", p, err)
+	}
+	if all, err := AllPlans(t.Context()); err != nil || len(all) != 1 || all[0].Name != "Pro" {
+		t.Errorf("the plans are %v, %v", all, err)
+	}
+	if v, err := ValuesOf(t.Context(), 2); err != nil || v["data"] != 2 {
+		t.Errorf("it allows %v, %v", v, err)
+	}
+}
+
+// Without plans, or ones that do not say, nobody is without a subscription.
+func TestUnsubscribed(t *testing.T) {
+	t.Cleanup(func() { HavePlans(nil) })
+	for what, c := range map[string]struct {
+		plans *Plans
+		want  bool
+	}{
+		"no plans":     {nil, false},
+		"never asked":  {&Plans{}, false},
+		"what is said": {&Plans{Unsubscribed: func(_ *gorm.DB, account int64) (bool, error) { return account == 7, nil }}, true},
+	} {
+		HavePlans(c.plans)
+		if got, err := Unsubscribed(nil, 7); err != nil || got != c.want {
+			t.Errorf("%s: %v, %v", what, got, err)
+		}
+	}
+}
+
+// Who has a plan is told where to get another, and a plan that is not known is
+// no refusal.
+func TestTakeWithAPlan(t *testing.T) {
+	only(t)
+	t.Cleanup(func() { HavePlans(nil) })
+	down := errors.New("down")
+	var failing error
+	if HavePlans(nil); HasPlans() {
+		t.Error("there are plans with nobody to ask")
+	}
+	HavePlans(&Plans{Of: func(*gorm.DB, int64) (Plan, error) { return Plan{ID: 2}, failing }})
+	if !HasPlans() {
+		t.Error("there are no plans")
+	}
+	Keep(func(*gorm.DB, int64, []int64, Kind) (int64, int64, error) { return 3, 1, nil })
+	things := Kind{Key: "things", Label: "Things", Free: "Drop"}
+	if err := Take(nil, 7, things); err == nil || err.Error() != "You have reached your limit of things (3). Drop one first, or get more under Settings, Billing." {
+		t.Errorf("refused with %v", err)
+	}
+	// Who is no admin has no Billing to go to.
+	var lost error
+	HavePlans(&Plans{Of: func(*gorm.DB, int64) (Plan, error) { return Plan{ID: 2, Extra: 2}, failing }, Member: func(_ *gorm.DB, account int64) (bool, error) { return account == 7, lost }})
+	if err := Take(nil, 7, things); err == nil || err.Error() != "You have reached your limit of things (3). Drop one first, or ask an admin of your organization for more." {
+		t.Errorf("a member: %v", err)
+	}
+	// Agents that were bought are the organization's, and it is not said who
+	// has them. Another kind has none.
+	agents := Kind{Key: Agents, Label: "Active agent connections", Free: "Stop"}
+	if err := Take(nil, 8, agents); err == nil || err.Error() != "You have reached your limit of active agent connections (3). No additional agent connection is free. Stop one first, or get more under Settings, Billing." {
+		t.Errorf("with agents bought: %v", err)
+	}
+	lost = down
+	if err := Take(nil, 7, things); !errors.Is(err, down) || errors.As(err, new(*addon.Refusal)) {
+		t.Errorf("not known who it is: %v", err)
+	}
+	failing = down
+	var refusal *addon.Refusal
+	if err := Take(nil, 7, things); !errors.Is(err, down) || errors.As(err, &refusal) {
+		t.Errorf("not known: %v", err)
+	}
+}
+
+func TestCount(t *testing.T) {
+	at := Category{"All", "All there is."}
+	only(t, Kind{Key: "things", Label: "Things", Help: "All.", Free: "Drop", Category: at, Count: func(_ *gorm.DB, account int64) (int64, error) { return account, nil }},
+		Kind{Key: "data", Label: "Data", Help: "All.", Category: at, Deletes: true})
+	if n, err := Count(nil, "things", 7); err != nil || n != 7 {
+		t.Errorf("counted %d, %v", n, err)
+	}
+	for _, key := range []string{"data", "nothing"} {
+		if n, err := Count(nil, key, 7); err != nil || n != -1 {
+			t.Errorf("counted %d of %s, %v", n, key, err)
+		}
 	}
 }
 
