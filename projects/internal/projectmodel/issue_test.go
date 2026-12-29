@@ -51,6 +51,27 @@ func TestIssueEnums(t *testing.T) {
 	}
 }
 
+// A schedule that runs once is the run itself, still to be begun; one that
+// comes round again makes tasks, and is none of the issue's.
+func TestIssueTaskStatus(t *testing.T) {
+	for _, c := range []struct{ status, schedule, want string }{
+		{"ongoing", "", "ongoing"},
+		{"completed", "0 9 1 1 *", "completed"},
+		{"paused", "", "paused"},
+		{"cron", "0 9 1 1 *", "notstarted"},
+		{"paused", "30 14 24 DEC ?", "notstarted"},
+		{"cron", "0 9 * * *", "cron"},
+		{"paused", "0 9 * * *", "cron"},
+		{"cron", "0 9 1 * *", "cron"},
+		{"cron", "0 9 1 1 1", "cron"},
+		{"cron", "@daily", "cron"},
+	} {
+		if got := IssueTaskStatus(c.status, c.schedule); got != c.want {
+			t.Errorf("a %s task scheduled %q is %q to its issue, want %q", c.status, c.schedule, got, c.want)
+		}
+	}
+}
+
 // An issue is blocked while a task is, completed once all are, and ongoing in
 // between as soon as one has started; a rejected one counts only among its
 // kind, and a schedule never.

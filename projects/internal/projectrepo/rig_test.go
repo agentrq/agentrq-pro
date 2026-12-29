@@ -161,6 +161,14 @@ func (c fakeCore) CreateIssueTask(ctx context.Context, t coremodel.Task, w Issue
 func (c fakeCore) UpdateTask(ctx context.Context, t coremodel.Task) (coremodel.Task, error) {
 	var out coremodel.Task
 	err := c.change(ctx, func(tx *gorm.DB) error {
+		var from coremodel.TaskState
+		var before []string
+		if err := tx.Model(&coremodel.Task{}).Where("id = ?", t.ID).Pluck("status", &before).Error; err != nil {
+			return err
+		}
+		if len(before) == 1 && before[0] == "paused" {
+			from = coremodel.TaskStatePaused
+		}
 		res := tx.Model(&coremodel.Task{}).Where("id = ?", t.ID).Updates(map[string]any{"status": t.Status, "updated_at": t.UpdatedAt})
 		if res.Error != nil {
 			return res.Error
@@ -172,7 +180,7 @@ func (c fakeCore) UpdateTask(ctx context.Context, t coremodel.Task) (coremodel.T
 			return err
 		}
 		// The move, with the agent that made it, as AgentRQ records it.
-		if err := tx.Create(&coremodel.TaskStateTransition{ID: testIDs(), TaskID: t.ID, AgentID: callerOf(ctx).AgentID}).Error; err != nil {
+		if err := tx.Create(&coremodel.TaskStateTransition{ID: testIDs(), TaskID: t.ID, AgentID: callerOf(ctx).AgentID, FromState: from}).Error; err != nil {
 			return err
 		}
 		return c.hooks.TaskChanged(tx, taskOf(out))

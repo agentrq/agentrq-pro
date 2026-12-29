@@ -494,20 +494,58 @@ func (r *repository) CountSubIssues(ctx context.Context, parentIDs []int64) ([]S
 	return rows, err
 }
 
-// CountIssueTasks counts the tasks of each issue, schedules left out.
+// CountIssueTasks counts the tasks of each issue that has any, repeating
+// schedules left out and the completed ones that expired among them.
 func (r *repository) CountIssueTasks(ctx context.Context, issueIDs []int64) ([]IssueTaskCount, error) {
-	rows := []IssueTaskCount{}
+	counts := []IssueTaskCount{}
 	if len(issueIDs) == 0 {
-		return rows, nil
+		return counts, nil
 	}
-	err := r.conn(ctx).Model(&projectmodel.IssueTask{}).
-		Select("addon_projects_issue_tasks.issue_id, SUM(CASE WHEN tasks.status = ? THEN 0 ELSE 1 END) AS total, "+
-			"SUM(CASE WHEN tasks.status IN ? THEN 1 ELSE 0 END) AS completed, SUM(CASE WHEN tasks.status = ? THEN 1 ELSE 0 END) AS rejected",
-			projectmodel.RejectedTaskStatus, projectmodel.CompletedTaskStatuses, projectmodel.RejectedTaskStatus).
+	// Grouped by what the rule reads, which SQL cannot tell: a schedule that
+	// runs once counts.
+	var rows []struct {
+		IssueID              int64
+		Status, CronSchedule string
+		N                    int64
+	}
+	db := r.conn(ctx)
+	if err := db.Model(&projectmodel.IssueTask{}).
+		Select("addon_projects_issue_tasks.issue_id, tasks.status, COALESCE(tasks.cron_schedule, '') AS cron_schedule, COUNT(*) AS n").
 		Joins("JOIN tasks ON tasks.id = addon_projects_issue_tasks.task_id").
-		Where("addon_projects_issue_tasks.issue_id IN ? AND "+taskStatus+" <> 'cron'", issueIDs).
-		Group("addon_projects_issue_tasks.issue_id").Scan(&rows).Error
-	return rows, err
+		Where("addon_projects_issue_tasks.issue_id IN ?", issueIDs).
+		Group("addon_projects_issue_tasks.issue_id, tasks.status, tasks.cron_schedule").Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	var expired []projectmodel.Issue
+	if err := db.Select("id, expired_tasks").Where("id IN ? AND expired_tasks <> 0", issueIDs).Find(&expired).Error; err != nil {
+		return nil, err
+	}
+	at := map[int64]int{}
+	of := func(issueID int64) *IssueTaskCount {
+		i, ok := at[issueID]
+		if !ok {
+			i, at[issueID] = len(counts), len(counts)
+			counts = append(counts, IssueTaskCount{IssueID: issueID})
+		}
+		return &counts[i]
+	}
+	for _, row := range rows {
+		switch projectmodel.IssueStatusOfTask(projectmodel.IssueTaskStatus(row.Status, row.CronSchedule)) {
+		case projectmodel.IssueStatusUnknown:
+		case projectmodel.IssueStatusRejected:
+			of(row.IssueID).Rejected += row.N
+		case projectmodel.IssueStatusCompleted:
+			c := of(row.IssueID)
+			c.Total, c.Completed = c.Total+row.N, c.Completed+row.N
+		default:
+			of(row.IssueID).Total += row.N
+		}
+	}
+	for _, iss := range expired {
+		c := of(iss.ID)
+		c.Total, c.Completed = c.Total+iss.ExpiredTasks, c.Completed+iss.ExpiredTasks
+	}
+	return counts, nil
 }
 
 // ListIssueTasks is the tasks working on an issue, newest first, with their
@@ -805,7 +843,7 @@ func issueChanges(tx *gorm.DB, iss projectmodel.Issue, u IssueUpdate, project in
 			return nil, nil, ErrIssueTaskOpen
 		}
 		// Set to what its tasks say, it follows them again.
-		over := statusOfTasks(ts)
+		over := statusOfTasks(iss, ts)
 		if over == *u.Status {
 			over = projectmodel.IssueStatusUnknown
 		}

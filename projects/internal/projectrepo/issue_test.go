@@ -303,11 +303,19 @@ func TestIssueWhoseTaskIsPaused(t *testing.T) {
 			}
 			open(true)
 		}
-		g.status(t, ctx, task.ID, "completed", 4)
+		// Neither does one on an issue others move, or set by hand.
+		if err := g.db.Model(&projectmodel.Issue{ID: iss.ID}).UpdateColumns(map[string]any{"status": projectmodel.IssueStatusOngoing, "held_over_status": projectmodel.IssueStatusNotStarted}).Error; err != nil {
+			t.Fatal(err)
+		}
+		g.status(t, ctx, task.ID, "notstarted", 4)
+		if locked {
+			t.Error("a task started again locked its issue")
+		}
+		g.status(t, ctx, task.ID, "completed", 5)
 		if err := g.db.Model(&coremodel.Task{ID: task.ID}).Update("cron_schedule", "0 9 * * *").Error; err != nil {
 			t.Fatal(err)
 		}
-		g.status(t, ctx, task.ID, "paused", 5)
+		g.status(t, ctx, task.ID, "paused", 6)
 		if now := g.now(t, iss.ID); now.Status != projectmodel.IssueStatusCompleted {
 			t.Errorf("a paused schedule moved its issue to %v", now.Status)
 		}
@@ -433,6 +441,112 @@ func TestIssueFollowsAllItsTasks(t *testing.T) {
 		if _, err := g.workOn(ctx, iss.ID, 424242, pjAlice); !errors.Is(err, coredb.ErrNotFound) {
 			t.Errorf("in no workspace: %v, want not found", err)
 		}
+	})
+}
+
+// A completed task that expired still counts: the issue does not go back, its
+// progress stays, and a status set by hand holds until the tasks move on.
+func TestExpiredTasksStillCount(t *testing.T) {
+	forEachIssueDB(t, func(t *testing.T, g issueRig) {
+		ctx := context.Background()
+		iss := g.issue(t, g.p.ID, "Old", nil)
+		expire := func(id int64) {
+			t.Helper()
+			if err := g.r.DeleteTask(limit.Expiring(ctx), pjBackend, id, pjAlice); err != nil {
+				t.Fatal(err)
+			}
+		}
+		is := func(what string, status, over projectmodel.IssueStatus, total, completed int64) {
+			t.Helper()
+			now := g.now(t, iss.ID)
+			counts, err := g.r.CountIssueTasks(ctx, []int64{iss.ID})
+			if err != nil || len(counts) != 1 || counts[0] != (IssueTaskCount{IssueID: iss.ID, Total: total, Completed: completed}) {
+				t.Errorf("%s: tasks counted %+v, %v, want %d of %d", what, counts, err, completed, total)
+			}
+			if now.Status != status || now.HeldOverStatus != over {
+				t.Errorf("%s: %v over %v, want %v over %v", what, now.Status, now.HeldOverStatus, status, over)
+			}
+		}
+		const none, backlog, ongoing = projectmodel.IssueStatusUnknown, projectmodel.IssueStatusBacklog, projectmodel.IssueStatusOngoing
+		first, second := g.mustWorkOn(t, ctx, iss.ID, pjBackend, pjAlice), g.mustWorkOn(t, ctx, iss.ID, pjBackend, pjAlice)
+		g.status(t, ctx, first.ID, "completed", 1)
+		expire(first.ID)
+		third := g.mustWorkOn(t, ctx, iss.ID, pjBackend, pjAlice)
+		is("a task added after one expired", ongoing, none, 3, 1)
+		to := backlog
+		if _, err := g.r.UpdateIssue(ctx, issueChange(iss.ID, g.now(t, iss.ID).Version), IssueUpdate{Status: &to}, 0); err != nil {
+			t.Fatal(err)
+		}
+		g.status(t, ctx, third.ID, "completed", 2)
+		expire(third.ID)
+		g.status(t, ctx, second.ID, "ongoing", 3)
+		is("set by hand, another expired", backlog, ongoing, 3, 2)
+		// With none left there is nothing it stands over.
+		if err := g.db.Model(&coremodel.Task{ID: second.ID}).Update("status", "completed").Error; err != nil {
+			t.Fatal(err)
+		}
+		expire(second.ID)
+		is("the last expired", backlog, none, 3, 3)
+	})
+}
+
+// A task scheduled to run once later is still to be begun: the issue is not
+// completed without it. A repeating schedule says nothing, and what a person
+// set stays.
+func TestIssueWhoseTaskIsScheduled(t *testing.T) {
+	forEachIssueDB(t, func(t *testing.T, g issueRig) {
+		ctx := context.Background()
+		iss := g.issue(t, g.p.ID, "Later", nil)
+		first, second := g.mustWorkOn(t, ctx, iss.ID, pjBackend, pjAlice), g.mustWorkOn(t, ctx, iss.ID, pjBackend, pjAlice)
+		schedule := func(id int64, when string, n int) {
+			t.Helper()
+			if err := g.db.Model(&coremodel.Task{ID: id}).Update("cron_schedule", when).Error; err != nil {
+				t.Fatal(err)
+			}
+			g.status(t, ctx, id, "cron", n)
+		}
+		g.status(t, ctx, first.ID, "completed", 1)
+		schedule(second.ID, "0 9 24 12 *", 2)
+		counts, err := g.r.CountIssueTasks(ctx, []int64{iss.ID})
+		if now := g.now(t, iss.ID); now.Status != projectmodel.IssueStatusOngoing || err != nil || len(counts) != 1 || counts[0].Total != 2 || counts[0].Completed != 1 {
+			t.Errorf("one of two is to run later: %+v, counted %+v, %v", now, counts, err)
+		}
+		if err := g.r.UnlinkIssueTask(ctx, issueChange(iss.ID, 0), first.ID); err != nil {
+			t.Fatal(err)
+		}
+		to := projectmodel.IssueStatusBacklog
+		if _, err := g.r.UpdateIssue(ctx, issueChange(iss.ID, g.now(t, iss.ID).Version), IssueUpdate{Status: &to}, 0); err != nil {
+			t.Fatal(err)
+		}
+		schedule(second.ID, "0 9 * * *", 3)
+		if now := g.now(t, iss.ID); now.Status != to || now.HeldOverStatus != projectmodel.IssueStatusNotStarted {
+			t.Errorf("a repeating schedule: %+v, want what was set by hand", now)
+		}
+	})
+}
+
+// The agent shown is the one of the task the issue shows, whichever moved.
+func TestIssueShowsItsCurrentTasksAgent(t *testing.T) {
+	forEachIssueDB(t, func(t *testing.T, g issueRig) {
+		ctx := context.Background()
+		as := func(agent int64) context.Context { return withCaller(ctx, addon.Caller{Origin: "mcp", AgentID: agent}) }
+		iss := g.issue(t, g.p.ID, "Two agents", nil)
+		alices, bobs := g.mustWorkOn(t, ctx, iss.ID, pjBackend, pjAlice), g.mustWorkOn(t, ctx, iss.ID, pjBobs, pjBob)
+		is := func(what string, task, agent int64) {
+			t.Helper()
+			if now := g.now(t, iss.ID); now.TaskID != task || now.AgentID != agent {
+				t.Errorf("%s: task %d by agent %d, want %d by %d", what, now.TaskID, now.AgentID, task, agent)
+			}
+		}
+		g.status(t, as(7), alices.ID, "ongoing", 1)
+		is("one started", alices.ID, 7)
+		g.status(t, as(7), alices.ID, "completed", 2)
+		is("completed, the other not begun", bobs.ID, 0)
+		g.status(t, as(8), bobs.ID, "ongoing", 3)
+		g.status(t, as(7), alices.ID, "ongoing", 4)
+		is("both ongoing", alices.ID, 7)
+		g.status(t, as(7), alices.ID, "completed", 5)
+		is("completed while the other runs", bobs.ID, 8)
 	})
 }
 
@@ -679,6 +793,9 @@ func TestExpiredTasksLeaveTheirIssueAsItIs(t *testing.T) {
 			got := g.now(t, iss.ID)
 			expected := want
 			expected.TaskID, expected.Version = step.current, want.Version+step.version
+			if step.expires == first.ID {
+				expected.ExpiredTasks = 1
+			}
 			if !reflect.DeepEqual(got, expected) {
 				t.Errorf("the issue is %+v, want %+v", got, expected)
 			}
@@ -716,7 +833,7 @@ func TestExpiredTasksLeaveTheirIssueAsItIs(t *testing.T) {
 		if got := g.now(t, other.ID); !errors.Is(err, failed) || !reflect.DeepEqual(got, want) || g.taskIssue(want.TaskID) != other.ID {
 			t.Errorf("%v, the issue is %+v, its task on %d", err, got, g.taskIssue(want.TaskID))
 		}
-		if err := leaveExpired(g.db.Table("nothing"), want); err == nil {
+		if err := leaveExpired(g.db.Table("nothing"), want, 0); err == nil {
 			t.Error("worked out without its tasks")
 		}
 	})

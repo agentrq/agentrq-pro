@@ -41,8 +41,9 @@ them, which a member's task works on.
   releases both before waiting. Blocking there deadlocks.
 - **A task paused as somebody left is still to be begun**: its issue stays
   "Not started" and keeps it. `followTaskChange` locks no issue for one, as a
-  removal pauses many in task order, not issue order. A paused schedule reads
-  as `cron` (`taskStatus`), which no issue follows.
+  removal pauses many in task order, not issue order, nor for one started
+  again (`wasPaused`). A paused schedule reads as `cron`, which no issue
+  follows; one that runs once is that run, not started (`IssueTaskStatus`).
 - **Each cap is counted under a row lock**: projects under the team row,
   milestones, links and workspaces under the project row, issues under the
   project row, blockers under the key row. A reached cap is 429, naming it.
@@ -55,11 +56,14 @@ them, which a member's task works on.
   project counts for them all. Holding one's own organization alone lets two
   team-mates, each in another team they share, both take the last place.
 - **The issue follows all its tasks in `Hooks.TaskChanged`**, in the task's
-  transaction (`projectmodel.IssueStatusOfTasks` is the rule). A task on no issue costs one read by key of
-  `addon_projects_issue_tasks`: AgentRQ's task row knows no issue.
+  transaction (`projectmodel.IssueStatusOfTasks` is the rule). A task on no
+  issue costs one read by key of `addon_projects_issue_tasks`: AgentRQ's task
+  row knows no issue.
 - **A status set over the tasks' is kept with the one it stands over**
   (`held_over_status`), not with a flag: it holds until the tasks' own status
   is another. 0 is no hold, so issues from before the column need no migration.
+- **A completed task that expires still counts** (`expired_tasks`): without it
+  an issue under way would go back to not started, and its progress with it.
 - **Only a person sets a status over an open task**: an agent would close an
   issue others still work on.
 - **A task moved leaves its issue in `Hooks.TaskMoved`** unless its new
