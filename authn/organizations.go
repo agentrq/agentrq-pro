@@ -5,7 +5,6 @@
 package authn
 
 import (
-	"errors"
 	"sync/atomic"
 
 	"gorm.io/gorm"
@@ -13,7 +12,6 @@ import (
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/authn/internal/handler"
 	"github.com/agentrq/agentrq-pro/authn/internal/repository"
-	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // What another add-on that builds on the organizations uses. It imports this
@@ -85,13 +83,7 @@ func LockedOut(err error) bool { return repository.LockedOut(err) }
 
 // HoldPerson keeps everyone else who holds the person waiting until tx ends,
 // on every server on the database; nobody is held for one who is not there.
-func HoldPerson(tx *gorm.DB, personID int64) error {
-	err := repository.Accounts{}.Lock(tx, personID)
-	if errors.Is(err, addon.ErrNotFound) {
-		return nil
-	}
-	return err
-}
+func HoldPerson(tx *gorm.DB, personID int64) error { return repository.HoldPerson(tx, personID) }
 
 // Admins selects who is an admin of which organization: organization_id and
 // user_id.

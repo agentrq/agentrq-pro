@@ -264,3 +264,12 @@ func found(res *gorm.DB) error {
 	}
 	return res.Error
 }
+
+// HoldPerson is Lock, and no failure for one who is not there.
+func HoldPerson(tx *gorm.DB, personID int64) error {
+	err := Accounts{}.Lock(tx, personID)
+	if errors.Is(err, addon.ErrNotFound) {
+		return nil
+	}
+	return err
+}

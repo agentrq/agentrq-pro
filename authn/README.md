@@ -160,7 +160,7 @@ Everyone has an organization of their own, named **Personal**, and is its admin.
 
 - **People who have an account already** get theirs at the first start with the add-on on, root too. So does anyone whose account an older release made since. The server's log says how many there are and how many it made. If any account would be left without one, the server does not start, and the log says why.
 - **New people** get theirs at their first sign-in.
-- **Deleting an account** deletes the organizations the person founded, with the add-on on or off. While others are in one of them, that is refused: remove them first. What the person has in other people's organizations is closed, as when they are removed.
+- **Deleting an account** deletes the organizations the person founded, with the add-on on or off. While others are in one of them, that is refused: remove them first. With the add-on off, what their accounts in their other organizations hold is deleted once it is on again. What the person has in other people's organizations is closed, as when they are removed.
 
 **Each person in an organization has an account there of their own.** Joining makes it, empty: what is in it is that person's, and nobody else sees or uses it, an admin neither. To share work, use [teams](../teams/README.md). The profile menu switches between a person's accounts.
 

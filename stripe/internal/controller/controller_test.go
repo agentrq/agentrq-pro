@@ -69,6 +69,8 @@ type broken struct {
 	between func()
 	// telling is what happens right before an organization is told of anything.
 	telling func()
+	// asking is what happens once, right before a person's trial is looked for.
+	asking func()
 }
 
 func (b *broken) fail(call string) error {
@@ -205,6 +207,10 @@ func (b *broken) HoldPerson(ctx context.Context, userID int64) error {
 func (b *broken) HasTrial(ctx context.Context, userID int64) (bool, error) {
 	if err := b.fail("HasTrial"); err != nil {
 		return false, err
+	}
+	if asking := b.asking; asking != nil {
+		b.asking = nil
+		asking()
 	}
 	return b.Repository.HasTrial(ctx, userID)
 }

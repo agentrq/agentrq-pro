@@ -340,6 +340,15 @@ func (c *controller) refresh(ctx context.Context, organizationID int64, made che
 				return was, entity.Bought{}, err
 			}
 			if had {
+				// Unless it is this one, stored by another reading since this
+				// one began: it is read again.
+				latest, err := c.Repository.GetByOrganization(ctx, organizationID)
+				if err != nil {
+					return was, entity.Bought{}, err
+				}
+				if latest.Readings != row.Readings {
+					continue
+				}
 				if err := c.Service.Refuse(ctx, is.SubscriptionID); err != nil {
 					return was, entity.Bought{}, noAnswer(err)
 				}

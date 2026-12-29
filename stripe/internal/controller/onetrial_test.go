@@ -170,6 +170,22 @@ func TestOneTrialAtATime(t *testing.T) {
 			t.Errorf("%q, pages of %d and %d", won, rows[0].CheckoutUserID, rows[1].CheckoutUserID)
 		}
 	})
+	// Stripe tells of one payment twice at once: the trial the other reading
+	// stored is this one, and is not cancelled as a second.
+	twoOfAda(t, "told twice at once", func(t *testing.T, w *world, _ entity.Buyer) {
+		_, err := w.Checkout(ctx, ada, w.orderFrom(t, ada))
+		must(t, err)
+		w.paid(t)
+		w.repo.asking = func() {
+			_, err := w.RefreshBilling(ctx, ada)
+			must(t, err)
+		}
+		_, err = w.RefreshBilling(ctx, ada)
+		must(t, err)
+		if got := w.stripe.Canceled(); len(got) != 0 || w.status(t, 1) != entity.StatusTrial {
+			t.Errorf("cancelled %v", got)
+		}
+	})
 	// Two that got through: the first was paid and not heard of while its page
 	// could be. Whichever is heard of second is cancelled, with nothing paid.
 	twoOfAda(t, "two got through", func(t *testing.T, w *world, second entity.Buyer) {
@@ -186,6 +202,13 @@ func TestOneTrialAtATime(t *testing.T) {
 		if b.Status != entity.StatusTrial {
 			t.Fatalf("the one that is heard of first: %+v", b)
 		}
+		// It cannot be told whose it is: nothing is cancelled.
+		once := 1
+		w.repo.fails, w.repo.spares = "GetByOrganization", &once
+		if _, err := w.Refresh(ctx, 1); !errors.Is(err, down) || len(w.stripe.Canceled()) != 0 {
+			t.Errorf("not read again: %v", err)
+		}
+		w.repo.fails, w.repo.spares = "", nil
 		// Stripe cannot be asked to cancel it: nothing is stored.
 		w.stripe.Break("/v1/subscriptions/", 500, false)
 		if _, err := w.RefreshBilling(ctx, ada); !errors.Is(err, entity.ErrNoAnswer) {
