@@ -32,10 +32,11 @@ type (
 		// Savepoint marks where the transaction is, RollbackToSavepoint goes
 		// back there, and ReleaseSavepoint forgets the mark.
 		Savepoint(ctx context.Context) error
-		// IsAdmin is whether userID is an admin of the organization.
-		IsAdmin(ctx context.Context, userID, organizationID int64) (bool, error)
 		RollbackToSavepoint(ctx context.Context) error
 		ReleaseSavepoint(ctx context.Context) error
+
+		// IsAdmin is whether userID is an admin of the organization.
+		IsAdmin(ctx context.Context, userID, organizationID int64) (bool, error)
 
 		// GetMembership is whether the person is in the organization of the
 		// relation that counts for the object; ErrNotFound for no such
