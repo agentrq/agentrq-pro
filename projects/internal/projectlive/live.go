@@ -9,10 +9,13 @@ package projectlive
 
 import (
 	"context"
+	"time"
 
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq-pro/internal/again"
+	"github.com/agentrq/agentrq-pro/internal/recovered"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectevent"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -36,6 +39,8 @@ type Host struct {
 	Listening    func(userID int64) bool
 	AnyListening func() bool
 	Events       func(ctx context.Context) (<-chan addon.Event, error)
+	// Sleep waits between two reads that fail; nil is again.Sleep.
+	Sleep func(ctx context.Context, d time.Duration) bool
 }
 
 // Publisher counts each change and tells the team's open pages of it.
@@ -102,26 +107,32 @@ func (p *Publisher) Publish(ctx context.Context, ev projectevent.Event) {
 // with its task, or that a clean-up worked out again. An issue gone since
 // is left out.
 func (p *Publisher) IssuesChanged(ctx context.Context, issueIDs []int64) {
-	if len(issueIDs) == 0 || !p.h.AnyListening() {
+	if len(issueIDs) == 0 {
 		return
 	}
+	p.tell(ctx, "changed issues", func(ctx context.Context) ([]telling, error) { return p.issues(ctx, issueIDs) })
+}
+
+// issues is what the teams of issueIDs are told.
+func (p *Publisher) issues(ctx context.Context, issueIDs []int64) ([]telling, error) {
 	rows, err := p.repo.ListIssueTeams(ctx, issueIDs)
 	if err != nil {
-		zlog.Warn().Err(err).Msg("[projects] failed to read the teams of changed issues")
-		return
+		return nil, err
 	}
 	members := map[int64][]int64{}
+	var out []telling
 	for _, iss := range rows {
 		ms, ok := members[iss.TeamID]
 		if !ok {
-			if ms, err = p.members(ctx, iss.TeamID); err != nil {
-				continue
+			if ms, err = p.repo.ListTeamMemberIDs(ctx, iss.TeamID); err != nil {
+				return nil, err
 			}
 			members[iss.TeamID] = ms
 		}
-		p.sendTo(ms, addon.LiveEvent{Type: teamEventPrefix + "issue.updated", Scope: iss.TeamID,
-			Payload: map[string]string{"id": monoflake.ID(iss.ID).String(), "action": projectevent.ActionIssueUpdate.String()}})
+		out = append(out, telling{ms, addon.LiveEvent{Type: teamEventPrefix + "issue.updated", Scope: iss.TeamID,
+			Payload: map[string]string{"id": monoflake.ID(iss.ID).String(), "action": projectevent.ActionIssueUpdate.String()}}})
 	}
+	return out, nil
 }
 
 // PartsDropped tells the team that its projects may have lost parts: a
@@ -170,56 +181,84 @@ func (p *Publisher) follow(ctx context.Context, e addon.Event) {
 
 // taskChanged tells the team of the issue the task works on, if any.
 func (p *Publisher) taskChanged(ctx context.Context, taskID int64) {
-	issueID, err := p.repo.TaskIssue(ctx, taskID)
-	if err != nil {
-		zlog.Warn().Err(err).Int64("task", taskID).Msg("[projects] failed to read a task's issue")
-		return
-	}
-	if issueID != 0 {
-		p.IssuesChanged(ctx, []int64{issueID})
-	}
+	p.tell(ctx, "a task's issue", func(ctx context.Context) ([]telling, error) {
+		issueID, err := p.repo.TaskIssue(ctx, taskID)
+		if err != nil || issueID == 0 {
+			return nil, err
+		}
+		return p.issues(ctx, []int64{issueID})
+	})
 }
 
 // ownerTeamsChanged tells each team of the owner's that its projects may
 // have changed.
 func (p *Publisher) ownerTeamsChanged(ctx context.Context, e addon.Event) {
-	teams, err := p.repo.ListUserTeams(ctx, e.UserID)
-	if err != nil {
-		zlog.Warn().Err(err).Int64("user", e.UserID).Msg("[projects] failed to list an owner's teams for a project change")
-		return
-	}
-	for _, t := range teams {
-		p.sendToTeam(ctx, t.ID, addon.LiveEvent{Type: teamEventPrefix + "project.updated", Scope: t.ID,
-			Payload: map[string]string{"action": e.Type}})
-	}
-}
-
-// sendToTeam tells every member of the team with a page open, reading the
-// team only when someone has one open.
-func (p *Publisher) sendToTeam(ctx context.Context, teamID int64, e addon.LiveEvent) {
-	if !p.h.AnyListening() {
-		return
-	}
-	ms, err := p.members(ctx, teamID)
-	if err != nil {
-		return
-	}
-	p.sendTo(ms, e)
-}
-
-func (p *Publisher) members(ctx context.Context, teamID int64) ([]int64, error) {
-	ms, err := p.repo.ListTeamMemberIDs(ctx, teamID)
-	if err != nil {
-		zlog.Warn().Err(err).Int64("team", teamID).Msg("[projects] failed to list a team's members")
-	}
-	return ms, err
-}
-
-// sendTo tells each member who has a page open.
-func (p *Publisher) sendTo(members []int64, e addon.LiveEvent) {
-	for _, id := range members {
-		if p.h.Listening(id) {
-			p.h.Live(id, e)
+	p.tell(ctx, "an owner's teams", func(ctx context.Context) ([]telling, error) {
+		teams, err := p.repo.ListUserTeams(ctx, e.UserID)
+		if err != nil {
+			return nil, err
 		}
+		var out []telling
+		for _, t := range teams {
+			ms, err := p.repo.ListTeamMemberIDs(ctx, t.ID)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, telling{ms, addon.LiveEvent{Type: teamEventPrefix + "project.updated", Scope: t.ID,
+				Payload: map[string]string{"action": e.Type}}})
+		}
+		return out, nil
+	})
+}
+
+// sendToTeam tells every member of the team with a page open.
+func (p *Publisher) sendToTeam(ctx context.Context, teamID int64, e addon.LiveEvent) {
+	p.tell(ctx, "a team", func(ctx context.Context) ([]telling, error) {
+		ms, err := p.repo.ListTeamMemberIDs(ctx, teamID)
+		return []telling{{ms, e}}, err
+	})
+}
+
+// telling is an event and the members it is for.
+type telling struct {
+	members []int64
+	e       addon.LiveEvent
+}
+
+// tell reads whom to tell what, only while someone has a page open, and
+// tells each of them who has. A read that fails is tried again in the
+// background, holding up neither the change nor the events after it: a page
+// that is not told shows what was until it is loaded again. Nobody is told
+// before all is read, so nobody is told twice. The change may be a request's,
+// which ends before the reads made again do.
+func (p *Publisher) tell(ctx context.Context, what string, read func(ctx context.Context) ([]telling, error)) {
+	try := func(ctx context.Context) error {
+		if !p.h.AnyListening() {
+			return nil
+		}
+		all, err := read(ctx)
+		if err != nil {
+			return err
+		}
+		for _, t := range all {
+			for _, id := range t.members {
+				if p.h.Listening(id) {
+					p.h.Live(id, t.e)
+				}
+			}
+		}
+		return nil
 	}
+	err := try(ctx)
+	if err == nil {
+		return
+	}
+	zlog.Warn().Err(err).Msg("[projects] failed to read whom to tell of " + what + ": it is read again")
+	ctx = context.WithoutCancel(ctx)
+	go func() {
+		defer recovered.Log("projects: telling the open pages of " + what)
+		if err := again.Do(ctx, p.h.Sleep, again.Longest, func() error { return try(ctx) }); err != nil {
+			zlog.Error().Err(err).Msg("[projects] the open pages were not told of " + what)
+		}
+	}()
 }

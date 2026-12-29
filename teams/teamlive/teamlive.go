@@ -13,10 +13,12 @@ import (
 	"encoding/json"
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq-pro/internal/again"
 	"github.com/agentrq/agentrq-pro/internal/people"
 	"github.com/agentrq/agentrq-pro/teams/teamapi"
 	"github.com/agentrq/agentrq-pro/teams/teamentity"
@@ -40,6 +42,26 @@ type Live struct {
 	LiveTask     func(ctx context.Context, e addon.Event) (addon.LiveTask, error)
 	// Users names a shared task's owner; nil leaves the row's name.
 	Users people.Users
+	// Sleep waits between two reads that fail; nil is again.Sleep.
+	Sleep func(ctx context.Context, d time.Duration) bool
+}
+
+// retry makes the reads of what until they succeed: a page that is not told
+// of a change shows what was until it is loaded again. read tells the pages
+// once it has read everything, so none is told twice.
+func (l Live) retry(ctx context.Context, what string, id int64, read func() error) {
+	failed := false
+	err := again.Do(ctx, l.Sleep, again.Longest, func() error {
+		err := read()
+		if err != nil && !failed {
+			failed = true
+			zlog.Warn().Err(err).Int64("id", id).Msg("[teams] failed to read " + what)
+		}
+		return err
+	})
+	if err != nil && ctx.Err() == nil {
+		zlog.Error().Err(err).Int64("id", id).Msg("[teams] the open pages were not told of a change: failed to read " + what)
+	}
 }
 
 // eventPrefix starts the type of an event a team member is sent for a
@@ -66,15 +88,25 @@ func Run(ctx context.Context, repo Repository, live Live, events <-chan addon.Ev
 // gone or a workspace archived stops the events at once. A task is sent as
 // the team's task list shows it, with its owner and shared name, the same in
 // every team; one moved out of the workspace since the event is no longer
-// its readers' business. Nothing is read while no page at all is open.
+// its readers' business. Nothing is read while no page at all is open. A read
+// that fails is made again, and all of them with it: who reads it, and the
+// task, are as they are when it is sent.
 func TaskChanged(ctx context.Context, repo Repository, live Live, e addon.Event) {
-	if (e.Resource != "task" && e.Resource != "message") || !live.AnyListening() {
+	if e.Resource != "task" && e.Resource != "message" {
 		return
+	}
+	live.retry(ctx, "a shared workspace's task", e.WorkspaceID, func() error { return tellTask(ctx, repo, live, e) })
+}
+
+// tellTask is one try of TaskChanged. It fails, with nobody told, when
+// something could not be read.
+func tellTask(ctx context.Context, repo Repository, live Live, e addon.Event) error {
+	if !live.AnyListening() {
+		return nil
 	}
 	readers, err := repo.ListTeamReaders(ctx, e.WorkspaceID)
 	if err != nil {
-		zlog.Warn().Err(err).Int64("workspace", e.WorkspaceID).Msg("[teams] failed to list a workspace's team readers")
-		return
+		return err
 	}
 	var listening []teamrepo.TeamReader
 	for _, rd := range readers {
@@ -83,29 +115,34 @@ func TaskChanged(ctx context.Context, repo Repository, live Live, e addon.Event)
 		}
 	}
 	if len(listening) == 0 {
-		return
+		return nil
 	}
 	lt, err := live.LiveTask(ctx, e)
-	if err != nil && !errors.Is(err, addon.ErrNotFound) {
-		zlog.Warn().Err(err).Int64("workspace", e.WorkspaceID).Msg("[teams] failed to read a shared task")
+	if errors.Is(err, addon.ErrNotFound) {
+		return nil
 	}
-	if err != nil || lt.Type == "" || lt.WorkspaceID != e.WorkspaceID {
-		return
+	if err != nil {
+		return err
+	}
+	if lt.Type == "" || lt.WorkspaceID != e.WorkspaceID {
+		return nil
 	}
 	var task map[string]json.RawMessage
 	var shown teamrepo.TeamWorkspaceRow
 	if lt.Type != "task.deleted" {
 		if err := json.Unmarshal(lt.Payload, &task); err != nil || task == nil {
 			zlog.Warn().Err(err).Int64("workspace", e.WorkspaceID).Msg("[teams] failed to read a shared task")
-			return
+			return nil
 		}
 		shown, err = repo.TeamWorkspaceInfo(ctx, e.WorkspaceID)
+		if errors.Is(err, addon.ErrNotFound) {
+			return nil // deleted since
+		}
 		if err == nil {
 			err = live.Users.Name(ctx, []people.Person{{ID: shown.UserID, Name: &shown.OwnerName, Picture: &shown.OwnerPicture}})
 		}
 		if err != nil {
-			zlog.Warn().Err(err).Int64("workspace", e.WorkspaceID).Msg("[teams] failed to read a shared workspace")
-			return
+			return err
 		}
 	}
 	for _, rd := range listening {
@@ -121,6 +158,7 @@ func TaskChanged(ctx context.Context, repo Repository, live Live, e addon.Event)
 		}
 		live.Live(rd.UserID, addon.LiveEvent{Type: eventPrefix + lt.Type, Scope: rd.TeamID, Payload: payload})
 	}
+	return nil
 }
 
 // skillEvents name the event a team skill change is sent as, after the team
@@ -139,21 +177,26 @@ var skillEvents = map[string]string{
 // again. Another action is not told.
 func SkillChanged(ctx context.Context, repo Repository, live Live, action string, teamID, skillID int64) {
 	name, ok := skillEvents[action]
-	if !ok || !live.AnyListening() {
+	if !ok {
 		return
 	}
-	members, err := repo.ListTeamMembers(ctx, teamID)
-	if err != nil {
-		zlog.Warn().Err(err).Int64("team", teamID).Msg("[teams] failed to list a team's members for a skill change")
-		return
-	}
-	e := addon.LiveEvent{Type: eventPrefix + name, Scope: teamID,
-		Payload: map[string]string{"id": monoflake.ID(skillID).String()}}
-	for _, m := range members {
-		if live.Listening(m.UserID) {
-			live.Live(m.UserID, e)
+	live.retry(ctx, "a team's members", teamID, func() error {
+		if !live.AnyListening() {
+			return nil
 		}
-	}
+		members, err := repo.ListTeamMembers(ctx, teamID)
+		if err != nil {
+			return err
+		}
+		e := addon.LiveEvent{Type: eventPrefix + name, Scope: teamID,
+			Payload: map[string]string{"id": monoflake.ID(skillID).String()}}
+		for _, m := range members {
+			if live.Listening(m.UserID) {
+				live.Live(m.UserID, e)
+			}
+		}
+		return nil
+	})
 }
 
 // teamWorkspace is w, a shared workspace's row, as a team's pages show it.

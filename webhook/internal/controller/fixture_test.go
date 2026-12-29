@@ -50,6 +50,9 @@ type repo struct {
 	// stale is what the next GetWebhook returns: a read made before a
 	// change that raced it.
 	stale *model.Webhook
+	// lost is what the next CreateWebhookDeliveries answers though it stored
+	// them: the connection ended after the commit.
+	lost error
 	// listed runs once, after the next ListWebhooks read.
 	listed func()
 }
@@ -163,7 +166,14 @@ func (r *repo) CreateWebhookDeliveries(ctx context.Context, ds []model.WebhookDe
 	if err := r.err("CreateWebhookDeliveries"); err != nil {
 		return err
 	}
-	return r.Repository.CreateWebhookDeliveries(ctx, ds)
+	r.mu.Lock()
+	lost := r.lost
+	r.lost = nil
+	r.mu.Unlock()
+	if err := r.Repository.CreateWebhookDeliveries(ctx, ds); err != nil {
+		return err
+	}
+	return lost
 }
 
 func (r *repo) WebhookDeliveryPayload(ctx context.Context, id int64) ([]byte, error) {
@@ -478,6 +488,11 @@ func setup(t *testing.T) fixture {
 		return ctx.Err() == nil
 	}
 	return fixture{c: c, repo: r, host: h, clock: clk, queue: q}
+}
+
+// dispatch queues the deliveries of an event that comes now.
+func (f fixture) dispatch(ctx context.Context, ev addon.Event) error {
+	return f.c.dispatch(ctx, waiting{ev, f.clock.now()})
 }
 
 func ptr[T any](v T) *T { return &v }

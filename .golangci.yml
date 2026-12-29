@@ -72,6 +72,7 @@ linters:
             - "**/webhook/internal/license/**"
             - "**/webhook/internal/repository/slots/**"
             - "**/internal/people/people.go"
+            - "**/internal/again/**"
             - "**/internal/recovered/**"
             - "!$test"
           deny:

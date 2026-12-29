@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/agentrq/agentrq-pro/internal/again"
 	"github.com/agentrq/agentrq-pro/internal/recovered"
 	"github.com/agentrq/agentrq/backend/addon"
 	zlog "github.com/rs/zerolog/log"
@@ -23,9 +24,11 @@ const (
 	// cacheTTL is how long a workspace's webhooks are matched from memory:
 	// how soon one added on another instance is sent its first event.
 	cacheTTL = 15 * time.Second
-	// dispatchers turn events into deliveries. The host buffers the events
-	// waiting for one, and drops what it cannot hold.
+	// dispatchers is how many events are turned into deliveries at once, and
+	// maxWaiting how many wait for that, in all. The host buffers those that
+	// come after, and drops what it cannot hold.
 	dispatchers = 4
+	maxWaiting  = 1024
 )
 
 // hookEntry is one of a workspace's webhooks that is on, for matching.
@@ -185,41 +188,114 @@ func (c *controller) readHooks(ctx context.Context, workspaceID int64) (cacheEnt
 	return e, nil
 }
 
-// subscribe reads the server's events, for the dispatchers.
+// waiting is an event not yet queued, and when it came.
+type waiting struct {
+	ev addon.Event
+	at time.Time
+}
+
+// subscribe reads the server's events, each into its workspace's line.
 func (c *controller) subscribe(ctx context.Context) error {
 	events, err := c.host.Events(ctx)
 	if err != nil {
 		return err
 	}
-	for range dispatchers {
-		c.wg.Add(1)
-		go func() {
-			defer c.wg.Done()
-			for ev := range events {
-				func() {
-					defer recovered.Log(fmt.Sprintf("webhook: queueing the deliveries of %s in workspace %d", ev.Type, ev.WorkspaceID))
-					if err := c.dispatch(ctx, ev); err != nil {
-						zlog.Error().Err(err).Str("event", ev.Type).Int64("workspaceID", ev.WorkspaceID).
-							Msg("[webhook] failed to queue an event")
-					}
-				}()
+	c.wg.Add(1)
+	go func() {
+		defer c.wg.Done()
+		for ev := range events {
+			if _, ok := sent(ev.Type); !ok || ev.WorkspaceID == 0 {
+				continue
 			}
-		}()
-	}
+			c.room <- struct{}{}
+			c.toLine(ctx, waiting{ev, c.now()})
+		}
+	}()
 	return nil
 }
 
+// toLine puts an event in its workspace's line, starting the line's one
+// goroutine if it has none: an event that has to be read again holds up the
+// later ones of its workspace, which stay in order, and no other's.
+func (c *controller) toLine(ctx context.Context, w waiting) {
+	id := w.ev.WorkspaceID
+	c.linesMu.Lock()
+	line, runs := c.lines[id]
+	c.lines[id] = append(line, w)
+	c.linesMu.Unlock()
+	if runs {
+		return
+	}
+	c.wg.Add(1)
+	go func() {
+		defer c.wg.Done()
+		for {
+			c.linesMu.Lock()
+			line := c.lines[id]
+			if len(line) == 0 {
+				delete(c.lines, id)
+				c.linesMu.Unlock()
+				return
+			}
+			c.lines[id] = line[1:]
+			c.linesMu.Unlock()
+			c.fromLine(ctx, line[0])
+			<-c.room
+		}
+	}()
+}
+
+// fromLine queues an event's deliveries, and says so when it cannot.
+func (c *controller) fromLine(ctx context.Context, w waiting) {
+	defer recovered.Log(fmt.Sprintf("webhook: queueing the deliveries of %s in workspace %d", w.ev.Type, w.ev.WorkspaceID))
+	if err := c.dispatch(ctx, w); err != nil {
+		zlog.Error().Err(err).Str("event", w.ev.Type).Int64("workspaceID", w.ev.WorkspaceID).Int64("resourceID", w.ev.ResourceID).
+			Msg("[webhook] failed to queue an event: its webhooks are not sent it")
+	}
+}
+
 // dispatch queues a delivery of an event to each of its workspace's
-// webhooks that wants it.
-func (c *controller) dispatch(ctx context.Context, ev addon.Event) error {
+// webhooks that wants it. What fails is tried again until the event is
+// again.Longest old, once at least: nothing else sends the event. The
+// deliveries keep their ids meanwhile, so one stored by a try whose answer
+// was lost is not stored, or sent, twice.
+func (c *controller) dispatch(ctx context.Context, w waiting) error {
+	// A server that stops still finishes a try.
+	work := context.WithoutCancel(ctx)
+	var ms []message
+	failed := false
+	return again.Do(ctx, c.sleep, max(again.Longest-c.now().Sub(w.at), 0), func() error {
+		c.dispatching <- struct{}{}
+		defer func() { <-c.dispatching }()
+		var err error
+		if ms == nil {
+			ms, err = c.messages(work, w)
+		}
+		if err == nil && len(ms) > 0 {
+			err = c.enqueue(work, ms, w.at)
+		}
+		if err != nil && !failed {
+			failed = true
+			zlog.Warn().Err(err).Str("event", w.ev.Type).Int64("workspaceID", w.ev.WorkspaceID).Msg("[webhook] an event could not be queued at once")
+		}
+		return err
+	})
+}
+
+// messages are an event's, one for each of its workspace's webhooks that
+// wants it.
+func (c *controller) messages(ctx context.Context, w waiting) ([]message, error) {
+	ev, wsID := w.ev, w.ev.WorkspaceID
 	code, ok := sent(ev.Type)
-	wsID := ev.WorkspaceID
 	if !ok || wsID == 0 {
-		return nil
+		return nil, nil
 	}
 	entry, err := c.cache.get(ctx, wsID)
+	if isNotFound(err) {
+		return nil, again.Final(err)
+	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var targets []int64
 	for _, h := range entry.hooks {
@@ -228,9 +304,8 @@ func (c *controller) dispatch(ctx context.Context, ev addon.Event) error {
 		}
 	}
 	if len(targets) == 0 {
-		return nil
+		return nil, nil
 	}
-	now := c.now()
 	// A fork's events are its parent's: workspaceId names the parent, and
 	// forkId the fork the event happened in.
 	data := map[string]any{
@@ -249,12 +324,10 @@ func (c *controller) dispatch(ctx context.Context, ev addon.Event) error {
 	}
 	key, val, err := c.host.Snapshot(ctx, ev)
 	if err == nil && key == "" && ev.Resource == "workspace" && ev.ResourceID == entry.in {
-		// Gone under that id: reset since its webhooks were read.
-		// With the log unread it is sent as it is: it may be a deleted
-		// workspace's last.
-		resets, readErr := c.resets(ctx)
-		if readErr != nil {
-			zlog.Error().Err(readErr).Int64("workspaceID", entry.in).Msg("[webhook] failed to read the workspace id resets")
+		// Gone under that id: deleted, or reset since its webhooks were read.
+		resets, err2 := c.resets(ctx)
+		if err2 != nil {
+			return nil, err2
 		}
 		if now := latest(nextIDs(resets), entry.in); now != entry.in {
 			ev.WorkspaceID, ev.ResourceID = now, now
@@ -262,18 +335,18 @@ func (c *controller) dispatch(ctx context.Context, ev addon.Event) error {
 		}
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if key != "" {
 		data[key] = val
 	}
-	payload, err := envelope(ev.Type, now, data)
+	payload, err := envelope(ev.Type, w.at, data)
 	if err != nil {
-		return err
+		return nil, again.Final(err)
 	}
 	ms := make([]message, len(targets))
 	for i, id := range targets {
 		ms[i] = message{id: c.host.NextID(), webhookID: id, event: code, payload: payload}
 	}
-	return c.enqueue(ctx, ms, now)
+	return ms, nil
 }

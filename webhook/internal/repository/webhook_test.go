@@ -388,6 +388,28 @@ func TestWebhookDeliveries(t *testing.T) {
 	}
 }
 
+// A connection that ends as an insert commits leaves its deliveries stored:
+// stored again, they stay as they are, and one that was not is added.
+func TestADeliveryIsStoredOnce(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, r Repository) {
+		ctx, at := context.Background(), time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+		one, two := testDelivery(1, 5, 0, at), testDelivery(2, 5, 0, at)
+		if err := r.CreateWebhookDeliveries(ctx, []model.WebhookDelivery{one}); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.SetWebhookDeliveryStatus(ctx, 1, 204, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.CreateWebhookDeliveries(ctx, []model.WebhookDelivery{one, two}); err != nil {
+			t.Fatal(err)
+		}
+		ds, err := r.ListWebhookDeliveries(ctx, 5, 0, 10)
+		if err != nil || len(ds) != 2 || ds[0].ID != 2 || ds[1].Status != 204 {
+			t.Errorf("stored %+v (%v)", ds, err)
+		}
+	})
+}
+
 func TestDeleteWebhookDeliveriesBefore(t *testing.T) {
 	db, r := webhookRepo(t)
 	ctx := context.Background()
