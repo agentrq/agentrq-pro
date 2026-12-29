@@ -8,7 +8,9 @@ package peopleproof
 
 import (
 	"cmp"
+	"compress/gzip"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"os"
@@ -161,7 +163,23 @@ func shape(a answer, sent []string) string {
 }
 
 // whole is an answer as it came, to be searched: shape takes ids out.
+// plain is a with its body unpacked, where it is a gzipped file, as the export
+// is.
+func plain(a answer) answer {
+	if zr, err := gzip.NewReader(strings.NewReader(a.body)); err == nil {
+		if body, err := io.ReadAll(zr); err == nil {
+			a.body = string(body)
+		}
+	}
+	return a
+}
+
+// ofTheirOrganization is where an answer names the organization asked in, which
+// whoever is in it knows.
+var ofTheirOrganization = regexp.MustCompile(`"organizationName":"[^"]*",`)
+
 func whole(a answer) string {
+	a = plain(a)
 	var out strings.Builder
 	for name, values := range a.header {
 		out.WriteString(name + ": " + strings.Join(values, ", ") + "\n")
@@ -478,7 +496,11 @@ func (s *site) walkOutside(founder, outsider *person, founders, tag string, coll
 				must(t, err)
 				got := s.send(outsider, rq)
 				asked++
-				if h := held(whole(got), nil, hidden); h != nil {
+				text := whole(got)
+				if colleagues {
+					text = ofTheirOrganization.ReplaceAllString(text, "")
+				}
+				if h := held(text, nil, hidden); h != nil {
 					t.Errorf("%s: the answer holds %v: %s", key, h, clip(got.body))
 				}
 				if got.status >= http.StatusInternalServerError {

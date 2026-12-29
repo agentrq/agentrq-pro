@@ -91,3 +91,42 @@ func TestWhoeverIsInvitedIntoOneSeesNothingOfTheOther(t *testing.T) {
 		}
 	}
 }
+
+// The export is of the organization worked in, and holds nothing of the other.
+func TestAnExportHoldsNothingOfTheOtherOrganization(t *testing.T) {
+	s := serve(t)
+	first := s.signIn(walker)
+	second := s.another(first, "Engine Works")
+	for _, one := range []struct {
+		in, other           *person
+		tag, othersTag, has string
+	}{
+		{first, second, founderTag, memberTag, ""},
+		{second, first, memberTag, founderTag, `"organizationName":"`},
+	} {
+		theirs := s.make(one.in, one.tag)
+		defer func() {
+			got := s.send(one.other, request{method: http.MethodGet, path: "/api/v1/account/export"})
+			require.Equal(t, http.StatusOK, got.status, got.body)
+			// The person's id is the same in both.
+			kept := things{}
+			for kind, id := range theirs {
+				if kind != "account" && kind != "teammate" && kind != "member" {
+					kept[kind] = id
+				}
+			}
+			if h := held(whole(got), nil, secrets(kept, one.tag)); h != nil {
+				t.Errorf("the other's export holds %v", h)
+			}
+		}()
+		got := s.send(one.in, request{method: http.MethodGet, path: "/api/v1/account/export"})
+		require.Equal(t, http.StatusOK, got.status, got.body)
+		body := plain(got).body
+		require.Contains(t, body, one.tag)
+		require.Contains(t, body, one.has)
+		if one.has == "" {
+			require.NotContains(t, body, "organizationName")
+		}
+		require.NotContains(t, body, one.othersTag)
+	}
+}

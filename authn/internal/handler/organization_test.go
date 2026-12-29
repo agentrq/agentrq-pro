@@ -27,6 +27,8 @@ import (
 type fakeOrganizations struct {
 	controller.Organizations
 	err error
+	// unknown is why nobody can be told whether they can make one.
+	unknown error
 }
 
 // fakeDeletions answers err to a deletion, and yes to whether there may be
@@ -138,7 +140,9 @@ func (f fakeOrganizations) Create(_ context.Context, personID int64, name string
 	return 90 + personID, entity.Organization{ID: 60 + personID, Name: cmp.Or(name, "Personal")}, f.err
 }
 
-func (f fakeOrganizations) CanCreate(context.Context, int64) (bool, error) { return true, f.err }
+func (f fakeOrganizations) CanCreate(context.Context, int64) (bool, error) {
+	return true, cmp.Or(f.err, f.unknown)
+}
 
 func (f fakeOrganizations) Workplaces(_ context.Context, personID int64) ([]entity.Workplace, error) {
 	return []entity.Workplace{{AccountID: personID, Name: "Personal", Role: entity.RoleAdmin}}, f.err
@@ -163,6 +167,20 @@ func TestOrganizations(t *testing.T) {
 		if status, body, _ := answered(t, c.err, http.MethodGet, c.path, ""); status != c.status || body != c.body {
 			t.Errorf("%s: %v: answered %d %s", c.path, c.err, status, body)
 		}
+	}
+}
+
+func TestOrganizationsWithoutWhetherOneCanBeMade(t *testing.T) {
+	app := fiber.New()
+	OrganizationRoutes(OrganizationParams{
+		Organizations: fakeOrganizations{unknown: io.ErrUnexpectedEOF},
+		PersonID:      func(fiber.Ctx) string { return monoflake.ID(8).String() },
+		AccountID:     func(fiber.Ctx) string { return monoflake.ID(8).String() },
+		Request:       func(fiber.Ctx) (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) },
+	})(app)
+	res, err := app.Test(httptest.NewRequest(http.MethodGet, "/organizations", nil))
+	if err != nil || res.StatusCode != http.StatusInternalServerError {
+		t.Errorf("answered %v, %v", res, err)
 	}
 }
 

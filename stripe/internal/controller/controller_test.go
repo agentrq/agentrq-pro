@@ -195,6 +195,13 @@ func (b *broken) CreateTrial(ctx context.Context, row model.Trial) error {
 	return b.Repository.CreateTrial(ctx, row)
 }
 
+func (b *broken) HoldPerson(ctx context.Context, userID int64) error {
+	if err := b.fail("HoldPerson"); err != nil {
+		return err
+	}
+	return b.Repository.HoldPerson(ctx, userID)
+}
+
 func (b *broken) HasTrial(ctx context.Context, userID int64) (bool, error) {
 	if err := b.fail("HasTrial"); err != nil {
 		return false, err

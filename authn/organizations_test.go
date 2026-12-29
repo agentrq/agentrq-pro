@@ -60,3 +60,10 @@ func TestDeletingWaitsForNobodyForLong(t *testing.T) {
 		}
 	})
 }
+
+// Holding a person holds nobody where there is none, and is no failure.
+func TestHoldPerson(t *testing.T) {
+	onEach(t, func(t *testing.T, s *store) {
+		s.must(s.db.Transaction(func(tx *gorm.DB) error { return authn.HoldPerson(tx, 404) }))
+	})
+}

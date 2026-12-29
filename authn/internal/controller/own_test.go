@@ -14,6 +14,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
+	"github.com/agentrq/agentrq-pro/authn/internal/repository"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -161,6 +162,34 @@ func TestEveryStepOfAnotherOrganizationCanFail(t *testing.T) {
 	w, o := ownTown(t)
 	w.failing(t, func() error { _, _, err := o.Create(ctx, ada, "Acme"); return err },
 		"GetPersonalID", "HoldWrites", "HoldOrganization", "CountAccounts", "ListOwn", "CreateMember", "CreateOrganization", "TellNew")
+	// Read once more while the others are held back.
+	w.skip = map[string]int{"GetPersonalID": 1}
+	w.failing(t, func() error { _, _, err := o.Create(ctx, ada, "Acme"); return err }, "GetPersonalID")
+}
+
+// lateOwn finds no organization of a person's own the first time, as when
+// another request makes it right then.
+type lateOwn struct {
+	repository.Repository
+	asked *int
+}
+
+func (l lateOwn) GetPersonalID(ctx context.Context, userID int64) (int64, error) {
+	if *l.asked++; *l.asked == 1 {
+		return 0, repository.ErrNotFound
+	}
+	return l.Repository.GetPersonalID(ctx, userID)
+}
+
+// Whoever asked for a name gets an organization of that name, though their own
+// was made meanwhile.
+func TestAnotherRequestMadeTheirOwn(t *testing.T) {
+	w, o := ownTown(t)
+	o.(*organizations).Repository = lateOwn{w.memory, new(int)}
+	account, org, err := o.Create(context.Background(), ada, "Acme")
+	if err != nil || account == ada || org.Name != "Acme" {
+		t.Errorf("%d, %+v, %v", account, org, err)
+	}
 }
 
 func TestWhoMayCreate(t *testing.T) {
@@ -300,4 +329,11 @@ func TestEveryStepOfAnAccountsDeletionCanFail(t *testing.T) {
 	delete(w.members, cyThere)
 	w.failing(t, func() error { return BeforeDelete(ctx, w.memory, ada, "ada@example.com") },
 		"GetPersonalID", "HoldOrganization", "ListOwn", "ListMembers", "DeleteInvitationsOf")
+	// Also the second time, for the other organization.
+	w.skip = map[string]int{"HoldOrganization": 1}
+	w.failing(t, func() error { return BeforeDelete(ctx, w.memory, ada, "ada@example.com") }, "HoldOrganization")
+	w.fail, w.skip = map[string]error{"DeleteInvitationsOf": errDown}, map[string]int{"DeleteInvitationsOf": 1}
+	if err := DeleteAccount(ctx, w.memory, ada); !errors.Is(err, errDown) {
+		t.Errorf("the other organization's invitations: %v", err)
+	}
 }

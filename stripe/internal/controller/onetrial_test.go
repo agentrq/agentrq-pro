@@ -114,6 +114,18 @@ func TestOneTrialAtATime(t *testing.T) {
 			t.Errorf("from the page as it was: %v", err)
 		}
 		w.paid(t)
+		// Whether they had one cannot be told, as it is read or as it is
+		// stored, or they cannot be held: nothing is stored.
+		for _, at := range []struct {
+			fails  string
+			spares int
+		}{{"HasTrial", 0}, {"HasTrial", 1}, {"HoldPerson", 0}} {
+			w.repo.fails, w.repo.spares = at.fails, &at.spares
+			if _, err := w.RefreshBilling(ctx, ada); !errors.Is(err, down) || w.status(t, 1) == entity.StatusTrial {
+				t.Errorf("%+v: %v", at, err)
+			}
+		}
+		w.repo.fails, w.repo.spares = "", nil
 		_, err = w.RefreshBilling(ctx, ada)
 		must(t, err)
 		w.at = now.Add(open + time.Second)

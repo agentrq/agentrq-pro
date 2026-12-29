@@ -70,6 +70,7 @@ func TestOwnOrganizations(t *testing.T) {
 			}
 		}
 		own(model.Own{OrganizationID: 71, AccountID: 710, Deleted: true})
+		s.must(s.TellClosed(ctx, 710))
 		if got, err := s.ListToEmpty(ctx); err != nil || !slices.Equal(got, []model.Deleted{{OrganizationID: 71, AccountID: 710}}) {
 			t.Errorf("to empty %+v, %v", got, err)
 		}
