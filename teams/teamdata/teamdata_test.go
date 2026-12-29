@@ -93,7 +93,7 @@ func (s *store) AddDocShare(_ context.Context, d teammodel.PanoDocShare, a teamm
 func having() *store {
 	return &store{state: teammodel.AccountState{
 		Workspaces: map[int64]teammodel.OwnWorkspace{100: {ID: 100, Name: "site"}, 101: {ID: 101, Name: "lab"}, 102: {ID: 102, Name: "site-2", ForkOfID: 100}},
-		Docs:       map[int64]bool{30: true},
+		Docs:       map[int64]string{30: "Plan"},
 	}}
 }
 
@@ -406,5 +406,37 @@ func TestATeamWorkspaceAloneCounts(t *testing.T) {
 	s.state.TeamWorkspaces = []teammodel.TeamWorkspace{{ID: 600, TeamID: 500, NameKey: "backend"}}
 	if r, err := controller(s, 0).Import(t.Context(), s, in); err != nil || counts(r) != "Team workspaces: 1" || len(s.spaces) != 1 {
 		t.Errorf("came in as %s, %v", counts(r), err)
+	}
+}
+
+// What other people see as soon as it is shared is named, by the names here
+// and not the file's.
+func TestWhatOthersWillSeeIsNamed(t *testing.T) {
+	c := core()
+	c.Name = "harmless"
+	c.Workspaces[0].CreatedAt = before
+	c.Shares = []teamentity.AccountShare{
+		{WorkspaceID: 10, TeamWorkspaceID: 20, CreatedAt: since, Parts: teamentity.SharedParts{Tasks: true, Memory: true}},
+		{WorkspaceID: 11, TeamWorkspaceID: 20, CreatedAt: since, Parts: teamentity.SharedParts{Memory: true}},
+	}
+	c.Docs[0].CreatedAt = since
+	in := file(c, teamentity.AccountTeam{ID: 3, Name: "new", CreatedAt: since})
+	in.Cutoff = cutoff
+	s := having()
+	s.state.Imported = map[int64]int64{1: 500}
+	s.state.Peopled = map[int64]string{500: "Everybody"}
+	s.state.TeamWorkspaces = []teammodel.TeamWorkspace{{ID: 600, TeamID: 500, NameKey: "backend"}}
+	want := `Teams: 1, Workspaces the others in the team "Everybody" will see ("site" with its tasks and memory, "lab" with its memory): 2, Pano docs the others in the team "Everybody" will see ("Plan"): 1`
+	checked, err := controller(s, 0).Check(t.Context(), s, in)
+	if err != nil || counts(checked) != want {
+		t.Errorf("the check says %s, %v", counts(checked), err)
+	}
+	if r, err := controller(s, 0).Import(t.Context(), s, in); err != nil || counts(r) != want || len(s.shares) != 2 {
+		t.Errorf("came in as %s, %v", counts(r), err)
+	}
+	for want, share := range map[string]teammodel.WorkspaceShare{"its tasks": {HideMemory: true}, "neither tasks nor memory": {HideTasks: true, HideMemory: true}} {
+		if got := partsSeen(share); got != want {
+			t.Errorf("%+v is seen with %s, want %s", share, got, want)
+		}
 	}
 }

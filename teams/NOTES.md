@@ -119,6 +119,10 @@ account skills are in [AgentRQ's notes on skills](https://github.com/agentrq/age
   outlives its team: a team deleted here does not come back.
 - **A later file adds what was made since the cutoff** to a team that came in,
   and changes nothing there.
+- **What others see at once is named before it is approved**: a later file may
+  share with a team that has people by now, so the count says which workspaces
+  and docs, with their names here. It is a count, not a sentence, as the
+  server stops after so many sentences, and an edited file could fill them.
 - **Two workspaces of a file may be one here**, a fork of the supervisor and
   it: one share comes of theirs, which lets the team read only what both did.
 - **The imported teams are held before a limit is counted**

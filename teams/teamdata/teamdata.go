@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -427,9 +428,10 @@ func (p *plan) fill(tp *teamPlan, t teamentity.AccountTeam, there map[string]int
 		}
 	}
 	for _, s := range t.Docs {
+		_, mine := p.state.Docs[s.DocID]
 		switch {
 		case old(s.CreatedAt) || docs[s.DocID]:
-		case !p.state.Docs[s.DocID]:
+		case !mine:
 			awayDocs++
 		default:
 			docs[s.DocID] = true
@@ -444,20 +446,52 @@ func (p *plan) fill(tp *teamPlan, t teamentity.AccountTeam, there map[string]int
 	}
 }
 
-// count is what the person approves.
+// count is what the person approves. What other people see as soon as it is
+// shared is there by its name here, and the team's: the file may say another.
+// It is in a count, as the server shows all of those, and only so many
+// sentences.
 func (p *plan) count() {
 	var teams, workspaces, shares, docs int
+	var seen []addon.AccountDataCount
 	for _, t := range p.teams {
 		if t.isNew {
 			teams++
 		}
 		workspaces += len(t.workspaces)
-		shares += len(t.shares)
-		docs += len(t.docs)
+		name, peopled := p.state.Peopled[t.id]
+		if !peopled {
+			shares += len(t.shares)
+			docs += len(t.docs)
+			continue
+		}
+		var those, titles []string
+		for _, s := range t.shares {
+			those = append(those, fmt.Sprintf("%q with %s", p.state.Workspaces[s.WorkspaceID].Name, partsSeen(s)))
+		}
+		for _, d := range t.docs {
+			titles = append(titles, strconv.Quote(p.state.Docs[d.DocID]))
+		}
+		seen = append(seen,
+			addon.AccountDataCount{Label: fmt.Sprintf("Workspaces the others in the team %q will see (%s)", name, strings.Join(those, ", ")), N: len(those)},
+			addon.AccountDataCount{Label: fmt.Sprintf("Pano docs the others in the team %q will see (%s)", name, strings.Join(titles, ", ")), N: len(titles)})
 	}
-	for _, n := range []addon.AccountDataCount{{Label: "Teams", N: teams}, {Label: "Team workspaces", N: workspaces}, {Label: "Workspaces shared with a team", N: shares}, {Label: "Pano docs shared with a team", N: docs}} {
+	all := append([]addon.AccountDataCount{{Label: "Teams", N: teams}, {Label: "Team workspaces", N: workspaces}, {Label: "Workspaces shared with a team", N: shares}, {Label: "Pano docs shared with a team", N: docs}}, seen...)
+	for _, n := range all {
 		if n.N > 0 {
 			p.result.Counts = append(p.result.Counts, n)
 		}
 	}
+}
+
+// partsSeen is what a team reads of a workspace shared with it.
+func partsSeen(s teammodel.WorkspaceShare) string {
+	switch {
+	case !s.HideTasks && !s.HideMemory:
+		return "its tasks and memory"
+	case !s.HideTasks:
+		return "its tasks"
+	case !s.HideMemory:
+		return "its memory"
+	}
+	return "neither tasks nor memory"
 }

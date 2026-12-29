@@ -62,7 +62,7 @@ func TestAccountTeams(t *testing.T) {
 func TestAnImportedTeam(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
 		seedAccounts(t, db)
-		rows := []any{&userRow{ID: tsErin, Name: "Erin", Email: "erin@x.io"}, &PanoDoc{ID: 70, UserID: tsErin, ExpiresAt: teamT0.Add(time.Hour)}, &PanoDoc{ID: 71, UserID: tsErin, ExpiresAt: teamT0.Add(-time.Hour)},
+		rows := []any{&userRow{ID: tsErin, Name: "Erin", Email: "erin@x.io"}, &PanoDoc{ID: 70, UserID: tsErin, Title: "Plan", ExpiresAt: teamT0.Add(time.Hour)}, &PanoDoc{ID: 71, UserID: tsErin, ExpiresAt: teamT0.Add(-time.Hour)},
 			&Workspace{ID: 500, UserID: tsErin, Name: "site"}, &Workspace{ID: 501, UserID: tsErin, Name: "site-2", ForkOfID: 500}}
 		for _, row := range rows {
 			if err := db.Create(row).Error; err != nil {
@@ -103,8 +103,15 @@ func TestAnImportedTeam(t *testing.T) {
 		state, err := r.AccountState(t.Context(), tsErin, teamT0)
 		if err != nil || state.Teams != 2 || !maps.Equal(state.Imported, map[int64]int64{9: 50}) || len(state.TeamWorkspaces) != 1 || state.TeamWorkspaces[0].NameKey != "site" ||
 			len(state.Shares) != 1 || state.Shares[0].WorkspaceID != 500 || len(state.DocShares) != 1 || state.DocShares[0].DocID != 70 ||
-			len(state.Workspaces) != 2 || state.Workspaces[501] != (teammodel.OwnWorkspace{ID: 501, Name: "site-2", ForkOfID: 500}) || !maps.Equal(state.Docs, map[int64]bool{70: true}) {
+			len(state.Workspaces) != 2 || state.Workspaces[501] != (teammodel.OwnWorkspace{ID: 501, Name: "site-2", ForkOfID: 500}) || !maps.Equal(state.Docs, map[int64]string{70: "Plan"}) || len(state.Peopled) != 0 {
 			t.Errorf("the account has %+v, %v", state, err)
+		}
+		// With somebody else in it, the team has a name to say.
+		if err := db.Create(&teammodel.TeamMember{ID: 870, TeamID: 50, UserID: tsBob}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if state, err := r.AccountState(t.Context(), tsErin, teamT0); err != nil || !maps.Equal(state.Peopled, map[int64]string{50: "moved"}) {
+			t.Errorf("others are in %v, %v", state.Peopled, err)
 		}
 		// Of a team it left, there is nothing to add to.
 		if err := db.Where("team_id = ? AND user_id = ?", 50, tsErin).Delete(&teammodel.TeamMember{}).Error; err != nil {
