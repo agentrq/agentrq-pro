@@ -173,7 +173,8 @@ here as well.
 - **A link to a page of the old server leads to that page here** when it came
   along. The export says which links are its own (`own`), as this server cannot
   know the old one's address.
-- **The agents' names do not come along**, nor the triggers into a project: the
-  check says to make them again.
+- **The agents' names do not come along.** Nor do the triggers into a project,
+  which AgentRQ's own part of the file has: the section must not repeat them,
+  or an edited file shows whoever approves it one thing and brings in another.
 - **2,000 issues with 3 MB of text, 40,000 lines of history and 6,000 links
   are 9 MB, 1.8 MB packed** (measured 2026-12-29); a section may have 64 MB.

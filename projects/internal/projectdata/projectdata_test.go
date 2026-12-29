@@ -244,14 +244,13 @@ func TestImport(t *testing.T) {
 	p.Workspaces = []projectentity.AccountWorkspace{{ID: 10, At: before}, {ID: 12, At: before}, {ID: 404, At: before}}
 	p.Links = []projectentity.AccountLink{{ID: 86, URL: "https://github.com/acme/app/pull/3", Made: made(2)}, {ID: 87, URL: "https://github.com/acme/app/pull/3/files"}}
 	in := file(p)
-	in.Data.Triggers = []projectentity.AccountTrigger{{ID: 1}}
 
 	s := having()
 	got, rows := run(t, s, projectconfig.ProjectCapSettings{}, in)
 	if c := counts(got); c != "Projects: 1, Milestones: 1, Issues: 4, Links on projects: 1, Workspaces on projects: 1" {
 		t.Errorf("counted %s", c)
 	}
-	says(t, got, "1 project was led by somebody else", "1 issue was assigned to somebody else", "on 1 project workspaces of others", "2 open tasks of yours no longer work", "2 links to a Pano doc", "1 trigger that create")
+	says(t, got, "1 project was led by somebody else", "1 issue was assigned to somebody else", "on 1 project workspaces of others", "2 open tasks of yours no longer work", "2 links to a Pano doc")
 	pr := rows.Projects[0]
 	if pr.Name != "Launch" || pr.NameKey != "launch" || pr.TeamID != core || pr.LeadUserID != 0 || pr.Status != projectmodel.ProjectStatusOngoing || pr.Color != projectmodel.ProjectColorBlue || pr.TargetDate == nil || !pr.CreatedAt.Equal(before) || pr.Version != 1 {
 		t.Errorf("the project is %+v", pr)

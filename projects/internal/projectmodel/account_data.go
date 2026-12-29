@@ -46,7 +46,6 @@ type AccountRows struct {
 	// Tasks are read by an export, IssueTasks stored by an import.
 	Tasks      []AccountIssueTask
 	IssueTasks []IssueTask
-	Triggers   []AccountTrigger
 	Imported   []ImportedRow
 	People     []ImportedPerson
 }
@@ -59,17 +58,6 @@ type AccountIssueTask struct {
 	WorkspaceID int64
 	Status      string
 	CreatedAt   time.Time
-}
-
-// AccountTrigger is a trigger of the account's into a project: AgentRQ's row.
-// Never stored here.
-type AccountTrigger struct {
-	ID        int64
-	EventID   int64
-	ProjectID int64
-	Title     string
-	Body      string
-	CreatedAt time.Time
 }
 
 // TeamPlace is something, a workspace or a Pano doc, that a team is shown.

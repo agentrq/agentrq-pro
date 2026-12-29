@@ -73,11 +73,6 @@ func (r *AccountStore) AccountRows(ctx context.Context, accountID int64) (projec
 				Where("addon_projects_issue_tasks.issue_id IN (?)", db.Model(&projectmodel.Issue{}).Select("id").Where("team_id IN ?", in)).
 				Order("addon_projects_issue_tasks.created_at, addon_projects_issue_tasks.task_id").Scan(&out.Tasks).Error
 		},
-		func() error {
-			db := r.conn(ctx)
-			return projectTriggers(db.Model(&coremodel.EventTrigger{}), db.Model(&projectmodel.Project{}).Select("id").Where("team_id IN ?", in)).
-				Select("id, event_id, target_id AS project_id, title, body, created_at").Where("user_id = ?", accountID).Order("id").Scan(&out.Triggers).Error
-		},
 	)
 	return out, err
 }

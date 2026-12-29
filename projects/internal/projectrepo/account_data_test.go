@@ -94,12 +94,6 @@ func TestAnImportedTeamsProjects(t *testing.T) {
 
 		// An export has the projects of the account's teams, whoever's they
 		// are, and none of another team's.
-		if err := g.db.Create(&coremodel.EventTrigger{ID: 960, UserID: pjAlice, EventID: 3, TargetKind: coremodel.TriggerKind, TargetID: 901, Title: "t"}).Error; err != nil {
-			t.Fatal(err)
-		}
-		if err := g.db.Create(&coremodel.EventTrigger{ID: 961, UserID: pjBob, EventID: 3, TargetKind: coremodel.TriggerKind, TargetID: 901, Title: "t"}).Error; err != nil {
-			t.Fatal(err)
-		}
 		if err := g.db.Create(&projectmodel.IssueTask{TaskID: 909, IssueID: 906, CreatedAt: teamT0}).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -108,7 +102,7 @@ func TestAnImportedTeamsProjects(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(out.Keys) != 1 || len(out.Projects) != 2 || len(out.Milestones) != 1 || len(out.Links) != 1 || len(out.Workspaces) != 2 || len(out.Issues) != 2 || out.Issues[0].Number != 39 || len(out.IssueLinks) != 1 || len(out.Blockers) != 1 ||
-			len(out.Activities) != 1 || len(out.Tasks) != 2 || out.Tasks[0].UserID != pjAlice || out.Tasks[0].WorkspaceID != pjBackend || out.Tasks[1].Status != "completed" || len(out.Triggers) != 1 || out.Triggers[0].ID != 960 || out.Triggers[0].ProjectID != 901 ||
+			len(out.Activities) != 1 || len(out.Tasks) != 2 || out.Tasks[0].UserID != pjAlice || out.Tasks[0].WorkspaceID != pjBackend || out.Tasks[1].Status != "completed" ||
 			!slices.Equal(out.Own, []int64{pjBackend, pjFork, pjPrivate, pjHidden, pjArchived}) {
 			t.Errorf("exported %+v", out)
 		}

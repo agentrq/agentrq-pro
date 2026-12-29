@@ -27,7 +27,6 @@ func TestAccountDataSurvivesTheFile(t *testing.T) {
 		team, pr, one, two  = int64(482467435371298804), int64(482467435371298805), int64(482467435371298806), int64(482467435371298807)
 		beta, site, shop    = int64(482467435371298808), int64(482467435371298809), int64(482467435371298810)
 		doc, task, bobsTask = int64(482467435371298811), int64(482467435371298812), int64(482467435371298813)
-		event               = int64(482467435371298814)
 	)
 	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	day := time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)
@@ -56,7 +55,6 @@ func TestAccountDataSurvivesTheFile(t *testing.T) {
 		},
 		Tasks: []projectmodel.AccountIssueTask{{TaskID: task, IssueID: two, UserID: me, WorkspaceID: site, Status: "ongoing", CreatedAt: at}, {TaskID: bobsTask, IssueID: one, UserID: bob, WorkspaceID: shop, Status: "completed"},
 			{TaskID: 5, IssueID: one, UserID: bob, Status: "ongoing"}, {TaskID: 6, IssueID: 404, UserID: me}},
-		Triggers: []projectmodel.AccountTrigger{{ID: 9, EventID: event, ProjectID: pr, Title: "t", Body: "b", CreatedAt: at}},
 	}
 	if ids := AccountPeople(rows); !slices.Contains(ids, gone) || !slices.Contains(ids, bob) || slices.Contains(ids, task) || slices.Contains(ids, int64(projectmodel.IssueStatusCompleted)) {
 		t.Errorf("the people are %v", ids)
@@ -87,7 +85,6 @@ func TestAccountDataSurvivesTheFile(t *testing.T) {
 						line(projectentity.IssueActionPriorityChanged, int64(projectentity.IssuePriorityNone), int64(projectentity.IssuePriorityHigh)), line(projectentity.IssueActionAssigneeChanged, 1, -1), line(projectentity.IssueActionAssigneeChanged, 0, 0), line(projectentity.IssueActionTaskLinked, 0, task)}},
 			},
 		}}}},
-		Triggers: []projectentity.AccountTrigger{{ID: 9, EventID: event, ProjectID: pr, Title: "t", Body: "b", CreatedAt: at}},
 	}
 	if !reflect.DeepEqual(d, want) {
 		t.Errorf("of the rows\n%+v\nwant\n%+v", d, want)
@@ -104,7 +101,7 @@ func TestAccountDataSurvivesTheFile(t *testing.T) {
 	}
 	// The names a file has are for ever: an older one has to be read.
 	for _, name := range []string{`"people":["Bob"]`, `"issueKey":"CTX"`, `"lastNumber":7`, `"otherWorkspaces":1`, `"otherDoneTasks":2`, `"tasksStatus":"ongoing"`, `"blockedBy":[{"issueId"`, `"own":true`,
-		`"action":"statusChanged","by":1,"at":"2026-12-01T09:00:00Z","from":"backlog","to":"completed"`, `"action":"assigneeChanged","by":1,"at":"2026-12-01T09:00:00Z","from":"1","to":"-1"`, `"triggers":[{"id"`} {
+		`"action":"statusChanged","by":1,"at":"2026-12-01T09:00:00Z","from":"backlog","to":"completed"`, `"action":"assigneeChanged","by":1,"at":"2026-12-01T09:00:00Z","from":"1","to":"-1"`} {
 		if !strings.Contains(string(section), name) {
 			t.Errorf("the file has no %s: %s", name, section)
 		}

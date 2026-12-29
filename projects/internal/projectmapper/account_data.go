@@ -28,9 +28,8 @@ const maxAccountRecords = 1_000_000
 // server has to be read too.
 type (
 	accountSection struct {
-		People   []string         `json:"people,omitempty"`
-		Teams    []accountTeam    `json:"teams,omitempty"`
-		Triggers []accountTrigger `json:"triggers,omitempty"`
+		People []string      `json:"people,omitempty"`
+		Teams  []accountTeam `json:"teams,omitempty"`
 	}
 	accountTeam struct {
 		ID         string           `json:"id"`
@@ -134,14 +133,6 @@ type (
 		From string `json:"from,omitempty"`
 		To   string `json:"to,omitempty"`
 	}
-	accountTrigger struct {
-		ID        string    `json:"id"`
-		EventID   string    `json:"eventId"`
-		ProjectID string    `json:"projectId"`
-		Title     string    `json:"title"`
-		Body      string    `json:"body"`
-		CreatedAt time.Time `json:"createdAt"`
-	}
 )
 
 // accountActions are the history's actions by the names a section has.
@@ -234,8 +225,6 @@ func FromAccountDataEntityToSection(d projectentity.AccountData) json.RawMessage
 	}
 	out := accountSection{People: d.People, Teams: each(d.Teams, func(t projectentity.AccountTeam) accountTeam {
 		return accountTeam{ID: accountdata.FormatID(t.ID), IssueKey: t.Key, LastNumber: t.LastNumber, Projects: each(t.Projects, toAccountProject)}
-	}), Triggers: each(d.Triggers, func(t projectentity.AccountTrigger) accountTrigger {
-		return accountTrigger{ID: accountdata.FormatID(t.ID), EventID: accountdata.FormatID(t.EventID), ProjectID: accountdata.FormatID(t.ProjectID), Title: t.Title, Body: t.Body, CreatedAt: t.CreatedAt.UTC()}
 	})}
 	b, _ := json.Marshal(out) // texts, numbers and times of rows: it cannot fail
 	return b
@@ -289,8 +278,6 @@ func FromSectionToAccountDataImportEntity(in addon.AccountDataImport) (projecten
 		Team: func(id int64) (int64, bool) { return in.NewID("teams", id) },
 		Data: projectentity.AccountData{People: s.People, Teams: each(s.Teams, func(t accountTeam) projectentity.AccountTeam {
 			return projectentity.AccountTeam{ID: accountdata.ParseID(t.ID), Key: t.IssueKey, LastNumber: t.LastNumber, Projects: each(t.Projects, fromAccountProject)}
-		}), Triggers: each(s.Triggers, func(t accountTrigger) projectentity.AccountTrigger {
-			return projectentity.AccountTrigger{ID: accountdata.ParseID(t.ID), EventID: accountdata.ParseID(t.EventID), ProjectID: accountdata.ParseID(t.ProjectID), Title: t.Title, Body: t.Body, CreatedAt: t.CreatedAt}
 		})},
 	}, nil
 }
@@ -471,9 +458,7 @@ func FromAccountRowsModelToEntity(rows projectmodel.AccountRows, n AccountNames)
 			i.History = append(i.History, e)
 		}
 	}
-	return projectentity.AccountData{Teams: n.teams(rows, inProject), Triggers: each(rows.Triggers, func(t projectmodel.AccountTrigger) projectentity.AccountTrigger {
-		return projectentity.AccountTrigger(t)
-	}), People: n.people}
+	return projectentity.AccountData{Teams: n.teams(rows, inProject), People: n.people}
 }
 
 func (n *AccountNames) teams(rows projectmodel.AccountRows, issues map[int64][]*projectentity.AccountIssue) []projectentity.AccountTeam {

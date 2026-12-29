@@ -702,7 +702,6 @@ func (p *plan) say() {
 		{p.tasks, accountdata.Some(p.tasks, "open task", "open tasks") + " of yours no longer work on an issue, as the task or its workspace is not there"},
 		{p.docs, accountdata.Some(p.docs, "link", "links") + " to a Pano doc that is not yours here, or not shared with the team, stay out"},
 		{p.capped, accountdata.Some(p.capped, "issue, milestone, link or workspace is", "issues, milestones, links and workspaces are") + " over what this server allows on one project or issue, and stay out"},
-		{len(p.in.Data.Triggers), accountdata.Some(len(p.in.Data.Triggers), "trigger", "triggers") + " that create issues in a project stay out: make them again"},
 	} {
 		if s.n > 0 {
 			p.skip("%s", s.text)

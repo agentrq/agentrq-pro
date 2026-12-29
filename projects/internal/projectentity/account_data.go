@@ -9,9 +9,8 @@ import "time"
 // AccountData is the Projects section of an account's data export.
 type AccountData struct {
 	// People are the others whose work is in it, by name alone.
-	People   []string
-	Teams    []AccountTeam
-	Triggers []AccountTrigger
+	People []string
+	Teams  []AccountTeam
 }
 
 // PersonRef is somebody in AccountData: nobody, the account itself, or, from
@@ -143,16 +142,6 @@ type AccountActivity struct {
 	Action   IssueAction
 	Made     AccountMade
 	From, To int64
-}
-
-// AccountTrigger creates an issue in a project when an event is published.
-type AccountTrigger struct {
-	ID        int64
-	EventID   int64
-	ProjectID int64
-	Title     string
-	Body      string
-	CreatedAt time.Time
 }
 
 // AccountDataImport is a section to bring into the account AccountID, the
