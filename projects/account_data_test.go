@@ -337,6 +337,19 @@ func TestServer_ProjectsMoveWithTheirAccount(t *testing.T) {
 }
 
 // Projects past the organization's limit stay out, and the check says so.
+// oneProject is a limit of one project for an account.
+func oneProject(t *testing.T) {
+	t.Helper()
+	t.Cleanup(func() { limit.Keep(nil) })
+	limit.Keep(func(tx *gorm.DB, account int64, _ []int64, k limit.Kind) (int64, int64, error) {
+		if k.Key != "projects" {
+			return 0, 0, nil
+		}
+		n, err := k.Count(tx, account)
+		return 1, max(n-1, 0), err
+	})
+}
+
 // A trigger that makes issues in a project makes them in the project here, and
 // whoever approves the import is shown it first; one whose project stays out
 // does too.
@@ -352,7 +365,8 @@ func TestServer_TriggersMoveWithTheirProjects(t *testing.T) {
 		t.Error("the section repeats a trigger")
 	}
 
-	s := serve(t, "{enabled: true, maxProjectsPerTeam: 1}")
+	s := serve(t, "{enabled: true}")
+	oneProject(t)
 	s.AddUser(erin, "Alice, moved")
 	status, checked := accountdatatest.Upload(s.Server, erin, file, false)
 	shown := checked.Import.Counts.ActiveTriggers
@@ -379,14 +393,7 @@ func TestServer_AnImportKeepsToTheLimitOnProjects(t *testing.T) {
 	_, file := accountdatatest.Export(old.Server, alice)
 	s := serve(t, "{enabled: true, maxCreatesPerMinute: 0}")
 	s.AddUser(erin, "Alice, moved")
-	t.Cleanup(func() { limit.Keep(nil) })
-	limit.Keep(func(tx *gorm.DB, account int64, _ []int64, k limit.Kind) (int64, int64, error) {
-		if k.Key != "projects" {
-			return 0, 0, nil
-		}
-		n, err := k.Count(tx, account)
-		return 1, max(n-1, 0), err
-	})
+	oneProject(t)
 	done := accountdatatest.Import(s.Server, erin, file)
 	if done.Import.Status != "done" || done.Counts()["Projects"] != 1 || done.Counts()["Issues"] != 3 || !strings.Contains(strings.Join(done.Import.Counts.Skipped, "\n"), `project "Second" is left out: You have reached your limit`) {
 		t.Errorf("imported: %+v", done)
