@@ -247,6 +247,8 @@ type Billing struct {
 	// AddsTax is whether tax may come on top of what is bought now: Stripe is
 	// the seller.
 	AddsTax bool
+	// PromotionCodes is whether Stripe's page takes a code.
+	PromotionCodes bool
 	// Terms are those to accept before anything is bought.
 	Terms Terms
 	// Reminds is whether the server sends email, and so tells them of payments
@@ -346,11 +348,13 @@ type Amount struct {
 }
 
 // Payment is what is paid next, and Currency what Stripe turns it into, "" for
-// dollars. OnItsWay is whether the one before it has not arrived yet.
+// dollars. OnItsWay is whether the one before it has not arrived yet, and
+// Discounted whether there is a discount on the subscription.
 type Payment struct {
 	Amount
-	Currency string
-	OnItsWay bool
+	Currency   string
+	OnItsWay   bool
+	Discounted bool
 }
 
 // Quote is what a change costs, as Stripe reckons it.
@@ -374,4 +378,7 @@ type Quote struct {
 	// Revision is of the plan that is bought: what it brings may change, and
 	// not only its price.
 	Revision int64
+	// Discounted is whether there is a discount on the subscription, which can
+	// end: Recurring is then an estimate.
+	Discounted bool
 }

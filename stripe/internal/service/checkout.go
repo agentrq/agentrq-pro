@@ -59,6 +59,9 @@ func (s *service) CreateCheckout(ctx context.Context, c Checkout) (CheckoutPage,
 		SuccessURL:              stripe.String(c.DoneURL), CancelURL: stripe.String(c.BackURL), ExpiresAt: stripe.Int64(c.ExpiresAt.Unix()),
 		ManagedPayments: &stripe.CheckoutSessionCreateManagedPaymentsParams{Enabled: stripe.Bool(c.Managed)},
 	}
+	if c.PromotionCodes {
+		params.AllowPromotionCodes = stripe.Bool(true)
+	}
 	if !c.Managed {
 		// A change is paid at once or not made, which Stripe does with no bank
 		// debit.
@@ -124,7 +127,7 @@ func (s *service) CheckoutOf(ctx context.Context, subscriptionID string) (Ordere
 			return Ordered{}, refused(err)
 		}
 		// Of a trial Stripe says that it is paid, or that no payment is needed.
-		return Ordered{CheckoutID: c.ID, Done: c.Status == stripe.CheckoutSessionStatusComplete && c.PaymentStatus != stripe.CheckoutSessionPaymentStatusUnpaid}, nil
+		return Ordered{CheckoutID: c.ID, Discounted: len(c.Discounts) > 0, Done: c.Status == stripe.CheckoutSessionStatusComplete && c.PaymentStatus != stripe.CheckoutSessionPaymentStatusUnpaid}, nil
 	}
 	return Ordered{}, nil
 }

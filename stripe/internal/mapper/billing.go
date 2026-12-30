@@ -65,7 +65,7 @@ func BillingToView(b entity.Billing) view.Billing {
 	if b.Terms != (entity.Terms{}) {
 		out.Terms, out.Refunds = &view.Terms{URL: b.Terms.URL, Version: b.Terms.Version}, entity.ToldWith(b.Terms)
 	}
-	out.British = b.British
+	out.British, out.PromotionCodes = b.British, b.PromotionCodes
 	if b.ActiveAgents >= 0 {
 		out.ActiveAgents = &b.ActiveAgents
 	}
@@ -143,7 +143,7 @@ func WaitingRequestToEntity(body []byte) (entity.Waiting, bool) {
 func QuoteToView(q entity.Quote) view.Quote {
 	return view.Quote{
 		AtOnce: q.AtOnce, Due: q.Due.Cents, DueTaxed: q.Due.Taxed, DueTotal: q.Due.Total, At: q.At,
-		Recurring: q.Recurring.Cents, RecurringTaxed: q.Recurring.Taxed, RecurringTotal: q.Recurring.Total, From: q.From, Seats: q.Seats, People: q.People, Invited: q.Invited, AgentAmount: q.AgentAmount, Revision: q.Revision,
+		Recurring: q.Recurring.Cents, RecurringTaxed: q.Recurring.Taxed, RecurringTotal: q.Recurring.Total, From: q.From, Seats: q.Seats, People: q.People, Invited: q.Invited, AgentAmount: q.AgentAmount, Revision: q.Revision, Discounted: q.Discounted,
 	}
 }
 
@@ -155,5 +155,5 @@ func PayerToEntity(p service.Payer) entity.Payer { return entity.Payer(p) }
 
 // PaymentToView is what is paid next, as shown.
 func PaymentToView(p entity.Payment) view.Payment {
-	return view.Payment{Amount: p.Cents, Taxed: p.Taxed, Currency: p.Currency, OnItsWay: p.OnItsWay}
+	return view.Payment{Amount: p.Cents, Taxed: p.Taxed, Currency: p.Currency, OnItsWay: p.OnItsWay, Discounted: p.Discounted}
 }
