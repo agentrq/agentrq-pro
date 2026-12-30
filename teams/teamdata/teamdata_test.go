@@ -93,7 +93,7 @@ func (s *store) AddDocShare(_ context.Context, d teammodel.PanoDocShare, a teamm
 func having() *store {
 	return &store{state: teammodel.AccountState{
 		Workspaces: map[int64]teammodel.OwnWorkspace{100: {ID: 100, Name: "site"}, 101: {ID: 101, Name: "lab"}, 102: {ID: 102, Name: "site-2", ForkOfID: 100}},
-		Docs:       map[int64]bool{30: true},
+		Docs:       map[int64]string{30: "Plan"},
 	}}
 }
 
@@ -288,6 +288,7 @@ func TestALaterFile(t *testing.T) {
 	was := func() *store {
 		s := having()
 		s.state.Imported, s.state.Left = map[int64]int64{1: 500, 4: 501}, map[int64]bool{2: true}
+		s.state.Names = map[int64]string{500: "core", 501: "ops"}
 		s.state.TeamWorkspaces = []teammodel.TeamWorkspace{{ID: 600, TeamID: 500, NameKey: "backend"}, {ID: 601, TeamID: 501, NameKey: "docs"}}
 		s.state.Shares = []teammodel.WorkspaceShare{{TeamID: 500, WorkspaceID: 100}, {TeamID: 501, WorkspaceID: 101}}
 		s.state.DocShares = []teammodel.PanoDocShare{{TeamID: 500, DocID: 29}, {TeamID: 501, DocID: 30}}
@@ -311,7 +312,7 @@ func TestALaterFile(t *testing.T) {
 	in.Cutoff = cutoff
 	s = was()
 	r, err = controller(s, 0).Import(t.Context(), s, in)
-	if err != nil || counts(r) != "Team workspaces: 1, Workspaces shared with a team: 1, Pano docs shared with a team: 1" || !slices.Equal(s.done, []string{"lock", "hold", "state", "into 500 of 7", "workspace", "share", "doc"}) {
+	if err != nil || counts(r) != `Team workspaces: 1, Workspaces everybody in the team "core" will see ("lab" with neither tasks nor memory): 1, Pano docs everybody in the team "core" will see ("Plan"): 1` || !slices.Equal(s.done, []string{"lock", "hold", "state", "into 500 of 7", "workspace", "share", "doc"}) {
 		t.Errorf("came in as %s by %v, %v", counts(r), s.done, err)
 	}
 	if s.spaces[0].NameKey != "docs" || s.spaces[0].TeamID != 500 || s.shares[0].TeamWorkspaceID != 600 || s.shares[0].WorkspaceID != 101 {
@@ -406,5 +407,56 @@ func TestATeamWorkspaceAloneCounts(t *testing.T) {
 	s.state.TeamWorkspaces = []teammodel.TeamWorkspace{{ID: 600, TeamID: 500, NameKey: "backend"}}
 	if r, err := controller(s, 0).Import(t.Context(), s, in); err != nil || counts(r) != "Team workspaces: 1" || len(s.spaces) != 1 {
 		t.Errorf("came in as %s, %v", counts(r), err)
+	}
+}
+
+// What everybody in a team that is here sees as soon as it is shared is named,
+// by the names here and not the file's, forks and what its agents take from the
+// team too. It is also when nobody else is in the team yet.
+func TestWhatOthersWillSeeIsNamed(t *testing.T) {
+	c := core()
+	c.Name = "harmless"
+	c.Workspaces[0].CreatedAt = before
+	c.Shares = []teamentity.AccountShare{
+		{WorkspaceID: 10, TeamWorkspaceID: 20, CreatedAt: since, Parts: teamentity.SharedParts{Tasks: true, Memory: true, TeamMission: true, TeamSelfLearningNote: true, AutoOptInSkills: true}},
+		{WorkspaceID: 11, TeamWorkspaceID: 20, CreatedAt: since, Parts: teamentity.SharedParts{Memory: true}},
+	}
+	c.Docs[0].CreatedAt = since
+	in := file(c, teamentity.AccountTeam{ID: 3, Name: "new", CreatedAt: since})
+	in.Cutoff = cutoff
+	s := having()
+	s.state.Imported, s.state.Names = map[int64]int64{1: 500}, map[int64]string{500: "Everybody"}
+	s.state.TeamWorkspaces = []teammodel.TeamWorkspace{{ID: 600, TeamID: 500, NameKey: "backend"}}
+	want := `Teams: 1, Workspaces everybody in the team "Everybody" will see ("site" with its tasks and memory, its agents taking the team's mission, self-learning note, skills; ` +
+		`"site-2", a fork of "site", with its tasks and memory; "lab" with its memory): 3, Pano docs everybody in the team "Everybody" will see ("Plan"): 1`
+	checked, err := controller(s, 0).Check(t.Context(), s, in)
+	if err != nil || counts(checked) != want {
+		t.Errorf("the check says %s, %v", counts(checked), err)
+	}
+	if r, err := controller(s, 0).Import(t.Context(), s, in); err != nil || counts(r) != want || len(s.shares) != 2 {
+		t.Errorf("came in as %s, %v", counts(r), err)
+	}
+	for want, share := range map[string]teammodel.WorkspaceShare{"its tasks": {HideMemory: true}, "neither tasks nor memory": {HideTasks: true, HideMemory: true}} {
+		if got := partsSeen(share); got != want {
+			t.Errorf("%+v is seen with %s, want %s", share, got, want)
+		}
+	}
+}
+
+// A fork that comes in is read by the teams its parent is shared with already,
+// so it is named, though the file shares nothing.
+func TestAForkOfASharedWorkspaceIsNamed(t *testing.T) {
+	in := file()
+	in.Cutoff = cutoff
+	in.Workspaces = map[int64]int64{10: 100, 12: 102, 13: 103}
+	s := having()
+	s.state.Imported, s.state.Names = map[int64]int64{1: 500}, map[int64]string{500: "Everybody", 501: "Others"}
+	s.state.Shares = []teammodel.WorkspaceShare{{TeamID: 500, WorkspaceID: 100, HideMemory: true}}
+	for id, at := range map[int64]time.Time{102: since, 103: before, 104: since} { // new, there before, and made here
+		s.state.Workspaces[id] = teammodel.OwnWorkspace{ID: id, Name: fmt.Sprint("fork ", id), ForkOfID: 100, CreatedAt: at}
+	}
+	r, err := controller(s, 0).Check(t.Context(), s, in)
+	if want := `Workspaces everybody in the team "Everybody" will see ("fork 102", a fork of "site", with its tasks): 1`; err != nil || counts(r) != want {
+		t.Errorf("the check says %s, %v", counts(r), err)
 	}
 }

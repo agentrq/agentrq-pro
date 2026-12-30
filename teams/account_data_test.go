@@ -176,7 +176,8 @@ func TestServer_ATeamMovesWithItsAccount(t *testing.T) {
 	version, _ := at(old.ok(alice, http.MethodGet, "/teams/"+team, ""), "version").(float64)
 	old.share(alice, lab, team, `{"version":`+quoted(int(version))+`,"tasks":true}`)
 	_, later := accountdatatest.Export(old.Server, alice)
-	if done := accountdatatest.Import(s.Server, erin, later); done.Import.Status != "done" || done.Counts()["Teams"] != 0 || done.Counts()["Workspaces shared with a team"] != 1 {
+	if done := accountdatatest.Import(s.Server, erin, later); done.Import.Status != "done" || done.Counts()["Teams"] != 0 ||
+		done.Counts()[`Workspaces everybody in the team "core" will see ("lab" with its tasks and memory, its agents taking the team's mission, self-learning note, skills)`] != 1 {
 		t.Fatalf("a later file: %+v", done)
 	}
 	if n := count(); n[0] != 1 || n[1] != 1 || n[2] != was[2]+1 || n[3] != was[3]+1 || n[4] != was[4] || n[6] != 1 {
