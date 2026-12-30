@@ -78,6 +78,9 @@ type Workplace struct {
 	Name string `json:"name"`
 	// Role is admin or member.
 	Role string `json:"role"`
+	// Founder is whether the organization is their own, and goes with their
+	// account.
+	Founder bool `json:"founder,omitempty"`
 }
 
 // WorkplacesResponse are the accounts the person can work on, their own first.

@@ -303,7 +303,7 @@ func TestWorkplaces(t *testing.T) {
 	f := &fakeRepository{joined: joined}
 	o, counted := orgsOn(f, nil, nil)
 	got, err := o.Workplaces(context.Background(), 8)
-	want := []entity.Workplace{{AccountID: 8, Name: "Personal", Role: entity.RoleAdmin}, {AccountID: 90, Name: "Ada", Role: entity.RoleMember}}
+	want := []entity.Workplace{{AccountID: 8, Name: "Personal", Role: entity.RoleAdmin, Founder: true}, {AccountID: 90, Name: "Ada", Role: entity.RoleMember}}
 	if err != nil || !slices.Equal(got, want) || len(*counted) != 1 {
 		t.Errorf("answered %+v, %v, counted %v, want %+v", got, err, *counted, want)
 	}

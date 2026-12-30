@@ -473,8 +473,11 @@ func (o *organizations) Workplaces(ctx context.Context, personID int64) ([]entit
 	out := make([]entity.Workplace, 0, len(joined))
 	for _, j := range joined {
 		// One whose owner is being deleted is no place to work any more.
-		if owner, there := owners[j.OwnerID]; there || j.OwnerID == personID {
-			out = append(out, mapper.JoinedToEntity(j).NamedFor(j.OwnerID == personID, owner))
+		theirs := j.OwnerID == personID
+		if owner, there := owners[j.OwnerID]; there || theirs {
+			place := mapper.JoinedToEntity(j).NamedFor(theirs, owner)
+			place.Founder = theirs
+			out = append(out, place)
 		}
 	}
 	return out, nil

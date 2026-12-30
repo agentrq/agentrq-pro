@@ -483,6 +483,10 @@
   (`organizationDeleted`), in the deletion's transaction. Its row here is found
   by the organization not being there, never by its mark: whoever makes a new
   one before Stripe confirmed removes the marked row (`anew_test.go`).
+- **What is lost with a subscription is said in `keptAtDeletion`**, the one
+  sentence of an add-on that the server's own dialog for an account shows. Both
+  dialogs read it, so the Organization tab says nothing of its own. It is for
+  founders (`isFounder`): another's organization goes on without who leaves.
 - **Who is closed is read from the database alone** (`ClosedAccounts`), never
   from Stripe: a Stripe that does not answer would close everybody.
 - **A closed account keeps the answers to its person's invitations and the ways

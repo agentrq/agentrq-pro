@@ -244,13 +244,6 @@ describe('deleting the organization', () => {
     setRegisteredAddOns(bundle)
   })
 
-  it('says a subscription is lost where an add-on sells them', async () => {
-    await open({ ...deletable, plan: 'unknown' })
-    one('delete-organization').click()
-    await nextTick()
-    expect(one('delete-organization-paid').textContent).toContain('no money is paid back')
-  })
-
   it('takes the name typed, deletes, and goes on in the other organization', async () => {
     await open()
     await confirm('Person')

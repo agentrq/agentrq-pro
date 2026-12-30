@@ -62,7 +62,7 @@ export function fetchWorkplaces() {
   return apiCall('/organizations', 'Failed to load your organizations')
 }
 
-/** The accounts alone: `[{ accountId, name, role }]`. */
+/** The accounts alone: `[{ accountId, name, role, founder }]`, `founder` where the organization is their own. */
 export async function fetchAccounts() {
   return (await fetchWorkplaces()).accounts
 }

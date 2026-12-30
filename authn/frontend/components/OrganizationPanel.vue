@@ -53,8 +53,6 @@
       <DeleteModal :show="confirming" title="Delete this organization?" :confirm-text="organization.name" confirm-label="Delete organization"
                    @close="confirming = false" @confirm="remove">
         <p>Its workspaces, tasks, messages, files, memories, skills, Pano docs, machines and connections are deleted for good, agents on its machines that are online stop, and open invitations are taken back.</p>
-        <!-- Only an add-on that has the plans sells any. -->
-        <p v-if="organization.plan === 'unknown'" data-test="delete-organization-paid">A subscription of this organization ends today, and no money is paid back: time already paid for is lost.</p>
         <p v-if="kept" data-test="delete-organization-kept">{{ kept }}</p>
         <p>You then work in your other organization.</p>
       </DeleteModal>

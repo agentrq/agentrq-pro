@@ -4,7 +4,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp } from 'vue'
-import { accountSettingsTabs } from '../../../agentrq/frontend/src/addons'
+import { accountSettingsTabs, keptAtDeletion } from '../../../agentrq/frontend/src/addons'
 import { closedAccount } from '../../../agentrq/frontend/src/utils/closedAccount'
 import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts'
 import addOn from '../index.js'
@@ -15,7 +15,7 @@ vi.mock('../../../agentrq/frontend/src/api', async (original) => ({ ...await ori
 vi.mock('../../../authn/frontend/api', async (original) => ({ ...await original(), fetchAccounts, fetchOrganization }))
 
 // Bob's own organization, and Ada's, which he is a member of.
-const OWN = { accountId: 'bob', name: 'Bob', role: 'admin' }
+const OWN = { accountId: 'bob', name: 'Bob', role: 'admin', founder: true }
 const HERS = { accountId: 'hers', name: 'Ada', role: 'member' }
 const BILLING = { path: '/settings', query: { tab: 'addon-stripe-billing' } }
 const ORGANIZATION = { path: '/settings', query: { tab: 'addon-authn-organization' } }
@@ -86,6 +86,29 @@ describe('Billing and who is a member', () => {
     expect(toasts.value).toEqual([])
     expect(await goes('/settings', { ...BILLING.query, organization: 'bobs' })).toEqual(ORGANIZATION)
     expect(toasts.value.map((t) => t.message)).toEqual(['Your email was about another organization. Switch to it in your profile menu to see its Billing.'])
+  })
+
+  it('says before a deletion that a subscription is lost with it, to whom an organization is their own', async () => {
+    const says = () => keptAtDeletion([addOn])
+    const LOST = 'A subscription of your deleted organization ends today, and no money is paid back: the rest of the trial, or of the time paid for, is lost. To use it, cancel the subscription under Billing instead. Billing records '
+    const records = says()
+    expect(records).toMatch(/^Billing records /)
+    // Also while they work in another's.
+    for (const account of ['bob', 'hers']) {
+      on(account)
+      await goes('/settings')
+      expect(says().startsWith(LOST)).toBe(true)
+    }
+    // An admin of another's only: that one goes on without them.
+    fetchAccounts.mockResolvedValue([{ ...HERS, role: 'admin' }])
+    await goes('/settings')
+    expect(says()).toBe(records)
+    // Not known: said rather than not.
+    fetchAccounts.mockRejectedValue(new Error('away'))
+    await goes('/settings')
+    expect(says().startsWith(LOST)).toBe(true)
+    addOn.shell.forgetPerson()
+    expect(says()).toBe(records)
   })
 
   it('asks only on the pages it is about, and keeps what it read while nobody answers', async () => {

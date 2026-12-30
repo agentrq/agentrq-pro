@@ -117,14 +117,14 @@ func TestAMemberWorksOnTheirOwnAccount(t *testing.T) {
 			if _, body := s.callOn(member, there, http.MethodGet, "/organization", ""); !strings.Contains(body, s.organization(founder).ID) {
 				t.Errorf("the member's tab shows %s", body)
 			}
-			list := `{"accounts":[{"accountId":"` + b62(member) + `","name":"Personal","role":"admin"},{"accountId":"` + b62(there) + `","name":"Ada","role":"member"}],"canCreate":false}`
+			list := `{"accounts":[{"accountId":"` + b62(member) + `","name":"Personal","role":"admin","founder":true},{"accountId":"` + b62(there) + `","name":"Ada","role":"member"}],"canCreate":false}`
 			if status, body := s.callOn(member, there, http.MethodGet, "/organizations", ""); status != http.StatusOK || body != list {
 				t.Errorf("the member's list, there: %d %s, want %s", status, body, list)
 			}
 			if _, body := s.Call(member, http.MethodGet, "/organizations", ""); body != list {
 				t.Errorf("the member's list, on their own: %s, want %s", body, list)
 			}
-			if _, body := s.Call(founder, http.MethodGet, "/organizations", ""); body != `{"accounts":[{"accountId":"`+b62(founder)+`","name":"Personal","role":"admin"}],"canCreate":false}` {
+			if _, body := s.Call(founder, http.MethodGet, "/organizations", ""); body != `{"accounts":[{"accountId":"`+b62(founder)+`","name":"Personal","role":"admin","founder":true}],"canCreate":false}` {
 				t.Errorf("the founder's list: %s", body)
 			}
 
@@ -279,7 +279,7 @@ func TestPeopleAreInvitedJoinAndGo(t *testing.T) {
 			if bobs == bob || bobs == founder || accepted != `{"accountId":"`+b62(bobs)+`"}` {
 				t.Errorf("Bob is answered %s, and is %d there", accepted, bobs)
 			}
-			if _, body := s.Call(bob, http.MethodGet, "/organizations", ""); body != `{"accounts":[{"accountId":"`+b62(bob)+`","name":"Personal","role":"admin"},{"accountId":"`+b62(bobs)+`","name":"Engine Works","role":"admin"}],"canCreate":true}` {
+			if _, body := s.Call(bob, http.MethodGet, "/organizations", ""); body != `{"accounts":[{"accountId":"`+b62(bob)+`","name":"Personal","role":"admin","founder":true},{"accountId":"`+b62(bobs)+`","name":"Engine Works","role":"admin"}],"canCreate":true}` {
 				t.Errorf("Bob works on %s", body)
 			}
 			// The founder's account is the founder's still.

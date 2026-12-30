@@ -126,7 +126,7 @@ func JoinedToEntity(j model.Joined) entity.Workplace {
 func WorkplacesToView(ws []entity.Workplace) view.WorkplacesResponse {
 	out := view.WorkplacesResponse{Accounts: make([]view.Workplace, len(ws))}
 	for i, w := range ws {
-		out.Accounts[i] = view.Workplace{AccountID: monoflake.ID(w.AccountID).String(), Name: w.Name, Role: w.Role.String()}
+		out.Accounts[i] = view.Workplace{AccountID: monoflake.ID(w.AccountID).String(), Name: w.Name, Role: w.Role.String(), Founder: w.Founder}
 	}
 	return out
 }
