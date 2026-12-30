@@ -12,6 +12,7 @@ const ACME = { organizationId: '00000000001', name: 'Acme', standing: 'runs', un
 const TRIAL = { ...ACME, organizationId: '00000000002', name: 'Beta', trial: true, until: '2027-01-13T12:00:00Z' }
 const LATE = { organizationId: '00000000003', name: 'Gamma', standing: 'late' }
 const HAND = { organizationId: '00000000004', name: 'Delta', standing: 'byHand' }
+const ELSEWHERE = { organizationId: '00000000006', name: 'Zeta', standing: 'elsewhere' }
 const OVER = { ...ACME, organizationId: '00000000005', name: 'Eta', standing: 'canceled', until: '2027-03-01T12:00:00Z' }
 const NO_REFUND = 'There is no refund for unused days, except where the law gives you that right.'
 
@@ -142,6 +143,7 @@ describe('the dialog before a deletion', () => {
 
   it.each([
     ['late', LATE, 'The last payment of your subscription did not go through, so there is no paid time left to use.'],
+    ['in another Stripe account', ELSEWHERE, 'Your subscription is in another Stripe account than the one this server uses now, so deleting does not end it. Before you delete, ask the people who run this server to cancel it there, or you may be charged again.'],
     ['made by hand', HAND, `Your subscription was set up in Stripe itself, so it cannot be cancelled here. ${NO_REFUND} To use the time you paid for, ask the people who run this server to cancel it, and delete nothing until then.`],
   ])('offers nothing for one that is %s, and still deletes', async (_, of, says) => {
     await open([of])
@@ -176,8 +178,9 @@ describe('the dialog before a deletion', () => {
     expect(said('deletion-told')).toMatch(/^If you want, you can go on using each trial until its date, and pay nothing\. Beta/)
     app.unmount()
     page.remove()
-    await open([LATE, { ...LATE, organizationId: '00000000009' }])
-    expect(said('deletion-told')).toMatch(/^These subscriptions end with what you delete: Gamma/)
+    await open([LATE, ELSEWHERE])
+    expect(said('deletion-told')).toBe('What you delete has these subscriptions: Gamma: the last payment did not go through, so there is no paid time left to use' +
+      ' Zeta: in another Stripe account, which deleting does not end: ask the people who run this server to cancel it there first, or you may be charged again')
   })
 
   it('is about the one organization that is deleted', async () => {

@@ -66,7 +66,10 @@ func (c *controller) Founded(ctx context.Context, who entity.Buyer) ([]entity.Fo
 // standing is how s stands, and false for one that nothing is lost with.
 func (c *controller) standing(s entity.Subscription) (entity.Founded, bool) {
 	f := entity.Founded{OrganizationID: s.OrganizationID}
+	lasts := s.UnknownPrice || runs(s.Status) || s.Status == entity.StatusUnpaid
 	switch {
+	case lasts && s.CustomerID != "" && s.StripeAccount != c.Service.Account():
+		f.Standing = entity.StandingElsewhere
 	case s.UnknownPrice, runs(s.Status) && !c.readable(s):
 		f.Standing = entity.StandingByHand
 	case s.Status == entity.StatusPastDue, s.Status == entity.StatusUnpaid:
@@ -76,7 +79,9 @@ func (c *controller) standing(s entity.Subscription) (entity.Founded, bool) {
 	default:
 		f.Standing, f.Until, f.Trial = entity.StandingRuns, s.PaidUntil, s.Status == entity.StatusTrial
 		f.Waits = !s.Next.From.IsZero() || !s.PendingUntil.IsZero()
-		if !s.EndsAt.IsZero() {
+		// One that is to end only after another payment can still be cancelled
+		// for the time that is paid.
+		if !s.PaysAgain() {
 			f.Standing, f.Until = entity.StandingCanceled, s.EndsAt
 		}
 	}
@@ -107,20 +112,20 @@ func (c *controller) cancelAtEnd(ctx context.Context, who entity.Buyer, organiza
 		return until, false, err
 	}
 	waited := waiting(s)
-	if s.EndsAt.IsZero() && (waited || b.ScheduleID != "") {
+	if s.PaysAgain() && (waited || b.ScheduleID != "") {
 		if s, b, err = c.clear(ctx, s, b, shown); err != nil {
 			return until, false, err
 		}
 	}
-	if !s.EndsAt.IsZero() {
+	if !s.PaysAgain() {
 		return s.EndsAt, false, nil // cancelled already: a second press does nothing
 	}
 	err = c.Service.CancelAtEnd(ctx, b.ID)
 	now, unread := c.Refresh(ctx, organizationID)
-	if err == nil && unread == nil && now.EndsAt.IsZero() {
+	if err == nil && unread == nil && now.PaysAgain() {
 		err = fmt.Errorf("%w: a subscription that goes on after it was cancelled", service.ErrNoAnswer)
 	}
-	if err != nil && (unread != nil || now.EndsAt.IsZero()) {
+	if err != nil && (unread != nil || now.PaysAgain()) {
 		unsure := errors.Is(err, service.ErrUnsure)
 		switch err = noAnswer(err); {
 		case unread != nil, unsure:
@@ -152,7 +157,7 @@ func (c *controller) clear(ctx context.Context, s entity.Subscription, b entity.
 		failed = c.Service.Drop(ctx, b.InvoiceID)
 	}
 	now, is, err := c.cancellable(ctx, s.OrganizationID, shown)
-	stays := err == nil && now.EndsAt.IsZero() && (waiting(now) || is.ScheduleID != "")
+	stays := err == nil && now.PaysAgain() && (waiting(now) || is.ScheduleID != "")
 	if err != nil && !errors.Is(err, entity.ErrNoAnswer) && !errors.Is(err, entity.ErrBusy) {
 		return now, is, err // such as a change that was paid for meanwhile
 	}
@@ -179,8 +184,8 @@ func waiting(s entity.Subscription) bool {
 }
 
 // cancellable is the organization's subscription, as Stripe has it now, if it
-// can be cancelled for shown, the end that the person saw. One with an end
-// already is no error.
+// can be cancelled for shown, the end that the person saw. One that nothing more
+// is paid for is no error.
 func (c *controller) cancellable(ctx context.Context, organizationID int64, shown time.Time) (entity.Subscription, entity.Bought, error) {
 	s, b, err := c.refresh(ctx, organizationID, checkout{})
 	switch {
@@ -191,7 +196,7 @@ func (c *controller) cancellable(ctx context.Context, organizationID int64, show
 		err = entity.ErrPayFirst
 	case !runs(s.Status) || b.ID == "":
 		err = entity.ErrNoSubscription
-	case !s.EndsAt.IsZero():
+	case !s.PaysAgain():
 	case b.ScheduleID != "" && !b.Ours:
 		err = entity.ErrNotOurs
 	case b.ScheduleID != "" && b.NextFrom.IsZero() && !c.leftOver(b):

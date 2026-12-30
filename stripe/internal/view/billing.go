@@ -221,8 +221,8 @@ type Founded struct {
 	Subscriptions []FoundedSubscription `json:"subscriptions"`
 }
 
-// FoundedSubscription is one of them. Standing is "runs", "canceled", "late" or
-// "byHand", and DataDays is missing where the data stays.
+// FoundedSubscription is one of them. Standing is "runs", "canceled", "late",
+// "byHand" or "elsewhere", and DataDays is missing where the data stays.
 type FoundedSubscription struct {
 	OrganizationID string     `json:"organizationId"`
 	Name           string     `json:"name"`

@@ -17,7 +17,9 @@ const PLANS_ICON = 'M12 4l9 4.5-9 4.5-9-4.5L12 4zM3 12.5L12 17l9-4.5M3 16.5L12 2
 
 // Said of the organization that is deleted, by itself or with its founder's
 // account: the Terms' section on deleting an organization, in short.
-const ENDS = 'A subscription of your deleted organization ends today, without a refund for unused days, except where the law gives you that right.'
+// How to use that time stays in it until the AgentRQ that is pinned draws
+// deletionDialog for the account too, where cancelling is a choice of its own.
+const ENDS = 'A subscription of your deleted organization ends today, without a refund for unused days, except where the law gives you that right. To use the rest of the time, cancel the subscription under Billing instead.'
 
 export default {
   name: 'stripe',

@@ -553,4 +553,8 @@
   (`ErrOnlyTakenBack`), never that nothing changed.
 - **The dialog is `deletionDialog`**, which AgentRQ's account settings and authn's
   Organization tab both draw in the place of their own. An AgentRQ without that
-  place shows its own dialog, with the sentence of `keptAtDeletion`.
+  place shows its own dialog, with the sentence of `keptAtDeletion`: once the pin
+  has it, take "To use the rest of the time…" out of `ENDS`, as the dialog says it.
+- **One that ends only after another payment counts as running** (`PaysAgain`):
+  cancelling moves its end to the paid day. Tried in the sandbox with Managed
+  Payments, as was cancelling twice and taking it back.

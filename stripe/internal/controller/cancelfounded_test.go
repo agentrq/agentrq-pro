@@ -119,11 +119,33 @@ func TestStandings(t *testing.T) {
 	w = subscribed(t, entity.PeriodMonth)
 	_, _ = w.RefreshBilling(ctx, ada)
 	must(t, w.db.Model(&model.Subscription{}).Where("organization_id = 1").Update("stripe_account", "acct_other").Error)
-	if got := w.founded(t); got.Standing != entity.StandingByHand {
+	if got := w.founded(t); got.Standing != entity.StandingElsewhere {
 		t.Errorf("in another account: %+v", got)
 	}
 	if _, err := w.CancelFounded(ctx, ada, 1, w.paidFor()); !errors.Is(err, entity.ErrNoSubscription) {
 		t.Errorf("in another account: %v", err)
+	}
+	must(t, w.db.Model(&model.Subscription{}).Where("organization_id = 1").Update("status", model.StatusEnded).Error)
+	if got := w.founded(t); got != (entity.Founded{}) {
+		t.Errorf("over in another account: %+v", got)
+	}
+}
+
+// An end that was set in Stripe for after the next payment is no reason to pay
+// that one: it can still be cancelled for the time that is paid.
+func TestOneThatEndsLaterIsCancelled(t *testing.T) {
+	w := subscribed(t, entity.PeriodMonth)
+	paid := w.paidFor()
+	w.hold(t, func(s *stripetest.Subscription) { s.CancelAt = s.PaidUntil + 120*86400 })
+	_, _ = w.RefreshBilling(ctx, ada)
+	if got := w.founded(t); got.Standing != entity.StandingRuns || !got.Until.Equal(paid) {
+		t.Errorf("before: %+v", got)
+	}
+	if until, err := w.CancelFounded(ctx, ada, 1, paid); err != nil || !until.Equal(paid) || len(w.stripe.Endings()) != 1 {
+		t.Errorf("until %v, %v", until, err)
+	}
+	if got := w.founded(t); got.Standing != entity.StandingCanceled || !got.Until.Equal(paid) {
+		t.Errorf("after: %+v", got)
 	}
 }
 

@@ -17,12 +17,15 @@ const (
 	StandingCanceled
 	// StandingLate has a payment that did not go through: there is no paid time.
 	StandingLate
-	// StandingByHand was set up in Stripe itself, or in another account there.
+	// StandingByHand was set up in Stripe itself.
 	StandingByHand
+	// StandingElsewhere is in another Stripe account than the one that is asked,
+	// so the deletion does not end it either.
+	StandingElsewhere
 )
 
 // Founded is a subscription of an organization that a person founded, which
-// ends with it.
+// ends with it, except for one that is elsewhere.
 type Founded struct {
 	OrganizationID int64
 	Name           string

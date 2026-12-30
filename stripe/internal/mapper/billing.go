@@ -159,7 +159,7 @@ func PaymentToView(p entity.Payment) view.Payment {
 }
 
 var standingNames = map[entity.Standing]string{
-	entity.StandingRuns: "runs", entity.StandingCanceled: "canceled", entity.StandingLate: "late", entity.StandingByHand: "byHand",
+	entity.StandingRuns: "runs", entity.StandingCanceled: "canceled", entity.StandingLate: "late", entity.StandingByHand: "byHand", entity.StandingElsewhere: "elsewhere",
 }
 
 // FoundedToView are the subscriptions of what a person founded, as shown.
