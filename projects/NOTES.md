@@ -142,3 +142,46 @@ them, which a member's task works on.
   tasks' and docs' parts go with those
   (`internal/accountid/emptied_test.go`). A team it was alone in ends, which
   is `TeamDeleting`.
+
+## An account's export and import (`projectdata`)
+
+It goes after Teams' part, which says what a team of the file is here
+(`AccountDataImport.NewID`); the projects of a team that stays out do too.
+[Teams' rules](../teams/NOTES.md#an-accounts-export-and-import-teamdata) hold
+here as well.
+
+- **A section holds the projects of the account's teams, whole**: any member
+  reads them all. Others in it are a list of names, and never an account's id.
+  Of what is theirs, a workspace on a project or a task on an issue, there is
+  only how many; a line of history or a link that names their task names none.
+- **What somebody else did stays theirs, by name** (`ImportedPerson`): the row
+  names them by an id no account has, where it names an account otherwise.
+  `WithImported` puts their names in, wherever `people.Users` does. The name is
+  the file's word, like all in it. A lead or an assignee is a member, so there
+  others become nobody, and the check says how many.
+- **What the file names is looked for among the account's own**: a task, a doc
+  or a workspace of somebody else is left out. A doc or a workspace also has to
+  be shared with the team by then, which only Write can see: Teams' part may
+  share it. So Check counts it, and says so where the team is here without it.
+- **What others see at once is a count of its own**, with the names it has here,
+  for a team somebody else is in or invited to (`count`). A sentence would not
+  do: AgentRQ shows only so many, and an edited file could fill them.
+- **An issue follows the tasks that came along, as they are here** (`follow`):
+  an open one comes in blocked. The file's status stands where it was set by
+  hand, or where only finished tasks are left of an issue that is not done.
+- **An issue keeps its number where it is free** in the team, else it has the
+  next one, and the check names it. A team here keeps the issue key it has.
+- **`addon_projects_imported_rows` says what a project, a milestone or an issue
+  of a file became.** It outlives them, so that one deleted here does not come
+  back, and goes with the team. A later file adds to a project; it changes
+  nothing there, not a status either.
+- **What is over a cap stays out with a sentence**, as a project past the
+  organization's limit does: the oldest come first.
+- **A link to a page of the old server leads to that page here** when it came
+  along. The export says which links are its own (`own`), as this server cannot
+  know the old one's address.
+- **The agents' names do not come along.** Nor do the triggers into a project,
+  which AgentRQ's own part of the file has: the section must not repeat them,
+  or an edited file shows whoever approves it one thing and brings in another.
+- **2,000 issues with 3 MB of text, 40,000 lines of history and 6,000 links
+  are 9 MB, 1.8 MB packed** (measured 2026-12-29); a section may have 64 MB.

@@ -880,3 +880,14 @@ func TestStoreWorkRefusesAnotherStatus(t *testing.T) {
 		t.Error("a task on no issue was stored")
 	}
 }
+
+// What writes an issue otherwise is held to a person's rules.
+func TestCheck(t *testing.T) {
+	good, bad := "Build it", ""
+	if err := Check(projectentity.IssueFields{Title: &good}); err != nil {
+		t.Error(err)
+	}
+	if err := Check(projectentity.IssueFields{Title: &bad}); err == nil {
+		t.Error("an issue with no title")
+	}
+}
