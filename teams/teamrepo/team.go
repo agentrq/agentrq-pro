@@ -353,7 +353,7 @@ func (r *Repo) deleteTeamRows(tx *gorm.DB, teamID int64, act teammodel.TeamManag
 	if err := r.deps.TeamDeleting(tx, teamID); err != nil {
 		return nil, err
 	}
-	for _, m := range []any{&teammodel.TeamMember{}, &teammodel.TeamInvitation{}, &teammodel.WorkspaceShare{}, &teammodel.PanoDocShare{}, &teammodel.TeamWorkspaceGitSync{}, &teammodel.TeamWorkspace{}, &teammodel.OrganizationTeam{}, &teammodel.ImportedRow{}} {
+	for _, m := range []any{&teammodel.TeamMember{}, &teammodel.TeamInvitation{}, &teammodel.WorkspaceShare{}, &teammodel.PanoDocShare{}, &teammodel.TeamWorkspaceGitSync{}, &teammodel.TeamWorkspace{}, &teammodel.OrganizationTeam{}, &teammodel.ImportedRow{}, &teammodel.ImportedMember{}} {
 		if err := tx.Where("team_id = ?", teamID).Delete(m).Error; err != nil {
 			return nil, err
 		}
@@ -681,6 +681,9 @@ func (r *Repo) AcceptTeamInvitation(ctx context.Context, id int64, m teammodel.T
 			if err := limit.Take(tx, m.UserID, Teams); err != nil {
 				return err
 			}
+		}
+		if err := r.linkImported(tx, m, inv.Email, now); err != nil {
+			return err
 		}
 		act.TeamID, act.ActorUserID, act.Action, act.TargetEmail = m.TeamID, m.UserID, teammodel.TeamActivityInvitationAccepted, &inv.Email
 		return Record(tx, act)

@@ -169,7 +169,7 @@ While Projects is off, whoever imports is told that no project comes in.
   names them by an id no account has, where it names an account otherwise.
   `WithImported` puts their names in, wherever `people.Users` does. The name is
   the file's word, like all in it. A lead or an assignee is a member, so there
-  others become nobody, and the check says how many.
+  others become nobody until they join, and the check says how many.
 - **What the file names is looked for among the account's own**: a task, a doc
   or a workspace of somebody else is left out. A doc or a workspace also has to
   be shared with the team by then: Teams' part says which it shares.
@@ -179,6 +179,13 @@ While Projects is off, whoever imports is told that no project comes in.
 - **An issue follows the tasks that came along, as they are here** (`follow`):
   an open one comes in blocked. The file's status stands where it was set by
   hand, or where only finished tasks are left of an issue that is not done.
+- **Somebody of a file is a row in `addon_projects_imported_people`, for good.**
+  Rows of issues and history name that id. Once they join, `linkMember` sets
+  their account on it, and the pages show the account. They go on saying
+  "(imported)" after the name, as a file can be edited and says who did what.
+- **What they led or were to do waits in `addon_projects_imported_choices`**, as
+  only a member may have it. It is theirs as they join, but for what somebody
+  else was given meanwhile.
 - **An issue keeps its number where it is free** in the team, else it has the
   next one, and the check names it. A team here keeps the issue key it has.
 - **`addon_projects_imported_rows` says what a project of a file became, and each

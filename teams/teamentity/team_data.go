@@ -6,6 +6,8 @@ package teamentity
 
 import (
 	"encoding/json"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
@@ -111,8 +113,10 @@ type TeamDataExported struct {
 // session's. File is all of its data, for the other add-ons.
 type TeamDataImport struct {
 	AccountID int64
-	Data      TeamData
-	File      json.RawMessage
+	// JobID is the import's, 0 while it is only checked.
+	JobID int64
+	Data  TeamData
+	File  json.RawMessage
 }
 
 // TeamDataPartImport is what another add-on brings its part of a team's file
@@ -126,6 +130,9 @@ type TeamDataPartImport struct {
 	// of all in it.
 	Me     int64
 	People map[int64]string
+	// Linked are the accounts of those who joined the team with their address in
+	// the file, by their ids there.
+	Linked map[int64]int64
 	// Workspaces are the account's own by the ids the file gives them.
 	Workspaces map[int64]int64
 	// SharedWorkspaces are those of the account's whose tasks the team sees
@@ -138,6 +145,53 @@ type TeamDataPartImport struct {
 type TeamDataPartImported struct {
 	Result           addon.DataFileResult
 	Projects, Issues int
+	// Work is what came in of others of the file, by their id there, but for
+	// those who are linked already.
+	Work map[int64]ImportedWork
+}
+
+// ImportedWork is how much of an import is somebody's: what becomes that of the
+// account that joins with their address.
+type ImportedWork struct {
+	// Issues are those they made, Entries what the history says they did, and
+	// Chosen the projects they led and issues they were to do.
+	Issues, Entries, Chosen int
+}
+
+// String is what whoever approves an import, or joins the team, reads of it.
+func (w ImportedWork) String() string {
+	var parts []string
+	for _, n := range []struct {
+		n         int
+		one, many string
+	}{{w.Issues, "issue", "issues"}, {w.Entries, "line of history", "lines of history"}, {w.Chosen, "project to lead or issue to do", "projects to lead or issues to do"}} {
+		switch {
+		case n.n == 1:
+			parts = append(parts, "1 "+n.one)
+		case n.n > 1:
+			parts = append(parts, strconv.Itoa(n.n)+" "+n.many)
+		}
+	}
+	if len(parts) == 0 {
+		return "nothing in the projects"
+	}
+	return strings.Join(parts, ", ")
+}
+
+// Add is both.
+func (w ImportedWork) Add(more ImportedWork) ImportedWork {
+	return ImportedWork{Issues: w.Issues + more.Issues, Entries: w.Entries + more.Entries, Chosen: w.Chosen + more.Chosen}
+}
+
+// ImportedMember is somebody a file says was in the team, with the address it
+// has, until they join.
+type ImportedMember struct {
+	ID          int64
+	Name, Email string
+	Work        ImportedWork
+	// JobID is the import's, and MatchedUserID whose address it was in the
+	// organization of whoever imported, for the audit log alone.
+	JobID, MatchedUserID int64
 }
 
 // TeamDataImported is what an import did: the team, whether it is new, and how
@@ -146,4 +200,7 @@ type TeamDataImported struct {
 	TeamID           int64
 	New              bool
 	Projects, Issues int
+	// Matched is how many of the file's members have the address of somebody of
+	// the organization.
+	Matched int
 }

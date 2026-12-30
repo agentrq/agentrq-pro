@@ -44,6 +44,23 @@
                           class="text-[10px] font-bold uppercase tracking-widest text-red-600 dark:text-red-400 hover:underline disabled:opacity-40">Remove</button>
                 </li>
               </ul>
+              <!-- Who was in the team that a file brought in, and has not joined. -->
+              <div v-if="imported.length" data-test="imported-members" class="space-y-2">
+                <h2 class="text-sm font-bold text-gray-900 dark:text-zinc-100">From the imported file</h2>
+                <p class="text-[11px] text-gray-500 dark:text-zinc-400">They were in this team on the old server. Whoever joins with the address of the file gets back what they did. The addresses are kept for 30 days after the import.</p>
+                <ul class="divide-y divide-gray-100 dark:divide-zinc-800">
+                  <li v-for="m in imported" :key="m.id" data-test="imported-row" class="py-2.5 flex items-center gap-3">
+                    <div class="flex-1 min-w-0">
+                      <p class="text-sm font-bold text-gray-900 dark:text-zinc-100 truncate">{{ m.name || m.email }}</p>
+                      <p class="text-[11px] text-gray-500 dark:text-zinc-400 break-words">{{ m.email }} · {{ m.work }}</p>
+                    </div>
+                    <span v-if="invited(m)" data-test="imported-invited" class="text-[10px] font-bold uppercase tracking-widest text-gray-500 dark:text-zinc-400">Invited</span>
+                    <button v-else type="button" data-test="imported-invite" @click="send(m.email)" :disabled="inviting || busy || stale"
+                            class="text-[10px] font-bold uppercase tracking-widest text-gray-700 dark:text-zinc-200 hover:underline disabled:opacity-40">Invite</button>
+                  </li>
+                </ul>
+                <p v-if="inviteErr" data-test="imported-error" role="alert" class="text-[11px] font-semibold text-red-600 dark:text-red-400">{{ inviteErr }}</p>
+              </div>
             </section>
 
             <!-- Invitations: the form, then those not yet answered. -->
@@ -211,6 +228,9 @@ const version = () => store.getTeam(teamId.value)?.version;
 
 const members = ref([]);
 const invitations = ref([]);
+// Those an imported file names who have not joined: { id, name, email, work }.
+const imported = ref([]);
+const invited = (m) => invitations.value.some((i) => i.email === m.email);
 const activities = ref(null);
 const moreActivity = ref(false);
 const loadingActivity = ref(false);
@@ -254,6 +274,7 @@ async function load() {
     const [m, i] = await read(() => Promise.all([listTeamMembers(id), listTeamInvitations(id)]));
     members.value = m?.members || [];
     invitations.value = i?.invitations || [];
+    imported.value = i?.imported || [];
     store.setVersion(id, i?.version ?? m?.version);
     stale.value = false;
   } catch (err) {
@@ -390,6 +411,7 @@ watch(teamId, (id) => {
   // its history may still be waiting for the server.
   members.value = [];
   invitations.value = [];
+  imported.value = [];
   removing.value = null;
   confirming.value = '';
   inviteEmail.value = '';

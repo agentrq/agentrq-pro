@@ -30,6 +30,9 @@ type Deps struct {
 	TeamDeleting func(tx *gorm.DB, teamID int64) error
 	// MemberLeaving runs the MemberLeaving hooks.
 	MemberLeaving func(tx *gorm.DB, teamID, callerID, userID int64, at time.Time) error
+	// MemberLinked runs the MemberLinked hooks for userID, who joined and is
+	// the imported member from now on.
+	MemberLinked func(tx *gorm.DB, from teammodel.ImportedMember, userID int64, at time.Time) error
 	// WorkspaceUnshared runs the WorkspaceUnshared hooks.
 	WorkspaceUnshared func(tx *gorm.DB, teamID, workspaceID, userID int64, at time.Time) error
 	// PanoDocUnshared runs the PanoDocUnshared hooks.

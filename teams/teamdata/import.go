@@ -18,7 +18,6 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 
 	"github.com/agentrq/agentrq-pro/internal/accountdata"
-	"github.com/agentrq/agentrq-pro/internal/people"
 	"github.com/agentrq/agentrq-pro/teams/team"
 	"github.com/agentrq/agentrq-pro/teams/teamentity"
 	"github.com/agentrq/agentrq-pro/teams/teammapper"
@@ -79,7 +78,17 @@ type (
 		rows       []teammodel.ImportedRow
 		shares     []teammodel.WorkspaceShare
 		docShares  []teammodel.PanoDocShare
-		result     addon.DataFileResult
+		// addresses are whose each is, of those in the team and in the
+		// organization; linked are the accounts of the file's members who joined
+		// with theirs, and work what came in of the others.
+		addresses map[string]address
+		linked    map[int64]int64
+		work      map[int64]teamentity.ImportedWork
+		// invitees are those the team may invite afterwards, and matched how many
+		// of them are of the organization.
+		invitees []teammodel.ImportedMember
+		matched  int
+		result   addon.DataFileResult
 	}
 )
 
@@ -89,8 +98,11 @@ func (c *Controller) CheckTeam(ctx context.Context, r ImportRepository, in teame
 	if err != nil {
 		return addon.DataFileResult{}, err
 	}
-	_, err = c.parts(ctx, p, false)
-	return p.result, err
+	if _, err = c.parts(ctx, p, false); err != nil {
+		return p.result, err
+	}
+	p.invite()
+	return p.result, nil
 }
 
 // ImportTeam brings a team's file in, on r, the import's transaction.
@@ -110,6 +122,11 @@ func (c *Controller) ImportTeam(ctx context.Context, r ImportRepository, in team
 	out, err := c.parts(ctx, p, true)
 	if err != nil {
 		return addon.DataFileResult{}, none, meanwhile(err)
+	}
+	p.invite()
+	out.Matched = p.matched
+	if err := r.SaveImportedMembers(ctx, p.invitees); err != nil {
+		return addon.DataFileResult{}, none, err
 	}
 	return p.result, out, r.RecordImport(ctx, teammapper.ToTeamImportedActivityModel(c.p.NextID(), p.now, in.AccountID, out))
 }
@@ -159,7 +176,7 @@ func (c *Controller) plan(ctx context.Context, r ImportRepository, in teamentity
 	if err := checkTeam(in.Data); err != nil {
 		return nil, err
 	}
-	p := &importPlan{c: c, in: in, now: c.p.Now().UTC(), seen: map[int64]bool{}, docs: map[int64]bool{}}
+	p := &importPlan{c: c, in: in, now: c.p.Now().UTC(), seen: map[int64]bool{}, docs: map[int64]bool{}, linked: map[int64]int64{}, work: map[int64]teamentity.ImportedWork{}}
 	if err := p.find(ctx, r); err != nil {
 		return nil, err
 	}
@@ -290,26 +307,6 @@ func (c *Controller) names(ctx context.Context, ids []int64) ([]string, error) {
 	return out, nil
 }
 
-// who finds the account among the file's members, by the address it signs in
-// with. No other field of the file says who somebody is here.
-func (p *importPlan) who(ctx context.Context) error {
-	found, err := p.c.p.Users(ctx, []int64{p.in.AccountID})
-	if err != nil {
-		return err
-	}
-	address := people.FoldEmail(found[p.in.AccountID].Email)
-	if address == "" {
-		return nil
-	}
-	for _, m := range p.in.Data.Members {
-		if people.FoldEmail(m.Email) == address {
-			p.me = m.ID
-			return nil
-		}
-	}
-	return nil
-}
-
 // place refuses a new team there is no place for.
 func (p *importPlan) place(ctx context.Context, r ImportRepository) error {
 	var problems accountdata.Problems
@@ -343,7 +340,7 @@ func (p *importPlan) say() {
 	if p.isNew {
 		p.show("Team", fmt.Sprintf("%q, a new team with you alone in it", p.name))
 	} else {
-		p.show("Team", fmt.Sprintf("%q, which is here already with %s: they see at once what comes in", p.name, accountdata.Some(p.state.Members, "member", "members")))
+		p.show("Team", fmt.Sprintf("%q, which is here already with %s: they see at once what comes in", p.name, accountdata.Some(len(p.state.MemberIDs), "member", "members")))
 	}
 	others := 0
 	for _, m := range p.in.Data.Members {
@@ -357,7 +354,7 @@ func (p *importPlan) say() {
 		p.result.Notes = append(p.result.Notes, addon.DataNote{Text: "Nobody in this file has the address you sign in with. What is in it stays under the names it has, and nothing in it is yours."})
 	}
 	if p.isNew && others > 0 {
-		p.skip("%s: nobody comes in with a file, so invite them to the team", accountdata.Some(others, "other member", "other members"))
+		p.skip("%s: nobody comes in with a file, so invite them to the team: its members page lists them for 30 days", accountdata.Some(others, "other member", "other members"))
 	}
 	if n := p.in.Data.Invitations; p.isNew && n > 0 {
 		p.skip("%s: the file does not say to whom", accountdata.Some(n, "open invitation", "open invitations"))
@@ -574,11 +571,14 @@ func (c *Controller) parts(ctx context.Context, p *importPlan, write bool) (team
 	}
 	all, err := c.p.ImportParts(ctx, teamentity.TeamDataPartImport{
 		AccountID: p.in.AccountID, TeamID: p.id, FileTeamID: p.in.Data.ID, Me: p.me, People: named, Workspaces: p.mine,
-		SharedWorkspaces: p.seen, SharedDocs: p.docs, File: p.in.File,
+		Linked: p.linked, SharedWorkspaces: p.seen, SharedDocs: p.docs, File: p.in.File,
 	}, write)
 	for _, part := range all {
 		out.Projects += part.Projects
 		out.Issues += part.Issues
+		for id, did := range part.Work {
+			p.work[id] = p.work[id].Add(did)
+		}
 		p.result.Counts = append(p.result.Counts, part.Result.Counts...)
 		p.result.Unchanged += part.Result.Unchanged
 		p.result.Skipped = append(p.result.Skipped, part.Result.Skipped...)

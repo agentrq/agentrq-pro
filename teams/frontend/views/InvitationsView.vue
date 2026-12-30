@@ -30,6 +30,7 @@
             <span class="font-bold text-gray-900 dark:text-white">{{ i.teamName }}</span>
           </p>
           <p class="text-[11px] text-gray-500 dark:text-zinc-400 mt-0.5">Expires {{ expiresIn(i.expiresAt) }}</p>
+          <p v-if="i.imported" data-test="invitation-imported" class="text-[11px] text-gray-500 dark:text-zinc-400 mt-1">{{ importedText(i.imported) }}</p>
         </div>
         <div class="flex gap-2 shrink-0">
           <button type="button" data-test="invitation-decline" :disabled="busy === i.id" @click="decline(i)"
@@ -51,7 +52,7 @@ import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/compos
 import { acceptInvitationById, declineInvitation } from '../api';
 import { useTeamStore, rememberTeam } from '../teamStore';
 import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts';
-import { expiresIn, joinedHome } from '../useTeamMode';
+import { expiresIn, importedText, joinedHome } from '../useTeamMode';
 import { PRO_LINK_LABEL, isTeamLimit, proLimitsMailto } from '../proLimits';
 
 const router = useRouter();

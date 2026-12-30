@@ -128,6 +128,8 @@ type Repository interface {
 	ListInvitationsForEmail(ctx context.Context, email string, now time.Time) ([]teammodel.TeamInvitation, error)
 	GetTeamInvitation(ctx context.Context, id int64) (teammodel.TeamInvitation, error)
 	GetTeamInvitationByTokenHash(ctx context.Context, tokenHash string) (teammodel.TeamInvitation, error)
+	ListImportedMembers(ctx context.Context, teamID int64, now time.Time) ([]teammodel.ImportedMember, error)
+	ImportedMember(ctx context.Context, teamID int64, email string, now time.Time) (teammodel.ImportedMember, error)
 	RevokeTeamInvitation(ctx context.Context, teamID, callerID, version, id int64, act teammodel.TeamManagementActivity) (int64, error)
 	DeclineTeamInvitation(ctx context.Context, teamID, id int64, act teammodel.TeamManagementActivity) error
 	AcceptTeamInvitation(ctx context.Context, id int64, member teammodel.TeamMember, now time.Time, maxTeams int64, act teammodel.TeamManagementActivity) error

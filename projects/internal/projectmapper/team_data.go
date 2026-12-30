@@ -300,7 +300,7 @@ func FromTeamDataPartImportToEntity(in teamentity.TeamDataPartImport) (projecten
 	}
 	d.People = in.People
 	return projectentity.TeamDataImport{
-		AccountID: in.AccountID, TeamID: in.TeamID, FileTeamID: in.FileTeamID, Me: in.Me, Data: d,
+		AccountID: in.AccountID, TeamID: in.TeamID, FileTeamID: in.FileTeamID, Me: in.Me, Linked: in.Linked, Data: d,
 		Workspaces: in.Workspaces, SharedWorkspaces: in.SharedWorkspaces, SharedDocs: in.SharedDocs,
 	}, nil
 }
@@ -500,4 +500,14 @@ func (n *TeamNames) projects(rows projectmodel.TeamRows) []projectentity.DataPro
 			Milestones: milestones[p.ID], Links: links[p.ID], Workspaces: workspaces[p.ID],
 		}
 	})
+}
+
+// FromTeamDataImportedToPart is what an import of a team's projects did, as
+// Teams reads it.
+func FromTeamDataImportedToPart(result addon.DataFileResult, did projectentity.TeamDataImported) teamentity.TeamDataPartImported {
+	out := teamentity.TeamDataPartImported{Result: result, Projects: did.Projects, Issues: did.Issues, Work: make(map[int64]teamentity.ImportedWork, len(did.Work))}
+	for id, w := range did.Work {
+		out.Work[id] = teamentity.ImportedWork(w)
+	}
+	return out
 }

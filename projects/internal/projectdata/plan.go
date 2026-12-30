@@ -24,6 +24,7 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmapper"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
+	"github.com/agentrq/agentrq-pro/teams/teamentity"
 )
 
 type (
@@ -93,8 +94,10 @@ type (
 		linked     map[int64]map[int64]bool // the keys of what issues here link to
 		linkedDocs int                      // links to docs that issues here get
 		people     map[int64]int64          // by their id in the file
-		rows       projectmodel.TeamRows
-		result     addon.DataFileResult
+		// theirs is how much came in of each of them, by the same.
+		theirs map[int64]teamentity.ImportedWork
+		rows   projectmodel.TeamRows
+		result addon.DataFileResult
 		// What does not come along, to be said once for all projects.
 		led, assigned, tasks, docs, others, away, capped int
 		// working are the account's workspaces that go on on a project, both by
@@ -115,7 +118,7 @@ func (c *Controller) plan(ctx context.Context, r Repository, in projectentity.Te
 	}
 	p := &plan{
 		c: c, in: in, now: c.p.Now().UTC(), ids: map[int64]int64{}, issues: map[int64]*issuePlan{},
-		byNumber: map[int64]*issuePlan{}, links: map[int64]int64{}, people: map[int64]int64{},
+		byNumber: map[int64]*issuePlan{}, links: map[int64]int64{}, people: map[int64]int64{}, theirs: map[int64]teamentity.ImportedWork{},
 		team: &teamPlan{id: in.TeamID, file: in.Data, used: map[int64]bool{}},
 	}
 	if err := p.read(ctx, r, hold); err != nil {
@@ -382,21 +385,38 @@ func (p *plan) by(t *teamPlan, id int64) int64 {
 	}
 	here := p.c.p.NextID()
 	p.people[id] = here
-	p.rows.People = append(p.rows.People, projectmodel.ImportedPerson{ID: here, TeamID: t.id, FileID: id, Name: name})
+	p.rows.People = append(p.rows.People, projectmodel.ImportedPerson{ID: here, TeamID: t.id, FileID: id, Name: name, UserID: p.in.Linked[id]})
 	return here
 }
 
-// member is id where only a member can be: the account, or nobody, which
-// counts in left.
-func (p *plan) member(id int64, left *int) int64 {
+// member is id where only a member can be, on the project or the issue rowID:
+// the account, somebody who is linked and in the team, or nobody, which counts
+// in left. It waits for whoever joins with their address.
+func (p *plan) member(id, rowID int64, left *int) int64 {
 	switch id {
 	case 0:
 		return 0
 	case p.in.Me:
 		return p.in.AccountID
 	}
+	did := p.theirs[id]
+	did.Chosen++
+	p.theirs[id] = did
+	if here := p.in.Linked[id]; here != 0 && p.state.Members[here] {
+		return here
+	}
 	*left++
+	p.rows.Choices = append(p.rows.Choices, projectmodel.ImportedChoice{RowID: rowID, TeamID: p.team.id, FileID: id})
 	return 0
+}
+
+// did counts an issue or a line of history of the file as id's, and is who that
+// is here.
+func (p *plan) did(t *teamPlan, id int64, what teamentity.ImportedWork) int64 {
+	if id != 0 && id != p.in.Me {
+		p.theirs[id] = p.theirs[id].Add(what)
+	}
+	return p.by(t, id)
 }
 
 // mine is whether id is the account.
@@ -463,7 +483,7 @@ func (p *plan) fill(t *teamPlan, pr *projectPlan) {
 			ID: pr.id, TeamID: t.id, Name: pr.name, NameKey: strings.ToLower(pr.name), Summary: strings.TrimSpace(f.Summary), Description: f.Description,
 			Icon: strings.TrimSpace(f.Icon), Color: projectmapper.FromProjectColorEntityToModel(color),
 			Status:   projectmapper.FromProjectStatusEntityToModel(projectentity.ParseProjectStatus(f.Status)),
-			Priority: projectmapper.FromIssuePriorityEntityToModel(priority), LeadUserID: p.member(f.Lead, &p.led),
+			Priority: projectmapper.FromIssuePriorityEntityToModel(priority), LeadUserID: p.member(f.Lead, pr.id, &p.led),
 			StartDate: projectmapper.FromDayEntityToModel(f.StartDate), TargetDate: projectmapper.FromDayEntityToModel(f.TargetDate), SortOrder: f.SortOrder,
 			CreatedByUserID: p.by(t, f.Made.By), CreatedByWorkspaceID: p.in.Workspaces[f.Made.WorkspaceID], Version: 1, CreatedAt: p.at(f.Made.At), UpdatedAt: p.at(f.UpdatedAt),
 		})
@@ -518,7 +538,7 @@ func (p *plan) fillIssue(t *teamPlan, pr *projectPlan, i *issuePlan) {
 		Status:         projectmapper.FromIssueStatusEntityToModel(projectentity.ParseIssueStatus(f.Status)),
 		HeldOverStatus: projectmapper.FromIssueStatusEntityToModel(projectentity.ParseIssueStatus(f.HeldOver)),
 		ExpiredTasks:   f.DoneTasks, Priority: projectmapper.FromIssuePriorityEntityToModel(priority), SortOrder: f.SortOrder,
-		CreatorUserID: p.by(t, f.Made.By), CreatedByWorkspaceID: p.in.Workspaces[f.Made.WorkspaceID], AssigneeUserID: p.member(f.Assignee, &p.assigned), WorkerUserID: p.by(t, f.Worker),
+		CreatorUserID: p.did(t, f.Made.By, teamentity.ImportedWork{Issues: 1}), CreatedByWorkspaceID: p.in.Workspaces[f.Made.WorkspaceID], AssigneeUserID: p.member(f.Assignee, i.id, &p.assigned), WorkerUserID: p.by(t, f.Worker),
 		DueDate: projectmapper.FromDayEntityToModel(f.DueDate), StartedAt: p.atPtr(f.StartedAt), CompletedAt: p.atPtr(f.CompletedAt),
 		Version: 1, CreatedAt: p.at(f.Made.At), UpdatedAt: p.at(f.UpdatedAt),
 	}
@@ -566,7 +586,7 @@ func (p *plan) fillIssue(t *teamPlan, pr *projectPlan, i *issuePlan) {
 		if a.Action == projectentity.IssueActionUnknown {
 			continue
 		}
-		p.rows.Activities = append(p.rows.Activities, projectmodel.IssueActivity{TeamID: t.id, IssueID: i.id, ActorUserID: p.by(t, a.Made.By), ByWorkspaceID: p.in.Workspaces[a.Made.WorkspaceID],
+		p.rows.Activities = append(p.rows.Activities, projectmodel.IssueActivity{TeamID: t.id, IssueID: i.id, ActorUserID: p.did(t, a.Made.By, teamentity.ImportedWork{Entries: 1}), ByWorkspaceID: p.in.Workspaces[a.Made.WorkspaceID],
 			Action: projectmapper.FromIssueActionEntityToModel(a.Action), FromValue: p.value(t, a.Action, a.From), ToValue: p.value(t, a.Action, a.To), CreatedAt: p.at(a.Made.At)})
 	}
 }
@@ -799,8 +819,8 @@ func (p *plan) say() {
 		n    int
 		text string
 	}{
-		{p.led, accountdata.Some(p.led, "project was", "projects were") + " led by somebody else: choose who leads once they are in the team"},
-		{p.assigned, accountdata.Some(p.assigned, "issue was", "issues were") + " assigned to somebody else: assign again once they are in the team"},
+		{p.led, accountdata.Some(p.led, "project was", "projects were") + " led by somebody else, who leads again once they join with their address in the file, unless you choose another"},
+		{p.assigned, accountdata.Some(p.assigned, "issue was", "issues were") + " assigned to somebody else, who has them again once they join with their address in the file, unless you choose another"},
 		{p.others, "on " + accountdata.Some(p.others, "project", "projects") + " workspaces of others worked too, which only they can connect"},
 		{p.away, accountdata.Some(p.away, "workspace", "workspaces") + " of yours on a project, not here yet or not shared with the team"},
 		{p.tasks, accountdata.Some(p.tasks, "open task", "open tasks") + " of yours on an issue, not here yet or in a workspace that is not on its project"},
@@ -828,11 +848,19 @@ func (p *plan) count() {
 	for i, pr := range p.rows.Projects {
 		names[i] = strconv.Quote(pr.Name)
 	}
-	people := make([]string, len(p.rows.People))
-	for i, o := range p.rows.People {
-		people[i] = o.Name
+	var people []string
+	for _, o := range p.rows.People {
+		if o.UserID == 0 {
+			people = append(people, o.Name)
+		}
 	}
-	for _, l := range []addon.DataList{{Label: "Projects that come in", Items: names}, {Label: "Names that come in, of whoever made something", Items: people}, {Label: "Your workspaces that work on a project again", Items: p.working}} {
+	var linked []string
+	for _, id := range slices.Sorted(maps.Keys(p.in.Linked)) {
+		if did, some := p.theirs[id]; some {
+			linked = append(linked, fmt.Sprintf("%q: %s", issue.OneLine(p.in.Data.People[id]), did))
+		}
+	}
+	for _, l := range []addon.DataList{{Label: "Projects that come in", Items: names}, {Label: "Names that come in, of whoever made something", Items: people}, {Label: "Joined before with their address, so what is new of theirs is theirs here", Items: linked}, {Label: "Your workspaces that work on a project again", Items: p.working}} {
 		if len(l.Items) > 0 {
 			p.result.Shown = append(p.result.Shown, l)
 		}

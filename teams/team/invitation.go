@@ -21,6 +21,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/internal/people"
 	"github.com/agentrq/agentrq-pro/teams/teamentity"
+	"github.com/agentrq/agentrq-pro/teams/teammapper"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq-pro/teams/teamrepo"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -58,14 +59,14 @@ func newToken() string {
 }
 
 // cleanEmail is a bare address, as typed ("a@b.c", never "Name <a@b.c>"),
-// lowercased.
+// folded as two are compared.
 func cleanEmail(email string) (string, error) {
 	email = strings.TrimSpace(email)
 	a, err := mail.ParseAddress(email)
 	if err != nil || a.Address != email || len(email) > maxEmail {
 		return "", teamErr(teamentity.TeamInvalid, "%q is not an email address", email)
 	}
-	return strings.ToLower(email), nil
+	return people.FoldEmail(email), nil
 }
 
 // maskEmail keeps an address's first character and its domain:
@@ -115,6 +116,10 @@ func (c *controller) CreateInvitation(ctx context.Context, ch teamentity.TeamCha
 		return teamentity.CreateTeamInvitationResponse{}, err
 	}
 	token, now := newToken(), c.now()
+	imported, err := c.imported(ctx, ch.TeamID, email)
+	if err != nil {
+		return teamentity.CreateTeamInvitationResponse{}, err
+	}
 	inv := teammodel.TeamInvitation{
 		ID: c.ids.NextID(), TeamID: ch.TeamID, Email: email, InvitedBy: ch.UserID,
 		TokenHash: HashToken(token), ExpiresAt: now.Add(InvitationTTL), CreatedAt: now, Unreserved: !room,
@@ -134,7 +139,7 @@ func (c *controller) CreateInvitation(ctx context.Context, ch teamentity.TeamCha
 	}
 	c.emit(ctx, teamentity.CountTeamInvite, ch.UserID, 0)
 	inviter := c.userName(ctx, ch.UserID)
-	rs := teamentity.CreateTeamInvitationResponse{Invitation: invitationEntity(inv, team.Name, inviter), Link: c.link(token), Version: next}
+	rs := teamentity.CreateTeamInvitationResponse{Invitation: invitationEntity(inv, team.Name, inviter), Link: c.link(token), Version: next, Imported: imported}
 	if c.mail != nil {
 		sends, err := c.repo.CountInvitationEmail(ctx, email, now)
 		if err == nil && sends > maxEmails {
@@ -209,8 +214,22 @@ func (c *controller) ListTeamInvitations(ctx context.Context, userID, teamID int
 	if err != nil {
 		return teamentity.TeamInvitations{}, err
 	}
+	from, err := c.repo.ListImportedMembers(ctx, teamID, c.now())
+	if err != nil {
+		return teamentity.TeamInvitations{}, err
+	}
+	imported := make([]teamentity.ImportedMember, len(from))
+	for i, m := range from {
+		imported[i] = teammapper.FromImportedMemberModelToEntity(m)
+	}
 	v, err := c.version(ctx, teamID)
-	return teamentity.TeamInvitations{Invitations: invs, Version: v}, err
+	return teamentity.TeamInvitations{Invitations: invs, Imported: imported, Version: v}, err
+}
+
+// imported is who an imported file of the team says the address is.
+func (c *controller) imported(ctx context.Context, teamID int64, email string) (teamentity.ImportedMember, error) {
+	m, err := c.repo.ImportedMember(ctx, teamID, email, c.now())
+	return teammapper.FromImportedMemberModelToEntity(m), err
 }
 
 // RevokeInvitation leaves the caller's membership to the repository, which
@@ -246,7 +265,7 @@ func (c *controller) CountExpiredInvitations(ctx context.Context) (int, error) {
 	}
 }
 
-// myEmail is the account's email, lowercased.
+// myEmail is the account's email, folded.
 func (c *controller) myEmail(ctx context.Context, userID int64) (string, error) {
 	us, err := c.accounts.Users(ctx, []int64{userID})
 	if err != nil {
@@ -256,7 +275,7 @@ func (c *controller) myEmail(ctx context.Context, userID int64) (string, error) 
 	if !ok {
 		return "", addon.ErrNotFound
 	}
-	return strings.ToLower(me.Email), nil
+	return people.FoldEmail(me.Email), nil
 }
 
 func (c *controller) ListMyInvitations(ctx context.Context, userID int64) ([]teamentity.TeamInvitation, error) {
@@ -271,7 +290,13 @@ func (c *controller) ListMyInvitations(ctx context.Context, userID int64) ([]tea
 	if err != nil {
 		return nil, err
 	}
-	return c.invitationEntities(ctx, rows)
+	out, err := c.invitationEntities(ctx, rows)
+	for i := range out {
+		if err == nil {
+			out[i].Imported, err = c.imported(ctx, out[i].TeamID, email)
+		}
+	}
+	return out, err
 }
 
 // open is nil when the invitation can still be accepted.
@@ -319,8 +344,15 @@ func (c *controller) PreviewInvitation(ctx context.Context, userID int64, token 
 	if err != nil {
 		return teamentity.TeamInvitationPreview{}, err
 	}
+	var imported teamentity.ImportedMember
+	if email == inv.Email {
+		if imported, err = c.imported(ctx, inv.TeamID, email); err != nil {
+			return teamentity.TeamInvitationPreview{}, err
+		}
+	}
 	return teamentity.TeamInvitationPreview{
-		TeamID: team.ID, TeamName: team.Name, InvitedByName: c.userName(ctx, inv.InvitedBy),
+		Imported: imported,
+		TeamID:   team.ID, TeamName: team.Name, InvitedByName: c.userName(ctx, inv.InvitedBy),
 		Email: maskEmail(inv.Email), EmailMatches: email == inv.Email, ExpiresAt: inv.ExpiresAt,
 	}, nil
 }
@@ -373,6 +405,10 @@ func (c *controller) AcceptInvitationByID(ctx context.Context, userID, invitatio
 
 // accept joins the account to the invitation's team, unless already in it.
 func (c *controller) accept(ctx context.Context, userID int64, inv teammodel.TeamInvitation) (teamentity.Team, error) {
+	imported, err := c.imported(ctx, inv.TeamID, inv.Email)
+	if err != nil {
+		return teamentity.Team{}, err
+	}
 	act := c.activity()
 	member := teammodel.TeamMember{ID: c.ids.NextID(), TeamID: inv.TeamID, UserID: userID, CreatedAt: act.CreatedAt, UpdatedAt: act.CreatedAt}
 	if err := c.repo.AcceptTeamInvitation(ctx, inv.ID, member, act.CreatedAt, int64(c.maxTeams), act); err != nil {
@@ -384,7 +420,7 @@ func (c *controller) accept(ctx context.Context, userID int64, inv teammodel.Tea
 	c.emit(ctx, teamentity.CountTeamJoin, userID, 0)
 	// Audited here, once the membership is in, so a failed read below cannot
 	// leave it unrecorded; by token or by id alike.
-	auditInvitation(ctx, teamentity.AuditTeamInvitationAccept, inv)
+	auditInvitation(ctx, teamentity.AuditTeamInvitationAccept, inv, imported)
 	return c.GetTeam(ctx, userID, inv.TeamID)
 }
 
@@ -406,15 +442,20 @@ func (c *controller) DeclineInvitation(ctx context.Context, userID, invitationID
 		return err
 	}
 	c.emit(ctx, teamentity.CountTeamInviteDecline, userID, 0)
-	auditInvitation(ctx, teamentity.AuditTeamInvitationDecline, inv)
+	auditInvitation(ctx, teamentity.AuditTeamInvitationDecline, inv, teamentity.ImportedMember{})
 	return nil
 }
 
 // auditInvitation writes the audit line of the signed-in person's answer to
-// inv, naming the team it opens or keeps shut.
-func auditInvitation(ctx context.Context, a audit.Action, inv teammodel.TeamInvitation) {
-	audit.SuccessFromContext(ctx, a).Str("team_id", monoflake.ID(inv.TeamID).String()).
-		Str("invitation_id", monoflake.ID(inv.ID).String()).Msg("team access changed")
+// inv, naming the team it opens or keeps shut, and the import that has their
+// address, if any.
+func auditInvitation(ctx context.Context, a audit.Action, inv teammodel.TeamInvitation, imported teamentity.ImportedMember) {
+	line := audit.SuccessFromContext(ctx, a).Str("team_id", monoflake.ID(inv.TeamID).String()).
+		Str("invitation_id", monoflake.ID(inv.ID).String())
+	if imported.JobID != 0 {
+		line = line.Str("job_id", monoflake.ID(imported.JobID).String())
+	}
+	line.Msg("team access changed")
 }
 
 // accountAt is the id of the account with the address, in any case, or 0.

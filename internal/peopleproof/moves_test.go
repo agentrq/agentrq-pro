@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -138,7 +139,7 @@ func TestATeamMovesWithItsProjects(t *testing.T) {
 	issues := func() string {
 		return s.send(ada, request{method: http.MethodGet, path: "/api/v1/teams/" + here + "/issues"}).body
 	}
-	if got := issues(); !strings.Contains(got, `"CTX-1"`) || !strings.Contains(got, `"bob"`) || !strings.Contains(got, "Build it") || strings.Contains(got, "bob@") {
+	if got := issues(); !strings.Contains(got, `"CTX-1"`) || !strings.Contains(got, `"bob (imported)"`) || !strings.Contains(got, "Build it") || strings.Contains(got, "bob@") {
 		t.Errorf("the issues are %s", clip(got))
 	}
 	if members := s.send(ada, request{method: http.MethodGet, path: "/api/v1/teams/" + here + "/members"}).body; strings.Contains(members, "bob") {
@@ -160,5 +161,97 @@ func TestATeamMovesWithItsProjects(t *testing.T) {
 	status, shown, raw = s.check(own, imports, file, "")
 	if status != http.StatusOK || !shown.shows("Team", "a new team with you alone in it") || strings.Contains(raw, "ask to be invited") {
 		t.Errorf("Cem, on his own: %d %s", status, clip(raw))
+	}
+}
+
+// The people of a team that moved are invited like anybody else. A colleague of
+// whoever imports is named as one; of an outsider the check says what the file
+// says, and the same whether or not they have an account. What they led, were to
+// do and wrote is theirs once they join, by nothing else, and the pages say that
+// it came with a file.
+func TestThePeopleOfATeamComeAfterIt(t *testing.T) {
+	old := serve(t)
+	ada, bob, cem := old.signIn("ada@acme.example"), old.signIn("bob@else.example"), old.signIn(memberTag+"@example.net")
+	m := &maker{s: old, p: ada, tag: "ada", of: things{}}
+	team := m.pick(m.call("POST", "/teams", `{"name":"Crew"}`), "id")
+	version := func(m *maker, team string) string { return m.pick(m.call("GET", "/teams/"+team, ""), "version") }
+	join := func(m *maker, team string, who *person) {
+		t.Helper()
+		invited := m.call("POST", "/teams/"+team+"/invitations", `{"email":"`+who.email+`","version":`+version(m, team)+`}`)
+		(&maker{s: m.s, p: who, tag: who.email, of: things{}}).call("POST", "/invitations/"+m.pick(invited, "invitation.id")+"/accept", "")
+	}
+	join(m, team, bob)
+	join(m, team, cem)
+	m.call("PUT", "/teams/"+team+"/issue-key", `{"issueKey":"CTX"}`)
+	project := m.pick(m.call("POST", "/teams/"+team+"/projects", `{"name":"Launch","status":"ongoing","color":"blue","priority":"high","leadUserId":"`+b62(cem.id)+`"}`), "project.id")
+	(&maker{s: old, p: bob, tag: "bob", of: things{}}).call("POST", "/teams/"+team+"/issues", `{"projectId":"`+project+`","title":"Draw it","assigneeUserId":"`+b62(bob.id)+`"}`)
+	file := old.download(ada, "/data/team/export?of="+team)
+
+	s := serve(t)
+	ada = s.signIn("ada@acme.example")
+	cem, _ = s.member(ada)
+	const imports, inOrganization, outside = "/data/team/import", "In your organization", "Not in your organization"
+	under := func(a arrival, label string) (out []string) {
+		for _, l := range a.Import.Counts.Shown {
+			if strings.HasPrefix(l.Label, label) {
+				out = append(out, l.Items...)
+			}
+		}
+		return out
+	}
+	_, before, _ := s.check(ada, imports, file, "")
+	if got := under(before, inOrganization); len(got) != 1 || !strings.Contains(got[0], memberTag) || !strings.Contains(got[0], "1 project to lead") {
+		t.Errorf("her colleagues are %q", got)
+	}
+	if got := under(before, outside); len(got) != 1 || !strings.Contains(got[0], "<bob@else.example>: 1 issue, ") {
+		t.Errorf("the others are %q", got)
+	}
+	bob = s.signIn("bob@else.example")
+	if _, after, _ := s.check(ada, imports, file, ""); !reflect.DeepEqual(before.Import.Counts, after.Import.Counts) {
+		t.Errorf("once Bob has an account here, the check says\n%+v, and before\n%+v", after.Import.Counts, before.Import.Counts)
+	}
+
+	s.bring(ada, imports, file)
+	n := &maker{s: s, p: ada, tag: "ada, moved", of: things{}}
+	here := n.pick(n.call("GET", "/teams", ""), "teams.0.id")
+	read := func(path string) request {
+		return request{method: http.MethodGet, path: "/api/v1/teams/" + here + path}
+	}
+	for _, p := range []*person{bob, cem} {
+		if got := s.send(p, read("/issues")); got.status != http.StatusNotFound {
+			t.Errorf("%s reads the team by its file: %d", p.email, got.status)
+		}
+		if got := s.send(p, request{method: http.MethodGet, path: "/api/v1/invitations"}); strings.Contains(got.body, "Crew") {
+			t.Errorf("%s is invited by the file: %s", p.email, clip(got.body))
+		}
+	}
+	if listed := s.send(ada, read("/invitations")).body; !strings.Contains(listed, bob.email) || !strings.Contains(listed, memberTag) || strings.Contains(listed, "ada@") {
+		t.Errorf("to be invited are %s", listed)
+	}
+	issue := n.pick(n.call("GET", "/teams/"+here+"/issues", ""), "issues.0.id")
+	if got := s.send(ada, read("/issues/"+issue)).body; !strings.Contains(got, `"assignee":null`) || !strings.Contains(got, `"bob (imported)"`) || strings.Contains(got, b62(bob.id)) {
+		t.Errorf("before Bob joins, his issue is %s", got)
+	}
+
+	join(n, here, bob)
+	join(n, here, cem)
+	got := n.call("GET", "/teams/"+here+"/issues/"+issue, "")
+	if n.pick(got, "issue.assignee.userId") != b62(bob.id) || n.pick(got, "issue.assignee.name") != "bob" || n.pick(got, "issue.createdBy.name") != "bob (imported)" {
+		t.Errorf("once Bob joined, his issue is %v", got)
+	}
+	if projects := s.send(ada, read("/projects")).body; !strings.Contains(projects, `"userId":"`+b62(cem.id)+`"`) {
+		t.Errorf("once Cem joined, the projects are %s", clip(projects))
+	}
+	if listed := s.send(ada, read("/invitations")).body; !strings.Contains(listed, `"imported":[]`) {
+		t.Errorf("still to be invited are %s", listed)
+	}
+	var kept int64
+	must(t, s.DB().Table("addon_teams_imported_members").Where("email <> '' OR name <> ''").Count(&kept).Error)
+	if kept != 0 {
+		t.Errorf("%d addresses or names are kept of those who joined", kept)
+	}
+	// What is new of them in a later file is theirs at once.
+	if _, again, _ := s.check(ada, imports, file, ""); under(again, inOrganization) != nil || under(again, outside) != nil {
+		t.Errorf("the same file again asks for %+v", again.Import.Counts.Shown)
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/agentrq/agentrq-pro/teams/teamdata"
 	"github.com/agentrq/agentrq-pro/teams/teamentity"
 	"github.com/agentrq/agentrq-pro/teams/teammapper"
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq-pro/teams/teamrepo"
 )
 
@@ -87,7 +88,16 @@ func teamFile(store *teamrepo.Repo, data *teamdata.Controller, gitSyncChanged fu
 // counts only.
 func auditImported(ctx context.Context, in addon.DataFileImport, did teamentity.TeamDataImported) {
 	audit.SuccessFromContext(ctx, teamentity.AuditTeamImport).Str("team_id", monoflake.ID(did.TeamID).String()).Str("account_id", monoflake.ID(in.AccountID).String()).
-		Bool("new", did.New).Str("job_id", monoflake.ID(in.JobID).String()).Str("sha256", in.SHA256).Int("projects", did.Projects).Int("issues", did.Issues).Msg("team imported")
+		Bool("new", did.New).Str("job_id", monoflake.ID(in.JobID).String()).Str("sha256", in.SHA256).Int("projects", did.Projects).Int("issues", did.Issues).Int("matched", did.Matched).Msg("team imported")
+}
+
+// auditLinked is the audit line of what an import says somebody did becoming an
+// account's, which joined with their address: who approved the import, and how
+// much it is.
+func auditLinked(ctx context.Context, from teammodel.ImportedMember, accountID int64) {
+	audit.SuccessFromContext(ctx, teamentity.AuditTeamImportLink).Str("team_id", monoflake.ID(from.TeamID).String()).Str("account_id", monoflake.ID(accountID).String()).
+		Str("imported_by", monoflake.ID(from.ImportedBy).String()).Str("job_id", monoflake.ID(from.JobID).String()).
+		Int("issues", from.Issues).Int("entries", from.Entries).Int("chosen", from.Chosen).Msg("imported work linked")
 }
 
 // auditNotImported is the audit line of an approved import that is not in. Of

@@ -42,6 +42,7 @@ func Models() []any {
 		&DeletedFile{},
 		&OrganizationTeam{},
 		&ImportedRow{},
+		&ImportedMember{},
 		&ImportedWorkspace{},
 	}
 }

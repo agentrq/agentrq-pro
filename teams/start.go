@@ -26,6 +26,7 @@ type startStore interface {
 	teamlive.Repository
 	upkeep.Starts
 	upkeep.Files
+	ForgetImportedMembers(ctx context.Context, now time.Time) error
 }
 
 var _ startStore = (*teamrepo.Repo)(nil)
@@ -136,7 +137,11 @@ func (w *worker) purgeFiles(ctx context.Context) {
 	}
 }
 
-// purge is upkeep.Purge, of the host's files.
+// purge is upkeep.Purge, of the host's files, and forgets the addresses of
+// imported members that were kept long enough.
 func (w *worker) purge(ctx context.Context) error {
+	if err := w.store.ForgetImportedMembers(ctx, w.now()); err != nil {
+		return err
+	}
 	return upkeep.Purge(ctx, w.store, func(f string) error { return w.h.Files.Delete(f) })
 }

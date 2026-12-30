@@ -17,7 +17,6 @@ import (
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
-	"github.com/agentrq/agentrq-pro/teams"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -119,17 +118,10 @@ func (r *DataStore) ImportedProjects(ctx context.Context, accountID int64, fileI
 	return out, err
 }
 
-// ImportedPeople are the names of those among ids who came with an import.
-func (r *DataStore) ImportedPeople(ctx context.Context, ids []int64) (map[int64]string, error) {
+// ImportedPeople are those among ids who came with an import.
+func (r *DataStore) ImportedPeople(ctx context.Context, ids []int64) ([]projectmodel.ImportedPerson, error) {
 	var rows []projectmodel.ImportedPerson
-	if err := r.conn(ctx).Where("id IN ?", ids).Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	out := make(map[int64]string, len(rows))
-	for _, p := range rows {
-		out[p.ID] = p.Name
-	}
-	return out, nil
+	return rows, r.conn(ctx).Where("id IN ?", ids).Order("id").Find(&rows).Error
 }
 
 // LockImportTeam holds the projects and issue numbers of the team an import
@@ -149,13 +141,17 @@ func (r *DataStore) LockImportTeam(ctx context.Context, teamID int64) error {
 // ImportState is what the team has that an import adds to, and what the account
 // has for it.
 func (r *DataStore) ImportState(ctx context.Context, accountID, teamID int64) (projectmodel.ImportState, error) {
-	out := projectmodel.ImportState{Rows: map[int64]int64{}, Parents: map[int64]int64{}, Names: map[int64]string{}, Worked: map[int64]bool{}}
+	out := projectmodel.ImportState{Members: map[int64]bool{}, Rows: map[int64]int64{}, Parents: map[int64]int64{}, Names: map[int64]string{}, Worked: map[int64]bool{}}
 	in := func() *gorm.DB { return r.conn(ctx).Where("team_id = ?", teamID) }
 	var keys []projectmodel.TeamKey
 	var rows []projectmodel.ImportedRow
 	var workspaces []coremodel.Workspace
-	var worked []int64
+	var worked, members []int64
 	err := steps(
+		func() (err error) {
+			members, err = membersOf(r.conn(ctx), teamID)
+			return err
+		},
 		func() error { return in().Find(&keys).Error },
 		func() error { return in().Find(&rows).Error },
 		func() error { return in().Select("id, team_id, name, status").Find(&out.Projects).Error },
@@ -190,6 +186,9 @@ func (r *DataStore) ImportState(ctx context.Context, accountID, teamID int64) (p
 	}
 	for _, id := range worked {
 		out.Worked[id] = true
+	}
+	for _, id := range members {
+		out.Members[id] = true
 	}
 	return out, err
 }
@@ -240,8 +239,8 @@ func (r *DataStore) ProjectsWithoutPlace(ctx context.Context, accountID, teamID 
 // places asks for more places for projects of the team, holding everybody in
 // it, as takePlace does.
 func (r *DataStore) places(ctx context.Context, accountID, teamID int64, more int) (int64, *addon.Refusal, error) {
-	var members []int64
-	if err := teams.Members(r.conn(ctx)).Select("user_id").Where("team_id = ?", teamID).Pluck("user_id", &members).Error; err != nil {
+	members, err := membersOf(r.conn(ctx), teamID)
+	if err != nil {
 		return 0, nil, err
 	}
 	return limit.Short(r.conn(ctx), accountID, Projects, int64(more), members...)
@@ -266,6 +265,7 @@ func (r *DataStore) AddImport(ctx context.Context, accountID, teamID int64, at t
 	db := r.conn(ctx)
 	return steps(
 		func() error { return store(db, rows.People) },
+		func() error { return store(db, rows.Choices) },
 		func() error { return store(db, rows.Projects) },
 		func() error { return store(db, rows.Milestones) },
 		func() error { return store(db, rows.Links) },

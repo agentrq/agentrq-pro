@@ -126,6 +126,18 @@ type TeamInvitation struct {
 	InvitedByName string    `json:"invitedByName"`
 	CreatedAt     time.Time `json:"createdAt"`
 	ExpiresAt     time.Time `json:"expiresAt"`
+	// Imported is set in the invited person's own list alone.
+	Imported *ImportedMember `json:"imported,omitempty"`
+}
+
+// ImportedMember is somebody an imported file of the team names, and in work,
+// in words, how much of what came in they did, which becomes theirs once they
+// join with their address.
+type ImportedMember struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Email string `json:"email"`
+	Work  string `json:"work"`
 }
 
 // ListTeamInvitationsResponse is a list of invitations.
@@ -136,7 +148,9 @@ type ListTeamInvitationsResponse struct {
 // TeamInvitationsResponse is a team's open invitations, at its version.
 type TeamInvitationsResponse struct {
 	Invitations []TeamInvitation `json:"invitations"`
-	Version     int64            `json:"version"`
+	// Imported are those an imported file names who have not joined.
+	Imported []ImportedMember `json:"imported"`
+	Version  int64            `json:"version"`
 }
 
 // CreateTeamInvitationRequest invites an address, from the team's version.
@@ -169,6 +183,8 @@ type TeamInvitationPreview struct {
 	Email         string    `json:"email"`
 	EmailMatches  bool      `json:"emailMatches"`
 	ExpiresAt     time.Time `json:"expiresAt"`
+	// Imported is who an imported file says the address is, for its owner.
+	Imported *ImportedMember `json:"imported,omitempty"`
 }
 
 // WorkspaceShare is a workspace shared with a team, and whether the team

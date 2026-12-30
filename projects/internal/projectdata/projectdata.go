@@ -44,9 +44,9 @@ type (
 		PeopleReader
 	}
 
-	// PeopleReader reads the names of people who came with an import.
+	// PeopleReader reads the people who came with an import.
 	PeopleReader interface {
-		ImportedPeople(ctx context.Context, ids []int64) (map[int64]string, error)
+		ImportedPeople(ctx context.Context, ids []int64) ([]projectmodel.ImportedPerson, error)
 	}
 
 	// Repository is what an import reads and writes, in the import's
@@ -87,8 +87,12 @@ func New(p Params) *Controller {
 }
 
 // WithImported is users, with the people who came with an import: where a row
-// names no account, it may be one of them.
-func WithImported(users people.Users, repo PeopleReader) people.Users {
+// names no account, it may be one of them. Who joined since with their address is
+// shown as the account they are, and by no name once that is gone.
+//
+// What came with a file stays marked as that for good, by mark after the name: a
+// file can be edited, and says who did what in it.
+func WithImported(users people.Users, repo PeopleReader, mark string) people.Users {
 	return func(ctx context.Context, ids []int64) (map[int64]addon.User, error) {
 		found := map[int64]addon.User{}
 		if users != nil {
@@ -107,9 +111,27 @@ func WithImported(users people.Users, repo PeopleReader) people.Users {
 		if len(others) == 0 {
 			return found, nil
 		}
-		names, err := repo.ImportedPeople(ctx, others)
-		for id, name := range names {
-			found[id] = addon.User{ID: id, Name: name}
+		imported, err := repo.ImportedPeople(ctx, others)
+		if err != nil {
+			return nil, err
+		}
+		var joined []int64
+		for _, p := range imported {
+			if p.UserID != 0 {
+				joined = append(joined, p.UserID)
+			} else {
+				found[p.ID] = addon.User{ID: p.ID, Name: p.Name + mark}
+			}
+		}
+		if len(joined) == 0 || users == nil {
+			return found, nil
+		}
+		accounts, err := users(ctx, joined)
+		for _, p := range imported {
+			if a, is := accounts[p.UserID]; is {
+				a.Name += mark
+				found[p.ID] = a
+			}
 		}
 		return found, err
 	}
@@ -214,5 +236,11 @@ func (c *Controller) Import(ctx context.Context, r Repository, in projectentity.
 	} else {
 		err = r.AddImport(ctx, in.AccountID, in.TeamID, p.now, p.rows)
 	}
-	return p.result, projectentity.TeamDataImported{Projects: len(p.rows.Projects), Issues: len(p.rows.Issues)}, err
+	work := map[int64]projectentity.ImportedWork{}
+	for id, did := range p.theirs {
+		if in.Linked[id] == 0 {
+			work[id] = projectentity.ImportedWork(did)
+		}
+	}
+	return p.result, projectentity.TeamDataImported{Projects: len(p.rows.Projects), Issues: len(p.rows.Issues), Work: work}, err
 }

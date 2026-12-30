@@ -48,6 +48,9 @@ func (r *hookRecorder) deps() Deps {
 		WorkspaceUnshared: func(tx *gorm.DB, teamID, workspaceID, userID int64, _ time.Time) error {
 			return r.call(tx, "WorkspaceUnshared", teamID, " ", workspaceID, " ", userID)
 		},
+		MemberLinked: func(tx *gorm.DB, from teammodel.ImportedMember, userID int64, _ time.Time) error {
+			return r.call(tx, "MemberLinked", from.TeamID, " ", from.FileID, " ", userID)
+		},
 		PanoDocUnshared: func(tx *gorm.DB, teamID, docID int64) error {
 			return r.call(tx, "PanoDocUnshared", teamID, " ", docID)
 		},

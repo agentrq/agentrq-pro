@@ -572,6 +572,37 @@ describe('the team settings page', () => {
     });
   });
 
+  describe('those an imported file names', () => {
+    const fromFile = [{ id: 'm1', name: 'Dan', email: 'dan@else.io', work: '2 issues' }, { id: 'm2', name: '', email: 'eve@acme.com', work: 'nothing in the projects' }];
+    const imported = async () => {
+      const seed = asTeam();
+      teamApi.listTeamInvitations.mockResolvedValue({ invitations: invitations(), imported: fromFile, version: 3 });
+      await mount('/teams/tm1/settings?tab=members', seed);
+    };
+
+    it('are none in a team that came with no file', async () => {
+      await mount('/teams/tm1/settings?tab=members', asTeam());
+      expect(d$('[data-test=imported-members]')).toBe(null);
+    });
+
+    it('are under the members, with what they did, each invited by a click, once', async () => {
+      await imported();
+      expect(d$$('[data-test=imported-row]').map(text)).toEqual(['Dan dan@else.io · 2 issues Invite', 'eve@acme.com eve@acme.com · nothing in the projects Invited']);
+      teamApi.createTeamInvitation.mockResolvedValue({ invitation: { id: 'i9', email: 'dan@else.io', invitedBy: 'u1', expiresAt: soon() }, emailSent: true, version: 4 });
+      await click(d$('[data-test=imported-invite]'));
+      expect(teamApi.createTeamInvitation).toHaveBeenCalledWith('tm1', 'dan@else.io', 3);
+      expect(d$$('[data-test=imported-invited]')).toHaveLength(2);
+      expect(d$('[data-test=imported-invite]')).toBe(null);
+    });
+
+    it('say why one could not be invited', async () => {
+      await imported();
+      teamApi.createTeamInvitation.mockRejectedValue(fail(429, 'this team has reached its limit of 10 invitations per day'));
+      await click(d$('[data-test=imported-invite]'));
+      expect(text(d$('[data-test=imported-error]'))).toBe('this team has reached its limit of 10 invitations per day');
+    });
+  });
+
   describe('pending invitations', () => {
     it('revokes one against the version', async () => {
       teamApi.revokeTeamInvitation.mockResolvedValue({ version: 4 });
@@ -816,6 +847,13 @@ describe('the invitations inbox', () => {
     ]);
   });
 
+  it('says who a file says you are, before you accept', async () => {
+    const [first, second] = inbox();
+    teamApi.listMyInvitations.mockResolvedValue({ invitations: [{ ...first, imported: { name: 'Dan', work: '2 issues' } }, second] });
+    await mount('/invitations');
+    expect($$('[data-test=invitation-imported]').map(text)).toEqual(['A file imported into this team says you are Dan there. What it says you did becomes yours when you join: 2 issues. Decline if that is not you.']);
+  });
+
   it('accepts one and switches to that team, with its welcome', async () => {
     teamApi.listMyInvitations.mockResolvedValue({ invitations: inbox() });
     teamApi.acceptInvitationById.mockResolvedValue({ id: 'tm1', name: 'Core', version: 2, memberCount: 3 });
@@ -896,6 +934,13 @@ describe('the invitation link', () => {
     answer(preview());
     await flush();
     expect(card().dataset.state).toBe('ready');
+  });
+
+  it('says who a file says you are, by name or without one', async () => {
+    api.fetchUser.mockResolvedValue(ME);
+    teamApi.previewInvitation.mockResolvedValue(preview({ imported: { name: '', work: '1 issue' } }));
+    await mount('/invite#t1');
+    expect(text($('[data-test=accept-imported]'))).toBe('A file imported into this team says you are one of its members there. What it says you did becomes yours when you join: 1 issue. Decline if that is not you.');
   });
 
   it('puts Not now and Accept at the right, Not now borderless and first', async () => {

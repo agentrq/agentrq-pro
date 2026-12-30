@@ -158,3 +158,10 @@ func TestFromTeamDataPartImportToEntity(t *testing.T) {
 		t.Errorf("what is no part: %v", err)
 	}
 }
+
+func TestWhatAnImportDidForTeams(t *testing.T) {
+	got := FromTeamDataImportedToPart(addon.DataFileResult{Unchanged: 1}, projectentity.TeamDataImported{Projects: 1, Issues: 2, Work: map[int64]projectentity.ImportedWork{7: {Issues: 1, Entries: 2, Chosen: 3}}})
+	if got.Result.Unchanged != 1 || got.Projects != 1 || got.Issues != 2 || len(got.Work) != 1 || got.Work[7] != (teamentity.ImportedWork{Issues: 1, Entries: 2, Chosen: 3}) {
+		t.Errorf("Teams reads %+v", got)
+	}
+}

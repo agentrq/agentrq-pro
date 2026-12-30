@@ -59,6 +59,7 @@ type (
 		AddTeamSkill(ctx context.Context, s teammodel.TeamSkill, files []teammodel.TeamSkillFile) error
 		AddShare(ctx context.Context, s teammodel.WorkspaceShare, act teammodel.TeamManagementActivity) error
 		AddDocShare(ctx context.Context, s teammodel.PanoDocShare, act teammodel.TeamManagementActivity) error
+		SaveImportedMembers(ctx context.Context, rows []teammodel.ImportedMember) error
 		RecordImport(ctx context.Context, act teammodel.TeamManagementActivity) error
 	}
 

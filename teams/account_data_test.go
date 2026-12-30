@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -285,6 +286,52 @@ func TestServer_ATeamMoves(t *testing.T) {
 	status, checked = accountdatatest.UploadKind(s.Server, dave, "team", file, false)
 	if status != http.StatusOK || !slices.Equal(checked.Shown("Team"), []string{`"core", a new team with you alone in it`}) || checked.Shown("You in this file") != nil || strings.Contains(quoted(checked), "moved") {
 		t.Errorf("Dave's check: %d %s", status, quoted(checked))
+	}
+}
+
+// Whoever a file names comes in by an invitation alone, and what they did is
+// linked to them as they join. The log says who joined by which import, and has
+// no address.
+func TestServer_WhomATeamsFileNamesIsInvited(t *testing.T) {
+	old, _, team, _ := movingWith(t)
+	_, file := accountdatatest.ExportKind(old.Server, alice, "team", team)
+	file = strings.NewReplacer("Bob Builder@example.com", "bob@example.com", "bob builder@example.com", "bob@example.com").Replace(file)
+	s := serve(t, serving{empty: true})
+	s.AddUser(erin, "Erin")
+	s.AddUser(dave, "bob") // with the address Bob had
+	if done := accountdatatest.ImportKind(s.Server, erin, "team", file); done.Import.Status != "done" {
+		t.Fatalf("imported: %s", quoted(done))
+	}
+	id, _ := field(s.ok(erin, http.MethodGet, "/teams", ""), "teams", 0, "id")
+	listed := s.ok(erin, http.MethodGet, "/teams/"+id+"/invitations", "")
+	if at(listed, "imported", 1, "email") != "bob@example.com" || at(listed, "imported", 1, "work") != "nothing in the projects" || at(listed, "imported", 2) != nil || at(listed, "invitations", 0) != nil {
+		t.Fatalf("the team's invitations are %v", listed)
+	}
+	if mine := s.ok(dave, http.MethodGet, "/invitations", ""); at(mine, "invitations", 0) != nil {
+		t.Errorf("before anybody invites him he has %v", mine)
+	}
+	invited := s.ok(erin, http.MethodPost, "/teams/"+id+"/invitations", `{"email":"bob@example.com","version":`+fmt.Sprint(at(listed, "version"))+`}`)
+	_, token, _ := strings.Cut(fmt.Sprint(at(invited, "link")), "#")
+	mine := s.ok(dave, http.MethodPost, "/invitations/preview", `{"token":`+quoted(token)+`}`)
+	if at(mine, "imported", "name") != "Bob Builder" {
+		t.Errorf("his invitation is %v", mine)
+	}
+	s.ok(dave, http.MethodPost, "/invitations/accept", `{"token":`+quoted(token)+`}`)
+	if listed := s.ok(erin, http.MethodGet, "/teams/"+id+"/invitations", ""); at(listed, "imported", 1) != nil {
+		t.Errorf("once he joined, still named are %v", listed)
+	}
+	by := map[any]map[string]any{}
+	for _, l := range s.Log() {
+		by[l["action"]] = l
+		if strings.Contains(quoted(l), "example.com") {
+			t.Errorf("an address is in the log: %v", l)
+		}
+	}
+	job := by["team.import"]["job_id"]
+	linked := by["team.import.link"]
+	if job == nil || by["team.import"]["matched"] != float64(0) || by["team.invitation.create"]["job_id"] != job || by["team.invitation.create"]["matched_account_id"] != nil || by["team.invitation.accept"]["job_id"] != job ||
+		linked["job_id"] != job || linked["account_id"] != b62(dave) || linked["imported_by"] != b62(erin) || linked["team_id"] != id || linked["issues"] != float64(0) {
+		t.Errorf("logged %v", by)
 	}
 }
 

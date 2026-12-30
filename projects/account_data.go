@@ -84,5 +84,5 @@ func importTeamData(tx *gorm.DB, in teamentity.TeamDataPartImport, write bool) (
 	}
 	ctx, r := b.store.In(tx)
 	result, did, err := b.data.Import(ctx, r, rq, write)
-	return teamentity.TeamDataPartImported{Result: result, Projects: did.Projects, Issues: did.Issues}, err
+	return projectmapper.FromTeamDataImportedToPart(result, did), err
 }

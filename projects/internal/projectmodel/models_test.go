@@ -23,7 +23,7 @@ func TestModels(t *testing.T) {
 		t.Fatal(err)
 	}
 	models := Models()
-	if len(models) != 12 {
+	if len(models) != 13 {
 		t.Errorf("%d models", len(models))
 	}
 	if err := db.AutoMigrate(models...); err != nil {

@@ -112,6 +112,20 @@ func (f failing) GetTeamInvitation(ctx context.Context, id int64) (teammodel.Tea
 	return f.Repository.GetTeamInvitation(ctx, id)
 }
 
+func (f failing) ListImportedMembers(ctx context.Context, teamID int64, now time.Time) ([]teammodel.ImportedMember, error) {
+	if f.method == "ListImportedMembers" {
+		return nil, errDB
+	}
+	return f.Repository.ListImportedMembers(ctx, teamID, now)
+}
+
+func (f failing) ImportedMember(ctx context.Context, teamID int64, email string, now time.Time) (teammodel.ImportedMember, error) {
+	if f.method == "ImportedMember" {
+		return teammodel.ImportedMember{}, errDB
+	}
+	return f.Repository.ImportedMember(ctx, teamID, email, now)
+}
+
 func (f failing) RevokeTeamInvitation(ctx context.Context, teamID, callerID, version, id int64, act teammodel.TeamManagementActivity) (int64, error) {
 	if f.method == "RevokeTeamInvitation" {
 		return 0, errDB
@@ -294,6 +308,20 @@ func TestRepositoryFailuresReachTheCaller(t *testing.T) {
 		{"leaving a team", "RemoveTeamMember", func(f *fixture) error { return f.c.LeaveTeam(f.ctx, f.ch(bob)) }},
 		{"reading the team to invite to", "GetTeam", invite},
 		{"storing an invitation", "CreateTeamInvitation", invite},
+		{"whom a file says is invited", "ImportedMember", invite},
+		{"listing those a file names", "ListImportedMembers", func(f *fixture) error { return errOf(f.c.ListTeamInvitations(f.ctx, alice, f.team)) }},
+		{"whom a file says the account is", "", func(f *fixture) error {
+			pending(f, "ImportedMember")
+			return errOf(f.c.ListMyInvitations(f.ctx, dave))
+		}},
+		{"whom a file says it is, on the invitation", "", func(f *fixture) error {
+			rs := pending(f, "ImportedMember")
+			return errOf(f.c.PreviewInvitation(f.ctx, dave, token(rs.Link)))
+		}},
+		{"whom a file says joins", "", func(f *fixture) error {
+			rs := pending(f, "ImportedMember")
+			return errOf(f.c.AcceptInvitation(f.ctx, dave, token(rs.Link)))
+		}},
 		{"listing a team's invitations", "ListTeamInvitations", func(f *fixture) error { return errOf(f.c.ListTeamInvitations(f.ctx, alice, f.team)) }},
 		{"reading the version of a team's invitations", "GetTeam", func(f *fixture) error { return errOf(f.c.ListTeamInvitations(f.ctx, alice, f.team)) }},
 		{"naming the team of a team's invitations", "", func(f *fixture) error {

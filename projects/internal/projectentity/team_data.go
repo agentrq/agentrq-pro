@@ -4,7 +4,9 @@
 
 package projectentity
 
-import "time"
+import (
+	"time"
+)
 
 // TeamData is Projects' part of a team's file: all of its projects, whoever's
 // they are. Everybody in it is named by their id there, 0 for nobody.
@@ -149,6 +151,9 @@ type TeamDataImport struct {
 	// Me is who the account is in the file, 0 for nobody.
 	Me   int64
 	Data TeamData
+	// Linked are the accounts of those of the file who are linked, by their ids
+	// there.
+	Linked map[int64]int64
 	// Workspaces are the account's by the ids the file gives them.
 	Workspaces map[int64]int64
 	// SharedWorkspaces are those of the account's whose tasks the team sees
@@ -159,4 +164,13 @@ type TeamDataImport struct {
 // TeamDataImported is how much an import brought in.
 type TeamDataImported struct {
 	Projects, Issues int
+	// Work is what came in of others, by their id in the file, but for those who
+	// are linked.
+	Work map[int64]ImportedWork
+}
+
+// ImportedWork is how much of an import is somebody's: the issues they made, what
+// the history says they did, and the projects they led and issues they were to do.
+type ImportedWork struct {
+	Issues, Entries, Chosen int
 }
