@@ -68,9 +68,36 @@ func TestExportAccountData(t *testing.T) {
 	if err != nil || len(got) != 1 || got[0].WorkspaceID != wsID || got[0].URL != "https://example.com" || !slices.Equal(got[0].Events, []string{"*"}) || !got[0].CreatedAt.Equal(at) {
 		t.Errorf("exported %+v, %v", got, err)
 	}
-	f.repo.failOn("AccountWebhooks", errDown)
+
+	// Those still under the former id of a workspace of the account's come
+	// too, in the list's order, and nobody else's.
+	for id, workspace := range map[int64]int64{2: 900, 3: 800, 4: 700} {
+		if err := f.repo.CreateWebhook(ctx, model.Webhook{ID: id, WorkspaceID: workspace, UserID: owner, URL: fmt.Sprintf("https://example.com/%d", id), Events: `["*"]`, Secret: "s", CreatedAt: at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.host.set(func(h *host) {
+		h.resets = []addon.WorkspaceIDReset{{OldID: 900, NewID: 901}, {OldID: 901, NewID: wsID}, {OldID: 800, NewID: 1003}, {OldID: 700, NewID: otherWS}}
+	})
+	got, err = f.c.ExportAccountData(ctx, owner)
+	var read []string
+	for _, w := range got {
+		read = append(read, fmt.Sprint(w.WorkspaceID, " ", w.URL))
+	}
+	if want := []string{"1000 https://example.com", "1000 https://example.com/2", "1003 https://example.com/3"}; err != nil || !slices.Equal(read, want) {
+		t.Errorf("exported %v, %v, want %v", read, err, want)
+	}
+
+	for _, method := range []string{"AccountWebhooks", "OwnWorkspaces", "ListWebhooks"} {
+		f.repo.failOn(method, errDown)
+		if _, err := f.c.ExportAccountData(ctx, owner); !errors.Is(err, errDown) {
+			t.Errorf("%s failed: %v", method, err)
+		}
+		f.repo.failOn(method, nil)
+	}
+	f.host.set(func(h *host) { h.resetsErr = errDown })
 	if _, err := f.c.ExportAccountData(ctx, owner); !errors.Is(err, errDown) {
-		t.Errorf("a failed read: %v", err)
+		t.Errorf("no resets: %v", err)
 	}
 }
 

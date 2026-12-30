@@ -5,6 +5,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -30,6 +31,35 @@ func (c *controller) ExportAccountData(ctx context.Context, accountID int64) ([]
 	if err != nil {
 		return nil, err
 	}
+	// Those of a workspace reset by an instance without the add-on are still
+	// under its former id. They are only read there: the sweep moves them.
+	resets, err := c.host.WorkspaceIDResets(ctx, time.Time{})
+	if err != nil {
+		return nil, err
+	}
+	if next := nextIDs(resets); len(next) > 0 {
+		own, err := c.repo.OwnWorkspaces(ctx, accountID)
+		if err != nil {
+			return nil, err
+		}
+		for former := range next {
+			now := latest(next, former)
+			if !slices.ContainsFunc(own, func(w model.OwnWorkspace) bool { return w.ID == now }) {
+				continue
+			}
+			left, err := c.repo.ListWebhooks(ctx, former)
+			if err != nil {
+				return nil, err
+			}
+			for _, w := range left {
+				w.WorkspaceID = now
+				rows = append(rows, w)
+			}
+		}
+	}
+	slices.SortFunc(rows, func(a, b model.Webhook) int {
+		return cmp.Or(cmp.Compare(a.WorkspaceID, b.WorkspaceID), cmp.Compare(a.ID, b.ID))
+	})
 	out := make([]entity.AccountWebhook, len(rows))
 	for i, w := range rows {
 		out[i] = mapper.FromWebhookModelToAccountEntity(w)

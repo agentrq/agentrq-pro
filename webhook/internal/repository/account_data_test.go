@@ -5,8 +5,12 @@
 package repository
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"testing"
+
+	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 )
 
 // An account's export reads its own webhooks alone, without their secrets, and
@@ -24,16 +28,20 @@ func TestAccountWebhooks(t *testing.T) {
 		for id, workspace := range map[int64]int64{4: 10, 3: 12, 5: 10, 6: 20, 7: 99} {
 			w := testWebhook(id, workspace)
 			w.PrevSecret = "p"
-			if id == 6 {
-				w.UserID = 2
+			if id == 5 {
+				w.UserID = 482467435371298900 // the account's former id
 			}
 			if err := r.CreateWebhook(ctx, w); err != nil {
 				t.Fatal(err)
 			}
 		}
 		got, err := r.AccountWebhooks(ctx, 1)
-		if err != nil || len(got) != 3 || got[0].ID != 4 || got[1].ID != 5 || got[2].ID != 3 {
+		if err != nil || len(got) != 3 {
 			t.Fatalf("read %+v, %v", got, err)
+		}
+		slices.SortFunc(got, func(a, b model.Webhook) int { return cmp.Compare(a.ID, b.ID) })
+		if got[0].ID != 3 || got[1].ID != 4 || got[2].ID != 5 {
+			t.Errorf("read %+v", got)
 		}
 		if got[0].Secret != "" || got[0].PrevSecret != "" || got[0].URL != "https://example.com/hook" {
 			t.Errorf("read as %+v", got[0])

@@ -142,6 +142,9 @@ A workspace's **webhooks** are sent its events (`task.created`, `workspace.merge
     brought in again, nor one of the same workspace made in the same
     millisecond: a file's time is that of the export's start, and a webhook
     made while it ran is newer.
+  - **An export reads as the tab does**: by the account's workspaces, and
+    those under a workspace's former id too (`ExportAccountData`), or a reset
+    no hook saw would leave them out without a word.
   - **The workspaces are read in the import's transaction** (`OwnWorkspaces`):
     the host's `Workspace` reads outside it, and does not see one that has just
     come in.

@@ -11,13 +11,13 @@ import (
 )
 
 // AccountWebhooks are the webhooks of the account's workspaces, without their
-// secrets, each workspace's oldest first. One whose workspace was deleted is
-// left out: the sweep has yet to take it.
+// secrets. One whose workspace was deleted is left out: the sweep has yet to
+// take it. The workspace says whose it is, as a request's does: the account in
+// the row may still be a former id.
 func (r *repository) AccountWebhooks(ctx context.Context, accountID int64) ([]model.Webhook, error) {
 	var ws []model.Webhook
 	own := r.conn(ctx).Model(&model.OwnWorkspace{}).Select("id").Where("user_id = ?", accountID)
-	err := r.conn(ctx).Omit("secret", "prev_secret").Where("user_id = ? AND workspace_id IN (?)", accountID, own).
-		Order("workspace_id asc, id asc").Find(&ws).Error
+	err := r.conn(ctx).Omit("secret", "prev_secret").Where("workspace_id IN (?)", own).Find(&ws).Error
 	return ws, err
 }
 
