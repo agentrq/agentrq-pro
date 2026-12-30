@@ -120,7 +120,7 @@ func TestToldBeforeAPayment(t *testing.T) {
 // A reminder with a discount names Stripe's amount, that it can end with it, and
 // the prices without it. Without a discount, or a payment after it, nothing of that.
 func TestRemindedOfADiscount(t *testing.T) {
-	const has = " There is a discount on your subscription, and the amount above has it taken off. It can end with that payment."
+	const has = " There is a discount on your subscription, and the amount above is with whatever is left of it by then. It can end with that payment."
 	paid := now.Add(100 * day)
 	for name, tc := range map[string]struct {
 		period entity.Period

@@ -77,7 +77,7 @@
             <dd class="text-sm/6 text-ink tabular-nums">{{ l.value }}<span v-if="l.under" class="block text-xs/5 text-quiet">{{ l.under }}</span></dd>
           </div>
         </dl>
-        <p v-if="facts.length && payment?.discounted" data-test="billing-discounted" class="text-xs/5 text-quiet text-pretty">There is a discount on your subscription, and the payment shown has it taken off. Once it ends, you pay the prices shown here.</p>
+        <p v-if="facts.length && payment?.discounted" data-test="billing-discounted" class="text-xs/5 text-quiet text-pretty">There is a discount on your subscription, and the payment shown is with whatever is left of it by then. Once it ends, you pay the prices shown here.</p>
       </section>
 
       <section v-if="canChange" aria-labelledby="billing-amounts" class="space-y-5">

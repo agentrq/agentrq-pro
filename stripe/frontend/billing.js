@@ -184,9 +184,9 @@ export function orderFacts(offer, period, seats, { days, tax, now, back, uk = nu
 /** Whether a change is paid for at once. After a credit it may be the tax alone. */
 export const costsNow = (quote) => Boolean(quote.due || quote.dueTaxed)
 
-/** Whether tax comes on top of a price, as words after it: what Stripe says of the next payment, or that it may. */
+/** Whether tax comes on top of a price, as words after it: what Stripe says of the next payment, or that it may. A discount that leaves nothing to tax says nothing of the prices without it. */
 export function plusTax(b, payment) {
-  if (payment) return payment.taxed ? ' + tax' : ''
+  if (payment && (payment.taxed || !payment.discounted)) return payment.taxed ? ' + tax' : ''
   return b.addsTax ? ' + tax where it applies' : ''
 }
 

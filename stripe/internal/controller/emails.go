@@ -140,7 +140,7 @@ func withoutDiscount(l letter) string {
 	if !l.Discounted || !l.Last.IsZero() {
 		return ""
 	}
-	says := "\n\nThere is a discount on your subscription, and the amount above has it taken off. It can end with that payment."
+	says := "\n\nThere is a discount on your subscription, and the amount above is with whatever is left of it by then. It can end with that payment."
 	if every := periodNames[l.Price.Period]; every != "" {
 		says += fmt.Sprintf(" Without it you pay the standard prices: %s for %s a %s each", many(l.Seats, "seat"), usd(l.Price.Amount), every)
 		if l.Extra > 0 {

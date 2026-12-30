@@ -506,7 +506,14 @@ describe('the Billing tab', () => {
     server['GET /payment'] = { amount: 0, taxed: false, discounted: true }
     await open(active)
     expect(text('billing-line')[0]).toBe('Next payment$0.00 on January 27, 2027')
-    expect(text('billing-discounted')).toEqual(['There is a discount on your subscription, and the payment shown has it taken off. Once it ends, you pay the prices shown here.'])
+    // Nothing is taxed of nothing, which is not so once it ends.
+    expect(text('billing-line')[1]).toContain('1 seat for $20 a month')
+    expect(page.textContent).not.toContain(' + tax')
+    app.unmount()
+    page.remove()
+    await open({ ...active, addsTax: true })
+    expect(text('billing-line')[1]).toContain('1 seat for $20 a month + tax where it applies')
+    expect(text('billing-discounted')).toEqual(['There is a discount on your subscription, and the payment shown is with whatever is left of it by then. Once it ends, you pay the prices shown here.'])
     expect(text('billing-before-discounts')).toEqual(['All amounts below are before discounts.'])
   })
 
