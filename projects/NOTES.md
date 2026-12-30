@@ -180,8 +180,13 @@ here as well.
 - **A link to a page of the old server leads to that page here** when it came
   along. The export says which links are its own (`own`), as this server cannot
   know the old one's address.
-- **The agents' names do not come along.** Nor do the triggers into a project,
-  which AgentRQ's own part of the file has: the section must not repeat them,
-  or an edited file shows whoever approves it one thing and brings in another.
+- **The agents' names do not come along.**
+- **A trigger into a project is AgentRQ's to import**, from its own part of the
+  file: the section must not repeat them, or an edited file shows whoever
+  approves it one thing and brings in another. The section only answers which
+  project here each goes to (`aim`), an archived one too, as archiving keeps a
+  trigger. Milestones and issues share the file's ids and are no target. A
+  trigger from before the last file is never given, though a project left out
+  then may come in now: the check names such projects (`say`).
 - **2,000 issues with 3 MB of text, 40,000 lines of history and 6,000 links
   are 9 MB, 1.8 MB packed** (measured 2026-12-29); a section may have 64 MB.

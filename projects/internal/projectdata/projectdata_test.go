@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -351,6 +352,26 @@ func TestCheckWritesNothing(t *testing.T) {
 	}
 }
 
+// A trigger goes where its project went, archived or not, and nowhere when that
+// stays out or is no project; the check names the same ones.
+func TestTriggersFollowTheirProjects(t *testing.T) {
+	kept, late := aProject(3, "Kept"), aProject(4, "Late")
+	kept.Status, late.Made.At = "archived", since
+	launch := aProject(2, " Launch ")
+	launch.Milestones = []projectentity.AccountMilestone{{ID: 15, Name: "Beta"}}
+	in := file(launch, kept, late)
+	in.Triggers = map[int64]int64{40: 2, 41: 3, 42: 4, 43: 15, 44: -1, 45: 2}
+	caps := projectconfig.ProjectCapSettings{MaxActiveProjectsPerTeam: 1}
+	got, rows := run(t, having(), caps, in)
+	want := map[int64]addon.AccountDataTarget{40: {ID: rows.Projects[0].ID, Name: "Launch"}, 41: {ID: rows.Projects[1].ID, Name: "Kept"}, 45: {ID: rows.Projects[0].ID, Name: "Launch"}}
+	if len(rows.Projects) != 2 || !maps.Equal(got.Triggers, want) {
+		t.Errorf("the triggers go to %v, want %v", got.Triggers, want)
+	}
+	if checked, err := controller(having(), caps).Check(t.Context(), having(), in); err != nil || !maps.Equal(checked.Triggers, want) {
+		t.Errorf("the check says %v, %v", checked.Triggers, err)
+	}
+}
+
 // A team here keeps its key, and an issue whose number is taken has the next.
 func TestImportIntoATeamWithIssues(t *testing.T) {
 	s := having()
@@ -376,7 +397,7 @@ func TestImportOfALaterFile(t *testing.T) {
 	for from, to := range map[int64]int64{2: 60, 3: 404, 15: 63, 20: 61, 21: 404} {
 		s.state.Rows[projectmodel.TeamPlace{TeamID: core, ID: from}] = to
 	}
-	s.state.Projects = []projectmodel.Project{{ID: 60, TeamID: core, Status: projectmodel.ProjectStatusOngoing}}
+	s.state.Projects = []projectmodel.Project{{ID: 60, TeamID: core, Name: "Launched", Status: projectmodel.ProjectStatusOngoing}}
 	s.state.Issues = []projectmodel.Issue{{ID: 61, TeamID: core, Number: 1, ProjectID: 60}}
 	s.state.Milestones = []projectmodel.ProjectMilestone{{ID: 63, ProjectID: 60}, {ID: 64, ProjectID: 404}}
 	s.state.Workspaces = []projectmodel.ProjectWorkspace{{ProjectID: 60, WorkspaceID: 100}}
@@ -390,13 +411,17 @@ func TestImportOfALaterFile(t *testing.T) {
 	old, late := made(1), made(1)
 	late.At = since
 	p.Links = []projectentity.AccountLink{{ID: 80, URL: "https://example.com/old", Made: old}, {ID: 81, URL: "https://example.com/new", Made: late}}
-	in := file(p, aProject(3, "Gone"))
-	in.Cutoff = cutoff
+	in := file(p, aProject(3, "Gone"), aProject(5, "Room now"))
+	in.Cutoff, in.Triggers = cutoff, map[int64]int64{40: 2, 41: 3}
 	got, rows := run(t, s, projectconfig.ProjectCapSettings{}, in)
-	if c := counts(got); c != "Milestones: 1, Issues: 1, Links on projects: 1, Workspaces on projects: 1" || got.Unchanged != 4 || got.IDs[2] != 60 || s.places != 0 {
+	// A trigger of it makes issues in the project here, by its name here.
+	if want := map[int64]addon.AccountDataTarget{40: {ID: 60, Name: "Launched"}}; !maps.Equal(got.Triggers, want) {
+		t.Errorf("the triggers go to %v, want %v", got.Triggers, want)
+	}
+	if c := counts(got); c != "Projects: 1, Milestones: 1, Issues: 1, Links on projects: 1, Workspaces on projects: 1" || got.Unchanged != 4 || got.IDs[2] != 60 || s.places != 1 {
 		t.Errorf("counted %s, %d unchanged, ids %v", c, got.Unchanged, got.IDs)
 	}
-	says(t, got, `project "Gone" is left out: an earlier file brought it in, and it was deleted here`)
+	says(t, got, `project "Gone" is left out: an earlier file brought it in, and it was deleted here`, `older than your last import, and in only now: "Room now". Triggers of that time`)
 	i := rows.Issues[0]
 	if i.ProjectID != 60 || i.ParentID != 61 || i.MilestoneID != 63 || i.CreatorUserID != 800 || len(rows.People) != 0 || len(rows.Keys) != 0 || len(rows.Blockers) != 1 || rows.Blockers[0].BlockerID != 61 || rows.Workspaces[0].WorkspaceID != 101 {
 		t.Errorf("a new issue is %+v of %+v", i, rows)

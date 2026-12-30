@@ -27,7 +27,9 @@ const theme = (page, dark) => page.evaluate((d) => {
   document.documentElement.classList.toggle('dark', d)
 }, dark)
 async function shots(page, name, loc = null) {
-  for (const b of await page.getByRole('button', { name: 'Dismiss' }).all()) await b.click().catch(() => {})
+  // One closed makes the next the first, and one may go by itself.
+  const dismiss = page.getByRole('button', { name: 'Dismiss' })
+  for (let n = await dismiss.count(); n > 0; n--) await dismiss.first().click({ timeout: 1000 }).catch(() => {})
   await page.waitForTimeout(500)
   const target = loc || page
   await target.screenshot({ path: test.info().outputPath(`${name}-light.png`), animations: 'disabled' })

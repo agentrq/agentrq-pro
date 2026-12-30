@@ -39,7 +39,9 @@ type (
 
 	// projectPlan is a project of the file that comes in, or is here already.
 	projectPlan struct {
-		id    int64
+		id int64
+		// name is the one it has here.
+		name  string
 		file  projectentity.AccountProject
 		isNew bool
 		// links are the keys of its links, workspaces those that work on it,
@@ -150,6 +152,7 @@ func (c *Controller) plan(ctx context.Context, r Repository, in projectentity.Ac
 	if err := problems.Err(); err != nil {
 		return nil, err
 	}
+	p.aim()
 	p.say()
 	return p, nil
 }
@@ -188,7 +191,7 @@ func (p *plan) choose(ctx context.Context, r Repository) error {
 	here := map[int64]*projectPlan{}
 	all, active := map[int64]int{}, map[int64]int{}
 	for _, row := range p.state.Projects {
-		here[row.ID] = newProjectPlan(row.ID)
+		here[row.ID] = newProjectPlan(row.ID, row.Name)
 		all[row.TeamID]++
 		if slices.Contains(projectmodel.ActiveProjectStatuses, row.Status) {
 			active[row.TeamID]++
@@ -251,7 +254,7 @@ func (p *plan) choose(ctx context.Context, r Repository) error {
 			if status != projectmodel.ProjectStatusArchived {
 				places++
 			}
-			pr := newProjectPlan(p.c.p.NextID())
+			pr := newProjectPlan(p.c.p.NextID(), strings.TrimSpace(f.Name))
 			pr.file, pr.isNew = f, true
 			t.projects = append(t.projects, pr)
 		}
@@ -271,8 +274,8 @@ func (p *plan) choose(ctx context.Context, r Repository) error {
 	return nil
 }
 
-func newProjectPlan(id int64) *projectPlan {
-	return &projectPlan{id: id, links: map[int64]bool{}, workspaces: map[int64]bool{}, milestones: map[int64]bool{}}
+func newProjectPlan(id int64, name string) *projectPlan {
+	return &projectPlan{id: id, name: name, links: map[int64]bool{}, workspaces: map[int64]bool{}, milestones: map[int64]bool{}}
 }
 
 // leave takes out short of the coming projects that need a place in the
@@ -294,6 +297,24 @@ func (p *plan) leave(short int, why string) {
 	}
 	for _, t := range p.teams {
 		t.projects = slices.DeleteFunc(t.projects, func(pr *projectPlan) bool { return out[pr] })
+	}
+}
+
+// aim says which project here each trigger of the file makes its issues in. The
+// server shows and writes them, and says that the others are left out. One into
+// an archived project comes too: archiving keeps a trigger.
+func (p *plan) aim() {
+	projects := map[int64]*projectPlan{}
+	for _, t := range p.teams {
+		for _, pr := range t.projects {
+			projects[pr.file.ID] = pr
+		}
+	}
+	p.result.Triggers = map[int64]addon.AccountDataTarget{}
+	for id, project := range p.in.Triggers {
+		if pr := projects[project]; pr != nil {
+			p.result.Triggers[id] = addon.AccountDataTarget{ID: pr.id, Name: pr.name}
+		}
 	}
 }
 
@@ -452,11 +473,10 @@ func (p *plan) shown(t *teamPlan, among map[projectmodel.TeamPlace]bool, id int6
 func (p *plan) fill(t *teamPlan, pr *projectPlan) {
 	f, caps := pr.file, p.c.p.Caps
 	if pr.isNew {
-		name := strings.TrimSpace(f.Name)
 		color, _ := projectentity.ParseProjectColor(f.Color)
 		priority, _ := projectentity.ParseIssuePriority(f.Priority)
 		p.rows.Projects = append(p.rows.Projects, projectmodel.Project{
-			ID: pr.id, TeamID: t.id, Name: name, NameKey: strings.ToLower(name), Summary: strings.TrimSpace(f.Summary), Description: f.Description,
+			ID: pr.id, TeamID: t.id, Name: pr.name, NameKey: strings.ToLower(pr.name), Summary: strings.TrimSpace(f.Summary), Description: f.Description,
 			Icon: strings.TrimSpace(f.Icon), Color: projectmapper.FromProjectColorEntityToModel(color),
 			Status:   projectmapper.FromProjectStatusEntityToModel(projectentity.ParseProjectStatus(f.Status)),
 			Priority: projectmapper.FromIssuePriorityEntityToModel(priority), LeadUserID: p.member(f.Lead, &p.led),
@@ -737,13 +757,21 @@ func (p *plan) circle(t *teamPlan) bool {
 // say is what the person approves, and what does not come along.
 func (p *plan) say() {
 	p.result.IDs = map[int64]int64{}
+	var late []string
 	for _, t := range p.teams {
 		for _, pr := range t.projects {
 			p.result.IDs[pr.file.ID] = pr.id
+			if pr.isNew && accountdata.Old(pr.file.Made.At, p.in.Cutoff) {
+				late = append(late, strconv.Quote(pr.name))
+			}
 		}
 		if len(t.renamed) > 0 {
 			p.skip("some issue numbers are taken here: %s", accountdata.Names(t.renamed))
 		}
+	}
+	if len(late) > 0 {
+		// The server gives no trigger from before the last file.
+		p.skip("older than your last import, and in only now: %s. Triggers of that time that create issues there do not come along: make them again here", accountdata.Names(late))
 	}
 	p.count()
 	for _, s := range []struct {

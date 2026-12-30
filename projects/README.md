@@ -97,8 +97,12 @@ The check before the import says what to do again by hand:
 
 - choose who leads a project and who has an issue, where that was somebody
   else: invite them into the team first,
-- have the others put their workspaces on the projects,
-- make the triggers that create issues again.
+- have the others put their workspaces on the projects.
+
+Your triggers that create issues in a project come along with your events, as
+long as the project does. The check names each one that will run. A project
+left out of one import may find room in a later one; make its older triggers
+again then, as the check says.
 
 Projects past a limit of the new server are left out and named, the newest
 first.
