@@ -5,6 +5,8 @@
 package teamrepo
 
 import (
+	"time"
+
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
@@ -21,6 +23,14 @@ func SelectMembers(tx *gorm.DB) *gorm.DB {
 // SelectTeams selects every team: id and name.
 func SelectTeams(tx *gorm.DB) *gorm.DB {
 	return tx.Model(&teammodel.Team{}).Select("id, name")
+}
+
+// SelectTeamsWithOthers selects the teams that somebody other than the account
+// is in, or holds an open invitation to at now: id and name.
+func SelectTeamsWithOthers(tx *gorm.DB, accountID int64, now time.Time) *gorm.DB {
+	in := tx.Model(&teammodel.TeamMember{}).Select("team_id").Where("user_id <> ?", accountID)
+	invited := tx.Model(&teammodel.TeamInvitation{}).Select("team_id").Where("expires_at > ? AND "+PendingInvitation, now)
+	return SelectTeams(tx).Where("id IN (?) OR id IN (?)", in, invited)
 }
 
 // SelectWorkspaceShares selects every workspace shared with a team, as its owner

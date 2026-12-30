@@ -174,6 +174,10 @@ const (
 	TeamActivityPanoShared           = "pano.shared"
 	TeamActivityPanoUnshared         = "pano.unshared"
 	TeamActivityTeamDeleted          = "team.deleted"
+	// TeamActivityTeamExported is a member downloading the team's file.
+	TeamActivityTeamExported = "team.exported"
+	// TeamActivityTeamImported is one bringing a team's file into it.
+	TeamActivityTeamImported = "team.imported"
 )
 
 // TeamManagementActivity is one change to a team, written in the same

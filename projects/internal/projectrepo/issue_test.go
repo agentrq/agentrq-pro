@@ -1808,9 +1808,6 @@ func TestIssueFollowEdges(t *testing.T) {
 	g := freshIssueRig(t)
 	ctx := context.Background()
 	at := teamT0
-	if !laterIssueTask(issueTask{ID: 2, Status: "completed", UpdatedAt: at}, issueTask{ID: 1, Status: "rejected", UpdatedAt: at}) {
-		t.Error("of two closed tasks changed at once, the later id is not current")
-	}
 	set := map[string]any{}
 	if setIssueStatus(set, projectmodel.Issue{Status: projectmodel.IssueStatusOngoing}, projectmodel.IssueStatusOngoing, at) ||
 		setIssueStatus(set, projectmodel.Issue{}, projectmodel.IssueStatusUnknown, at) || len(set) != 0 {

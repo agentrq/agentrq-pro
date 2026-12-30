@@ -51,7 +51,7 @@ func Hooks() addon.Hooks {
 
 // WorkspaceRows are the team tables whose workspace_id names a workspace of
 // an account's.
-var WorkspaceRows = []any{&teammodel.WorkspaceShare{}, &teammodel.MemoryExclusion{}, &teammodel.TeamSkillChoice{}}
+var WorkspaceRows = []any{&teammodel.WorkspaceShare{}, &teammodel.MemoryExclusion{}, &teammodel.TeamSkillChoice{}, &teammodel.ImportedWorkspace{}}
 
 // MoveWorkspaceID moves the team rows that name a workspace, and the team
 // log's targets, from its old id to its new one, in tx. A row moved already

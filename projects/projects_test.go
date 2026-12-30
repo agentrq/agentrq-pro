@@ -75,8 +75,8 @@ func TestItRegisters(t *testing.T) {
 		t.Fatal("the projects add-on is not registered")
 	}
 	if got.Block != "projects" || got.License != "PolyForm Noncommercial License 1.0.0" || got.LicenseURL == "" || got.LicenseEmail != "license@agentrq.com" ||
-		got.LicenseSubject != "Commercial License for Projects Add-on" || len(got.Models) != 10 || len(got.Telemetry) == 0 ||
-		got.Hooks.TaskChanged == nil || got.Hooks.PanoDocDeleted == nil || got.Hooks.AccountIDReset == nil {
+		got.LicenseSubject != "Commercial License for Projects Add-on" || len(got.Models) != 13 || len(got.Telemetry) == 0 ||
+		got.Hooks.TaskChanged == nil || got.Hooks.PanoDocDeleted == nil || got.Hooks.AccountIDReset == nil || got.Hooks.AccountDeleted == nil {
 		t.Errorf("registered as %+v", *got)
 	}
 	if !strings.Contains(string(got.Defaults), "enabled: ${AGENTRQ_PROJECTS_ENABLED:false}") ||

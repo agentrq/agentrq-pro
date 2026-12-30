@@ -16,6 +16,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
 	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
+	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectrepo"
 )
@@ -224,5 +225,22 @@ func TestAWorkspaceIsPutOnAProjectUnderItsLocks(t *testing.T) {
 		if got := strings.Join(tx.calls, " "); got != c.calls {
 			t.Errorf("%s: asked %q, want %q", name, got, c.calls)
 		}
+	}
+}
+
+// What writes a project or a milestone otherwise is held to a person's rules.
+func TestCheck(t *testing.T) {
+	good, bad := "Launch", ""
+	if err := Check(projectentity.ProjectFields{Name: &good}); err != nil {
+		t.Error(err)
+	}
+	if err := Check(projectentity.ProjectFields{Name: &bad}); err == nil {
+		t.Error("a project with no name")
+	}
+	if err := CheckMilestone(projectentity.MilestoneFields{Name: &good}); err != nil {
+		t.Error(err)
+	}
+	if err := CheckMilestone(projectentity.MilestoneFields{Name: &bad}); err == nil {
+		t.Error("a milestone with no name")
 	}
 }

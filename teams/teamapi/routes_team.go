@@ -319,8 +319,15 @@ func (h *handler) createTeamInvitation() fiber.Handler {
 		if err != nil {
 			return teamError(c, err)
 		}
-		h.p.Audit(c, teamentity.AuditTeamInvitationCreate).Str("team_id", c.Params("teamId")).
-			Str("invitation_id", monoflake.ID(rs.Invitation.ID).String()).Msg("team access changed")
+		line := h.p.Audit(c, teamentity.AuditTeamInvitationCreate).Str("team_id", c.Params("teamId")).
+			Str("invitation_id", monoflake.ID(rs.Invitation.ID).String())
+		if rs.Imported.JobID != 0 {
+			line = line.Str("job_id", monoflake.ID(rs.Imported.JobID).String())
+		}
+		if rs.Imported.MatchedUserID != 0 {
+			line = line.Str("matched_account_id", monoflake.ID(rs.Imported.MatchedUserID).String())
+		}
+		line.Msg("team access changed")
 		c.Set(_headerContentType, _mimeJSON)
 		return c.Status(fiber.StatusCreated).Send(FromCreateTeamInvitationEntityToHTTPResponse(rs))
 	}

@@ -129,3 +129,24 @@ A workspace's **webhooks** are sent its events (`task.created`, `workspace.merge
 - **The secret is sealed, never hashed:** the server needs it to sign. On
   rotation the old one keeps signing beside the new one for a day, so a
   receiver can switch without missing a message.
+- **An account's export and import carry its webhooks** (`controller/account_data.go`),
+  never a secret: the section has no field for one. Each comes in off, with a
+  secret of its own and the reason `imported`, which its page explains.
+  - **Held to what a typed one is** (`apply`), and left out with the reason
+    where that refuses: an honest file from a server with private networks on
+    may hold an `http://` URL. The endpoint check is left to turning it on, as
+    the server's transaction calls nobody; the host's client then refuses a
+    private address. So nothing is sent to an imported address before that.
+  - **No sentence names a URL**, which may hold a token: the server emails them.
+    The texts for the approval do (`agentText`): the supervisor's tool reads
+    URL and description, and AgentRQ shows those on the page alone.
+  - **No table says what came in.** One made before the last file is not
+    brought in again, nor one of the same workspace made in the same
+    millisecond: a file's time is that of the export's start, and a webhook
+    made while it ran is newer.
+  - **An export reads as the tab does**: by the account's workspaces, and
+    those under a workspace's former id too (`ExportAccountData`), or a reset
+    no hook saw would leave them out without a word.
+  - **The workspaces are read in the import's transaction** (`OwnWorkspaces`):
+    the host's `Workspace` reads outside it, and does not see one that has just
+    come in.

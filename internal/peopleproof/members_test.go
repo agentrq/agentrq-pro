@@ -208,7 +208,7 @@ func (s *site) lasting(of things) map[string]int {
 	rows := s.rows(of, founderTag)
 	for row := range rows {
 		switch name := table(row); {
-		case name == "telemetries" || name == "addon_authz_relations":
+		case name == "telemetries" || summed(row) || name == "addon_authz_relations":
 			delete(rows, row)
 		case name == "sessions" && strings.Contains(row, "status:exited"):
 			// The server removes an ended session when it next looks.

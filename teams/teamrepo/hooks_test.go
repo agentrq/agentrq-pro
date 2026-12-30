@@ -48,6 +48,9 @@ func (r *hookRecorder) deps() Deps {
 		WorkspaceUnshared: func(tx *gorm.DB, teamID, workspaceID, userID int64, _ time.Time) error {
 			return r.call(tx, "WorkspaceUnshared", teamID, " ", workspaceID, " ", userID)
 		},
+		MemberLinked: func(tx *gorm.DB, from teammodel.ImportedMember, userID int64, _ time.Time) error {
+			return r.call(tx, "MemberLinked", from.TeamID, " ", from.FileID, " ", userID)
+		},
 		PanoDocUnshared: func(tx *gorm.DB, teamID, docID int64) error {
 			return r.call(tx, "PanoDocUnshared", teamID, " ", docID)
 		},
@@ -191,6 +194,7 @@ func hookWorkspaceRows(t *testing.T, db *gorm.DB, workspaceIDs ...int64) {
 			&teammodel.WorkspaceShare{ID: id, TeamID: 1, WorkspaceID: ws, UserID: 10, TeamWorkspaceID: 50},
 			&teammodel.MemoryExclusion{WorkspaceID: ws, UserID: 10, ExcludedUserID: 11},
 			&teammodel.TeamSkillChoice{ID: id, SkillID: 500, WorkspaceID: ws, UserID: 10},
+			&teammodel.ImportedWorkspace{UserID: 10, FileWorkspaceID: 9000 + id, WorkspaceID: ws},
 			&teammodel.TeamManagementActivity{ID: id, TeamID: 1, ActorUserID: 10, Action: teammodel.TeamActivityWorkspaceShared, TargetWorkspaceID: &ws, Details: "{}"},
 		} {
 			if err := db.Create(row).Error; err != nil {
@@ -218,10 +222,10 @@ func TestHooksWorkspaceDeletedDropsItsTeamRows(t *testing.T) {
 		if err := db.Transaction(func(tx *gorm.DB) error { return Hooks().WorkspaceDeleted(tx, 100) }); err != nil {
 			t.Fatal(err)
 		}
-		if got := fmt.Sprint(hookRowsOf(db, 100)); got != "[0 0 0]" {
+		if got := fmt.Sprint(hookRowsOf(db, 100)); got != "[0 0 0 0]" {
 			t.Errorf("the deleted workspace's rows: %s, want none", got)
 		}
-		if got := fmt.Sprint(hookRowsOf(db, 101)); got != "[1 1 1]" {
+		if got := fmt.Sprint(hookRowsOf(db, 101)); got != "[1 1 1 1]" {
 			t.Errorf("another workspace's rows: %s, want one each", got)
 		}
 	})
@@ -264,20 +268,20 @@ func TestHooksWorkspaceIDResetMovesItsTeamRows(t *testing.T) {
 		}
 		reset(oldID, newID)
 		reset(oldID, newID)
-		if got := fmt.Sprint(hookRowsOf(db, newID)); got != "[1 1 1]" {
+		if got := fmt.Sprint(hookRowsOf(db, newID)); got != "[1 1 1 1]" {
 			t.Errorf("rows under the new id: %s, want one each", got)
 		}
-		if got := fmt.Sprint(hookRowsOf(db, oldID)); got != "[0 0 0]" {
+		if got := fmt.Sprint(hookRowsOf(db, oldID)); got != "[0 0 0 0]" {
 			t.Errorf("rows left under the old id: %s", got)
 		}
-		if got := fmt.Sprint(hookRowsOf(db, otherID)); got != "[1 1 1]" {
+		if got := fmt.Sprint(hookRowsOf(db, otherID)); got != "[1 1 1 1]" {
 			t.Errorf("another workspace's rows: %s, want one each", got)
 		}
 		if got := targets(); got != fmt.Sprint(newID, " ", otherID) {
 			t.Errorf("the team log targets %s", got)
 		}
 		reset(newID, nextID)
-		if got := fmt.Sprint(hookRowsOf(db, nextID)); got != "[1 1 1]" {
+		if got := fmt.Sprint(hookRowsOf(db, nextID)); got != "[1 1 1 1]" {
 			t.Errorf("rows under the id of a second reset: %s, want one each", got)
 		}
 		if got := targets(); got != fmt.Sprint(nextID, " ", otherID) {

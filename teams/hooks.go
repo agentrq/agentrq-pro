@@ -15,6 +15,8 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq-pro/teams/internal/upkeep"
+	"github.com/agentrq/agentrq-pro/teams/teamentity"
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq-pro/teams/teamrepo"
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -38,6 +40,10 @@ type Hooks struct {
 	// account is deleted leaves too, their workspaces, docs and tasks gone
 	// already.
 	MemberLeaving func(tx *gorm.DB, teamID, callerID, userID int64, at time.Time) error
+	// MemberLinked runs once userID is in the team, having joined with the
+	// address that an imported file has of the member fileID, whose work there
+	// becomes theirs.
+	MemberLinked func(tx *gorm.DB, teamID, fileID, userID int64, at time.Time) error
 	// WorkspaceUnshared runs when a workspace stops being shared with a
 	// team, or its tasks, shared until then, are held back from the team:
 	// before the share's row changes, so its tasks are held before that.
@@ -53,6 +59,16 @@ type Hooks struct {
 	// runs again each time. One made with the add-ons linked is the
 	// server's addon.Hooks.AccountIDReset.
 	AccountIDReset func(tx *gorm.DB, oldID, newID int64) error
+	// TeamData writes the add-on's part of a team's file, in lists no other
+	// has. Unlike the others it follows no change: it reads what any member of
+	// the team may, and whoever asked is one. While the add-on is off it writes
+	// nothing, and says so (Missing).
+	TeamData func(ctx context.Context, teamID int64, w addon.DataFileWriter) (teamentity.TeamDataPart, error)
+	// ImportTeamData brings the add-on's part of a team's file into the team, in
+	// tx, or without write says what it would and writes nothing. In a check a
+	// new team is not there yet. The file is whatever somebody uploaded; the rest
+	// of in is Teams' own, and says what of the account's the team sees.
+	ImportTeamData func(tx *gorm.DB, in teamentity.TeamDataPartImport, write bool) (teamentity.TeamDataPartImported, error)
 }
 
 // added are the hooks other add-ons added, in the order they added them.
@@ -108,6 +124,13 @@ func hookDeps(lockUser func(tx *gorm.DB, userID int64) error) teamrepo.Deps {
 					return f(tx, teamID, callerID, userID, at)
 				})
 		},
+		MemberLinked: func(tx *gorm.DB, from teammodel.ImportedMember, userID int64, at time.Time) error {
+			addon.AfterCommit(tx, func(ctx context.Context) { auditLinked(ctx, from, userID) })
+			return runHooks(func(h Hooks) func(*gorm.DB, int64, int64, int64, time.Time) error { return h.MemberLinked },
+				func(f func(*gorm.DB, int64, int64, int64, time.Time) error) error {
+					return f(tx, from.TeamID, from.FileID, userID, at)
+				})
+		},
 		WorkspaceUnshared: func(tx *gorm.DB, teamID, workspaceID, userID int64, at time.Time) error {
 			return runHooks(func(h Hooks) func(*gorm.DB, int64, int64, int64, time.Time) error { return h.WorkspaceUnshared },
 				func(f func(*gorm.DB, int64, int64, int64, time.Time) error) error {
@@ -118,6 +141,31 @@ func hookDeps(lockUser func(tx *gorm.DB, userID int64) error) teamrepo.Deps {
 			return runHooks(func(h Hooks) func(*gorm.DB, int64, int64) error { return h.PanoDocUnshared },
 				func(f func(*gorm.DB, int64, int64) error) error { return f(tx, teamID, docID) })
 		},
+	}
+}
+
+// teamDataParts writes the parts of a team's file the added hooks give.
+func teamDataParts(ctx context.Context, teamID int64, w addon.DataFileWriter) (parts []teamentity.TeamDataPart, err error) {
+	type write = func(context.Context, int64, addon.DataFileWriter) (teamentity.TeamDataPart, error)
+	err = runHooks(func(h Hooks) write { return h.TeamData }, func(f write) error {
+		part, err := f(ctx, teamID, w)
+		parts = append(parts, part)
+		return err
+	})
+	return parts, err
+}
+
+// importTeamParts brings the parts of a team's file in that the added hooks
+// have, on tx.
+func importTeamParts(tx *gorm.DB) func(context.Context, teamentity.TeamDataPartImport, bool) ([]teamentity.TeamDataPartImported, error) {
+	return func(_ context.Context, in teamentity.TeamDataPartImport, write bool) (parts []teamentity.TeamDataPartImported, err error) {
+		type bring = func(*gorm.DB, teamentity.TeamDataPartImport, bool) (teamentity.TeamDataPartImported, error)
+		err = runHooks(func(h Hooks) bring { return h.ImportTeamData }, func(f bring) error {
+			part, err := f(tx, in, write)
+			parts = append(parts, part)
+			return err
+		})
+		return parts, err
 	}
 }
 

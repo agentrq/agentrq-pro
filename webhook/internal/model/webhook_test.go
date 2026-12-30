@@ -15,3 +15,10 @@ func TestTableNames(t *testing.T) {
 		t.Error(n)
 	}
 }
+
+// The workspaces are the server's, and none of the add-on's tables.
+func TestTheWorkspacesAreTheServers(t *testing.T) {
+	if got := (OwnWorkspace{}).TableName(); got != "workspaces" || len(Models()) != 2 {
+		t.Errorf("read from %q, with %d tables", got, len(Models()))
+	}
+}

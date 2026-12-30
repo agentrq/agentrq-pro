@@ -349,7 +349,7 @@ func deleteTeamProjects(tx *gorm.DB, teamID int64) error {
 		return err
 	}
 	for _, m := range []any{&projectmodel.IssueActivity{}, &projectmodel.IssueLink{}, &projectmodel.Issue{}, &projectmodel.IssueBlocker{}, &projectmodel.TeamKey{}, &projectmodel.ProjectMilestone{},
-		&projectmodel.ProjectLink{}, &projectmodel.ProjectWorkspace{}} {
+		&projectmodel.ProjectLink{}, &projectmodel.ProjectWorkspace{}, &projectmodel.ImportedRow{}, &projectmodel.ImportedPerson{}, &projectmodel.ImportedChoice{}} {
 		if err := tx.Where("team_id = ?", teamID).Delete(m).Error; err != nil {
 			return err
 		}

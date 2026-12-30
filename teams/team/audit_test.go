@@ -78,3 +78,45 @@ func TestAudit_InvitationAnswersNameTheTeam(t *testing.T) {
 		}))
 	})
 }
+
+// Whom an imported file names is in the team's invitations until they join, and
+// on the invitation for the owner of the address alone. That they join names
+// the import in the log.
+func TestInvitingSomebodyAFileNames(t *testing.T) {
+	each(t, func(f *fixture) {
+		if err := f.repo.SaveImportedMembers(f.ctx, []teammodel.ImportedMember{
+			{ID: 900, TeamID: f.team, FileID: 70, Name: "Dave, there", Email: "dave@example.com", MatchedUserID: dave, ImportedBy: alice, JobID: 77, Issues: 2, CreatedAt: t0},
+			{ID: 901, TeamID: f.team, FileID: 71, Name: "Zoe", Email: "zoe@else.io", ImportedBy: alice, JobID: 77, CreatedAt: t0},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		want := teamentity.ImportedMember{ID: 900, Name: "Dave, there", Email: "dave@example.com", Work: teamentity.ImportedWork{Issues: 2}, JobID: 77, MatchedUserID: dave}
+		if got := must(f.c.ListTeamInvitations(f.ctx, alice, f.team)).Imported; len(got) != 2 || got[0] != want || got[1].Name != "Zoe" {
+			t.Errorf("the team lists %+v", got)
+		}
+		rs := must(f.c.CreateInvitation(f.ctx, f.ch(alice), " Dave@Example.com"))
+		if rs.Imported != want {
+			t.Errorf("inviting him says %+v", rs.Imported)
+		}
+		if got := must(f.c.ListMyInvitations(f.ctx, dave)); len(got) != 1 || got[0].Imported != want {
+			t.Errorf("his invitations are %+v", got)
+		}
+		if got := must(f.c.PreviewInvitation(f.ctx, dave, token(rs.Link))); got.Imported != want {
+			t.Errorf("his invitation says %+v", got.Imported)
+		}
+		if got := must(f.c.PreviewInvitation(f.ctx, eve, token(rs.Link))); got.Imported != (teamentity.ImportedMember{}) {
+			t.Errorf("to somebody else his invitation says %+v", got.Imported)
+		}
+		l := auditCapture(t)
+		f.ctx = auditCtx(audit.ActorUser, audit.RequestSourceAPI, monoflake.ID(dave).String())
+		if _, err := f.c.AcceptInvitation(f.ctx, dave, token(rs.Link)); err != nil {
+			t.Fatal(err)
+		}
+		l.only(t, teamentity.AuditTeamInvitationAccept, auditBy(audit.ActorUser, audit.RequestSourceAPI, monoflake.ID(dave).String(), map[string]any{
+			"team_id": monoflake.ID(f.team).String(), "invitation_id": monoflake.ID(rs.Invitation.ID).String(), "job_id": monoflake.ID(77).String(),
+		}))
+		if got := must(f.c.ListTeamInvitations(f.ctx, alice, f.team)).Imported; len(got) != 1 || got[0].Name != "Zoe" {
+			t.Errorf("once he joined, the team lists %+v", got)
+		}
+	})
+}

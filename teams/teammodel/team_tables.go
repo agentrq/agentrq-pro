@@ -40,5 +40,9 @@ func Models() []any {
 		&MemoryExclusion{},
 		&Start{},
 		&DeletedFile{},
+		&OrganizationTeam{},
+		&ImportedRow{},
+		&ImportedMember{},
+		&ImportedWorkspace{},
 	}
 }

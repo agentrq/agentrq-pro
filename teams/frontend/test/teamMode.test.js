@@ -586,7 +586,7 @@ describe('the team settings page in the URL', () => {
 
   it('opens on one of its tabs, and on members for anything else', () => {
     for (const tab of SETTINGS_TABS) expect(settingsTabOf({ query: { tab } })).toBe(tab);
-    expect(SETTINGS_TABS).toEqual(['members', 'invitations', 'activity', 'workspaces', 'danger']);
+    expect(SETTINGS_TABS).toEqual(['members', 'invitations', 'activity', 'workspaces', 'data', 'danger']);
     expect(settingsTabOf({ query: { tab: 'settings' } })).toBe('members');
     expect(settingsTabOf({ query: {} })).toBe('members');
     expect(settingsTabOf(undefined)).toBe('members');
@@ -645,6 +645,8 @@ describe('the activity log', () => {
     expect(line('pano.shared', { details: { docTitle: 'Plan' } })).toBe('Alice shared the Pano doc Plan');
     expect(line('pano.unshared')).toBe('Alice stopped sharing a Pano doc');
     expect(line('team.deleted', { details: { name: 'Core' } })).toBe('Alice deleted the team');
+    expect(line('team.exported', { details: { projects: '2', issues: '9', addresses: '3' } })).toBe("Alice exported the team, with its members' email addresses");
+    expect(line('team.imported', { details: { projects: '2', issues: '9' } })).toBe('Alice imported a file into the team');
     expect(line('team.archived')).toBe('Alice: team.archived');
     expect(describeActivity()).toBe('Someone: a change');
     expect(describeActivity({ action: 'member.left', actor: { email: 'c@x.io' } })).toBe('c@x.io left');

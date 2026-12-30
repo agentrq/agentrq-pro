@@ -49,7 +49,7 @@ func TestAStoredWebhookAndItsChange(t *testing.T) {
 	at := time.Unix(100, 0)
 	row := model.Webhook{
 		ID: 1, WorkspaceID: 2, UserID: 3, URL: "u", Description: "d", Events: `["*"]`,
-		Secret: "s", Enabled: true, CreatedAt: at, UpdatedAt: at,
+		Secret: "s", Enabled: true, DisabledReason: "r", CreatedAt: at, UpdatedAt: at,
 	}
 	stored := FromWebhookModelToStoredEntity(row)
 	if stored.UserID != 3 || stored.SealedSecret != "s" || stored.SealedPrevSecret != "" || stored.Secret != "" {

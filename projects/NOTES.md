@@ -142,3 +142,69 @@ them, which a member's task works on.
   tasks' and docs' parts go with those
   (`internal/accountid/emptied_test.go`). A team it was alone in ends, which
   is `TeamDeleting`.
+
+## A team's file, and an account's (`projectdata`)
+
+Projects writes its lists into the team's file (`teams.Hooks.TeamData`), and
+[Teams' rules](../teams/NOTES.md#a-teams-file-and-an-accounts-teamdata) hold
+here as well.
+
+- **The file has the team's projects, whole**, with everybody's workspaces and
+  tasks on them by their ids, as each member sees them. People are ids too,
+  whom Teams' part names. While Projects is off the file has no projects.
+- **Issues are read a page at a time, by their number** (`IssueRows`), and never
+  with the projects: a team may have tens of thousands. One on a project made
+  since the projects were read is left out with it.
+- **An account's section has the names of its projects alone**, so that AgentRQ
+  asks Projects where the file's triggers go. A trigger goes to what its project
+  became in a team the account is in (`ImportedProjects`). It is AgentRQ's to
+  import: whoever approves it is shown the name the project has here. One whose
+  project is not here is named in the check.
+
+What follows is the import of a team's file, which Teams calls in its own
+transaction (`teams.Hooks.ImportTeamData`), once to check and once to write.
+While Projects is off, whoever imports is told that no project comes in.
+
+- **What somebody else did stays theirs, by name** (`ImportedPerson`): the row
+  names them by an id no account has, where it names an account otherwise.
+  `WithImported` puts their names in, wherever `people.Users` does. The name is
+  the file's word, like all in it. A lead or an assignee is a member, so there
+  others become nobody until they join, and the check says how many.
+- **What the file names is looked for among the account's own**: a task, a doc
+  or a workspace of somebody else is left out. A doc or a workspace also has to
+  be shared with the team by then: Teams' part says which it shares.
+- **What others see at once is a count of its own**, with the names it has here,
+  for a team somebody else is in or invited to (`count`). A sentence would not
+  do: AgentRQ shows only so many, and an edited file could fill them.
+- **An issue follows the tasks that came along, as they are here** (`follow`):
+  an open one comes in blocked. The file's status stands where it was set by
+  hand, or where only finished tasks are left of an issue that is not done.
+- **Somebody of a file is a row in `addon_projects_imported_people`, for good.**
+  Rows of issues and history name that id. Once they join, `linkMember` sets
+  their account on it, and the pages show the account. They go on saying
+  "(imported)" after the name, as a file can be edited and says who did what.
+- **What they led or were to do waits in `addon_projects_imported_choices`**, as
+  only a member may have it. It is theirs as they join, but for what somebody
+  else was given meanwhile.
+- **An issue keeps its number where it is free** in the team, else it has the
+  next one, and the check names it. A team here keeps the issue key it has.
+- **`addon_projects_imported_rows` says what a project of a file became, and each
+  milestone, issue, link, workspace and task of it.** It outlives them, so that
+  one deleted here does not come back, and goes with the team. A later file adds
+  to a project; it changes nothing there, not a status either: an issue that
+  gets its tasks keeps its status, and theirs is held over (`connect`). Of an
+  issue that is here only tasks and links to Pano docs come in later, as they
+  need the account's own data.
+- **An import holds its tasks with `NOWAIT`** (`OwnTasks`): a task's row is taken
+  before its team's everywhere else, and an import has the team by then. One that
+  somebody is changing is `limit.ErrMeanwhile`, and the import runs again.
+- **What is over a cap stays out with a sentence**, as a project past the
+  organization's limit does: the oldest come first.
+- **A link to a page of the old server leads to that page here** when it came
+  along. The export says which links are its own (`own`), as this server cannot
+  know the old one's address.
+- **An id stands for one thing in the whole file**, as all of them are in that
+  one table: a file with an id twice is refused.
+- **The agents' names do not come along.**
+- **2,000 issues with 3 MB of text, 40,000 lines of history and 6,000 links
+  are 9 MB, 1.8 MB packed** (measured 2026-12-29); a section may have 64 MB.

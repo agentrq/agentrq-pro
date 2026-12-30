@@ -70,7 +70,7 @@ func (r hostReads) Task(context.Context, int64, int64) (json.RawMessage, error) 
 	if r.f.garbled == "Task" {
 		return json.RawMessage(`{"task":`), nil
 	}
-	return json.RawMessage(`{"task":{"id":"t"},"panoDocs":[{"id":"p"}]}`), r.f.err("Task")
+	return json.RawMessage(`{"task":{"id":"t"},"panoDocs":[{"id":"p"}],"blockedBy":[{"id":"b","title":"private"}],"blocks":[{"id":"w","title":"private"}]}`), r.f.err("Task")
 }
 func (r hostReads) TaskPlan(context.Context, int64, int64) (json.RawMessage, error) {
 	if r.f.noPlan {

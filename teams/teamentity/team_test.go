@@ -17,3 +17,12 @@ func TestTeamVersionErrorSaysToReload(t *testing.T) {
 		t.Errorf("TeamVersionError.Error returned %q", got)
 	}
 }
+
+func TestImportedWorkInWords(t *testing.T) {
+	some := ImportedWork{Issues: 1}.Add(ImportedWork{Issues: 1, Entries: 1, Chosen: 3})
+	for want, w := range map[string]ImportedWork{"nothing in the projects": {}, "2 issues, 1 line of history, 3 projects to lead or issues to do": some} {
+		if got := w.String(); got != want {
+			t.Errorf("%+v is %q, want %q", w, got, want)
+		}
+	}
+}

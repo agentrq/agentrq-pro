@@ -128,6 +128,8 @@ type Repository interface {
 	ListInvitationsForEmail(ctx context.Context, email string, now time.Time) ([]teammodel.TeamInvitation, error)
 	GetTeamInvitation(ctx context.Context, id int64) (teammodel.TeamInvitation, error)
 	GetTeamInvitationByTokenHash(ctx context.Context, tokenHash string) (teammodel.TeamInvitation, error)
+	ListImportedMembers(ctx context.Context, teamID int64, now time.Time) ([]teammodel.ImportedMember, error)
+	ImportedMember(ctx context.Context, teamID int64, email string, now time.Time) (teammodel.ImportedMember, error)
 	RevokeTeamInvitation(ctx context.Context, teamID, callerID, version, id int64, act teammodel.TeamManagementActivity) (int64, error)
 	DeclineTeamInvitation(ctx context.Context, teamID, id int64, act teammodel.TeamManagementActivity) error
 	AcceptTeamInvitation(ctx context.Context, id int64, member teammodel.TeamMember, now time.Time, maxTeams int64, act teammodel.TeamManagementActivity) error
@@ -266,9 +268,9 @@ func fromRepo(err error) error {
 	return err
 }
 
-// cleanName is a team name trimmed, 1 to maxName characters, on one line: a
+// CleanName is a team name trimmed, 1 to maxName characters, on one line: a
 // team's name goes into the invitation mail sent in its name.
-func cleanName(name string) (string, error) {
+func CleanName(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || utf8.RuneCountInString(name) > maxName {
 		return "", teamErr(teamentity.TeamInvalid, "a team name is 1 to %d characters", maxName)
@@ -306,7 +308,7 @@ func (c *controller) ListTeams(ctx context.Context, userID int64) ([]teamentity.
 }
 
 func (c *controller) CreateTeam(ctx context.Context, userID int64, name string) (teamentity.Team, error) {
-	name, err := cleanName(name)
+	name, err := CleanName(name)
 	if err != nil {
 		return teamentity.Team{}, err
 	}
@@ -374,7 +376,7 @@ func (c *controller) version(ctx context.Context, teamID int64) (int64, error) {
 // RenameTeam answers the team at the version the rename made, which a
 // change landing right after must not move.
 func (c *controller) RenameTeam(ctx context.Context, ch teamentity.TeamChange, name string) (teamentity.Team, error) {
-	name, err := cleanName(name)
+	name, err := CleanName(name)
 	if err != nil {
 		return teamentity.Team{}, err
 	}

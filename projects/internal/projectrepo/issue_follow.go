@@ -78,14 +78,6 @@ type issueActor struct {
 	At          time.Time
 }
 
-// issueTask is a task working on an issue, its Status as taskStatus reads it.
-type issueTask struct {
-	ID        int64
-	UserID    int64
-	Status    string
-	UpdatedAt time.Time
-}
-
 // lockIssue holds the issue's row until the transaction ends.
 func lockIssue(tx *gorm.DB, issueID int64) (projectmodel.Issue, error) {
 	return coredb.First[projectmodel.Issue](tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", issueID))
@@ -144,35 +136,12 @@ func dropIssueTasks(tx *gorm.DB, taskIDs any) error {
 const taskStatus = "CASE WHEN tasks.status = 'paused' AND COALESCE(tasks.cron_schedule, '') <> '' THEN 'cron' ELSE tasks.status END"
 
 // issueTasks are the tasks working on the issue.
-func issueTasks(tx *gorm.DB, issueID int64) ([]issueTask, error) {
-	rows := []issueTask{}
+func issueTasks(tx *gorm.DB, issueID int64) ([]projectmodel.TaskOnIssue, error) {
+	rows := []projectmodel.TaskOnIssue{}
 	err := tx.Model(&coremodel.Task{}).Select("tasks.id, tasks.user_id, "+taskStatus+" AS status, tasks.updated_at").
 		Joins("JOIN addon_projects_issue_tasks ON addon_projects_issue_tasks.task_id = tasks.id").
 		Where("addon_projects_issue_tasks.issue_id = ?", issueID).Scan(&rows).Error
 	return rows, err
-}
-
-// currentIssueTask is the task an issue follows: the open one, else the
-// most recent; of two, the one changed last.
-func currentIssueTask(ts []issueTask) (issueTask, bool) {
-	var cur issueTask
-	found := false
-	for _, t := range ts {
-		if !found || laterIssueTask(t, cur) {
-			cur, found = t, true
-		}
-	}
-	return cur, found
-}
-
-func laterIssueTask(a, b issueTask) bool {
-	if ao, bo := projectmodel.OpenTaskStatus(a.Status), projectmodel.OpenTaskStatus(b.Status); ao != bo {
-		return ao
-	}
-	if !a.UpdatedAt.Equal(b.UpdatedAt) {
-		return a.UpdatedAt.After(b.UpdatedAt)
-	}
-	return a.ID > b.ID
 }
 
 // setIssueStatus puts the columns of a move to status to in set, with when
@@ -213,22 +182,6 @@ func updateIssue(tx *gorm.DB, issueID int64, set map[string]any, at time.Time) e
 	return nil
 }
 
-// statusOfTasks is the status the issue's tasks ts give it between them,
-// with the completed ones that expired; unknown with none left.
-func statusOfTasks(iss projectmodel.Issue, ts []issueTask) projectmodel.IssueStatus {
-	if len(ts) == 0 {
-		return projectmodel.IssueStatusUnknown
-	}
-	statuses := make([]string, len(ts), len(ts)+1)
-	for i, t := range ts {
-		statuses[i] = t.Status
-	}
-	if iss.ExpiredTasks > 0 {
-		statuses = append(statuses, "completed")
-	}
-	return projectmodel.IssueStatusOfTasks(statuses)
-}
-
 // followTasks works the locked issue out from its tasks: status from them
 // all, current task, worker and agent from the current one; its agent is the
 // one that moved it last (changed is the task that did now). A status set by
@@ -241,7 +194,7 @@ func followTasks(tx *gorm.DB, iss projectmodel.Issue, who issueActor, changed in
 		return err
 	}
 	set := map[string]any{}
-	cur, ok := currentIssueTask(ts)
+	cur, ok := projectmodel.CurrentTask(ts)
 	moved := false
 	if !ok {
 		if iss.TaskID != 0 {
@@ -268,7 +221,7 @@ func followTasks(tx *gorm.DB, iss projectmodel.Issue, who issueActor, changed in
 		if agent != iss.AgentID {
 			set["agent_id"] = agent
 		}
-		if to := statusOfTasks(iss, ts); to != projectmodel.IssueStatusUnknown && to != iss.HeldOverStatus {
+		if to := iss.StatusOfTasks(ts); to != projectmodel.IssueStatusUnknown && to != iss.HeldOverStatus {
 			moved = setIssueStatus(set, iss, to, who.At)
 			if iss.HeldOverStatus != projectmodel.IssueStatusUnknown {
 				set["held_over_status"] = projectmodel.IssueStatusUnknown
@@ -410,7 +363,7 @@ func leaveExpired(tx *gorm.DB, iss projectmodel.Issue, completed int64) error {
 	}
 	// Its open page lists the task.
 	TouchIssue(tx.Statement.Context, iss.ID)
-	cur, _ := currentIssueTask(ts)
+	cur, _ := projectmodel.CurrentTask(ts)
 	set := map[string]any{}
 	if cur.ID != iss.TaskID {
 		set["task_id"] = cur.ID

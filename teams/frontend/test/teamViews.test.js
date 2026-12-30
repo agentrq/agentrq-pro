@@ -18,6 +18,9 @@ vi.mock('../../../agentrq/frontend/src/api', async (importOriginal) => ({
   ...(await importOriginal()),
   fetchUser: vi.fn(),
   fetchWorkspaces: vi.fn(),
+  exportDataFile: vi.fn(),
+  getDataFileImport: vi.fn(async () => null),
+  importDataFile: vi.fn(),
 }))
 vi.mock('../api', async (importOriginal) => ({
   ...(await importOriginal()),
@@ -189,7 +192,7 @@ describe('creating a team', () => {
     store.upsert({ id: 'tm0', name: 'Alpha', version: 1 });
     await nextTick();
     expect(text($('h1'))).toBe('Create a team');
-    expect($('h2')).toBe(null);
+    expect($('form h2')).toBe(null);
     await type($('#team-name'), '  Core ');
     await submit($('form'));
     expect(teamApi.createTeam).toHaveBeenCalledWith('Core');
@@ -197,6 +200,34 @@ describe('creating a team', () => {
     expect(rememberedTeam()).toBe('tm1');
     expect(router.currentRoute.value.fullPath).toBe('/teams/tm1/settings?tab=invitations');
     expect(document.querySelector('[data-test=team-settings]')).not.toBe(null);
+  });
+
+  it('imports one from a file, says the best order first, and lists it once it is there', async () => {
+    const counts = { schedules: [], activeTriggers: [], addOns: [{ label: 'Teams', count: 1 }], skipped: [], unchanged: 0 };
+    api.importDataFile.mockResolvedValueOnce({ status: 'checked', approval: 'a1', counts, notes: [] }).mockResolvedValueOnce({ status: 'queued' });
+    await mount('/team/new');
+    const part = $('[data-test="team-import"]');
+    expect(text(part)).toContain('The best order to import is: the team, then your account, then the same team file once more.');
+    expect(api.getDataFileImport).toHaveBeenCalledWith('team', '');
+    const file = new File(['x'], 'team.json.gz');
+    const input = $('[data-test="import-file"]');
+    Object.defineProperty(input, 'files', { value: [file] });
+    input.dispatchEvent(new Event('change'));
+    await flush();
+    expect(text($('[data-test="import-counts"]'))).toBe('Teams: 1');
+    teamApi.listTeams.mockResolvedValue({ teams: [{ id: 'tm9', name: 'Core' }] });
+    api.getDataFileImport.mockResolvedValue({ status: 'done', finishedAt: new Date().toISOString(), counts, reasons: [] });
+    // The page asks again in some seconds how the import is.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      $('[data-test="import-confirm"]').click();
+      await vi.advanceTimersByTimeAsync(10_000);
+    } finally {
+      vi.useRealTimers();
+    }
+    await flush();
+    expect(api.importDataFile).toHaveBeenLastCalledWith('team', '', file, { confirm: true, approval: 'a1' });
+    expect(store.getTeam('tm9')).toMatchObject({ name: 'Core' });
   });
 
   it('says why it could not', async () => {
@@ -266,7 +297,7 @@ describe('the team settings page', () => {
     const page = d$('[data-test=team-settings]');
     expect(text(page.querySelector('h1'))).toBe('Core');
     expect(text(page.querySelector('h1 + p'))).toBe('Team settings · 3 members');
-    expect(d$$('[role=tab]').map(text)).toEqual(['Members', 'Invitations 2', 'Activity', 'Your workspaces', 'Danger Zone']);
+    expect(d$$('[role=tab]').map(text)).toEqual(['Members', 'Invitations 2', 'Activity', 'Your workspaces', 'Export', 'Danger Zone']);
     expect(d$('[data-test=settings-tab-members]').getAttribute('aria-selected')).toBe('true');
     expect(d$$('[data-test=member-row]').map(text)).toEqual([
       'M Me (you) me@acme.com',
@@ -312,6 +343,19 @@ describe('the team settings page', () => {
     expect(here()).toBe('/teams/tm1/settings?tab=danger');
     expect(d$('[data-test=leave]')).not.toBe(null);
     expect(d$('[data-test=delete]')).not.toBe(null);
+  });
+
+  it('exports the team on its own tab, saying who is told and what is in the file', async () => {
+    api.exportDataFile.mockResolvedValue({ blob: new Blob(['x']), filename: 'team.json.gz', notes: [{ text: 'Skills that are not in the file: "ship".' }] });
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} }));
+    await mount('/teams/tm1/settings?tab=data', asTeam());
+    const part = $('[data-test="team-data"]');
+    expect(text(part)).toContain('names and email addresses of its members');
+    expect(text(part)).toContain('Your teammates see in the activity that you did.');
+    button('Export the team', part).click();
+    await flush();
+    expect(api.exportDataFile).toHaveBeenCalledWith('team', 'tm1');
+    expect(text($('[data-test="export-notes"]'))).toBe('Skills that are not in the file: "ship".');
   });
 
   it('lists the team workspaces, each to its settings, reading them again after a share', async () => {
@@ -525,6 +569,37 @@ describe('the team settings page', () => {
       expect(d$('[data-test=invite-error]')).toBe(null);
       expect(d$('#invite-email').value).toBe('new@acme.com');
       expect(teamApi.listTeamInvitations).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('those an imported file names', () => {
+    const fromFile = [{ id: 'm1', name: 'Dan', email: 'dan@else.io', work: '2 issues' }, { id: 'm2', name: '', email: 'eve@acme.com', work: 'nothing in the projects' }];
+    const imported = async () => {
+      const seed = asTeam();
+      teamApi.listTeamInvitations.mockResolvedValue({ invitations: invitations(), imported: fromFile, version: 3 });
+      await mount('/teams/tm1/settings?tab=members', seed);
+    };
+
+    it('are none in a team that came with no file', async () => {
+      await mount('/teams/tm1/settings?tab=members', asTeam());
+      expect(d$('[data-test=imported-members]')).toBe(null);
+    });
+
+    it('are under the members, with what they did, each invited by a click, once', async () => {
+      await imported();
+      expect(d$$('[data-test=imported-row]').map(text)).toEqual(['Dan dan@else.io · 2 issues Invite', 'eve@acme.com eve@acme.com · nothing in the projects Invited']);
+      teamApi.createTeamInvitation.mockResolvedValue({ invitation: { id: 'i9', email: 'dan@else.io', invitedBy: 'u1', expiresAt: soon() }, emailSent: true, version: 4 });
+      await click(d$('[data-test=imported-invite]'));
+      expect(teamApi.createTeamInvitation).toHaveBeenCalledWith('tm1', 'dan@else.io', 3);
+      expect(d$$('[data-test=imported-invited]')).toHaveLength(2);
+      expect(d$('[data-test=imported-invite]')).toBe(null);
+    });
+
+    it('say why one could not be invited', async () => {
+      await imported();
+      teamApi.createTeamInvitation.mockRejectedValue(fail(429, 'this team has reached its limit of 10 invitations per day'));
+      await click(d$('[data-test=imported-invite]'));
+      expect(text(d$('[data-test=imported-error]'))).toBe('this team has reached its limit of 10 invitations per day');
     });
   });
 
@@ -772,6 +847,13 @@ describe('the invitations inbox', () => {
     ]);
   });
 
+  it('says who a file says you are, before you accept', async () => {
+    const [first, second] = inbox();
+    teamApi.listMyInvitations.mockResolvedValue({ invitations: [{ ...first, imported: { name: 'Dan', work: '2 issues' } }, second] });
+    await mount('/invitations');
+    expect($$('[data-test=invitation-imported]').map(text)).toEqual(['A file imported into this team says you are Dan there. What it says you did becomes yours when you join: 2 issues. Decline if that is not you.']);
+  });
+
   it('accepts one and switches to that team, with its welcome', async () => {
     teamApi.listMyInvitations.mockResolvedValue({ invitations: inbox() });
     teamApi.acceptInvitationById.mockResolvedValue({ id: 'tm1', name: 'Core', version: 2, memberCount: 3 });
@@ -852,6 +934,13 @@ describe('the invitation link', () => {
     answer(preview());
     await flush();
     expect(card().dataset.state).toBe('ready');
+  });
+
+  it('says who a file says you are, by name or without one', async () => {
+    api.fetchUser.mockResolvedValue(ME);
+    teamApi.previewInvitation.mockResolvedValue(preview({ imported: { name: '', work: '1 issue' } }));
+    await mount('/invite#t1');
+    expect(text($('[data-test=accept-imported]'))).toBe('A file imported into this team says you are one of its members there. What it says you did becomes yours when you join: 1 issue. Decline if that is not you.');
   });
 
   it('puts Not now and Accept at the right, Not now borderless and first', async () => {

@@ -34,6 +34,19 @@ The same check runs when you turn a webhook back on and when you change the URL 
 
 The Webhooks tab shows a receiver you can copy, which verifies the signature and answers the check.
 
+## Moving an account to another server
+
+The export of an account holds the webhooks of its workspaces: URL, description and events. **It never holds a signing secret.** The delivery log stays behind too. A URL is in the file as you typed it, so keep the file safe if one carries a token of its own.
+
+An import adds them to the same workspaces on the new server, each with a new secret and switched off. For each one:
+
+1. Open it in the workspace's **Webhooks** tab, **Reveal** its secret, and give it to your receiver.
+2. Turn the webhook on. That checks the endpoint, as for a new one.
+
+The old server keeps sending, signed with the old secret, until you turn its webhook off or delete it there.
+
+A webhook the new server would refuse if you typed it is left out, and the check before the import says why: one that points at the server's own machine, an `http://` URL where private networks aren't allowed, or one past the 10 a workspace may have. Before you approve, the check shows each webhook's URL and description, as your supervisor can read both. The email after it, and the reasons why one is left out, never have a URL. Importing the same file again adds nothing.
+
 ## What a delivery looks like
 
 ```http

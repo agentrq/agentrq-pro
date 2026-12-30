@@ -6,7 +6,7 @@
 
 <!-- A team's settings, laid out like a workspace's: its members, the
      invitations not yet answered, the log of every change, which of your
-     workspaces it sees, and leaving or deleting it. Every member may change
+     workspaces it sees, its export, and leaving or deleting it. Every member may change
      all of it. The tab is the route's ?tab=, so a link opens one. Each change
      names the version of the team it was made against; one made over someone
      else's change is refused, and the team is read again. -->
@@ -44,6 +44,23 @@
                           class="text-[10px] font-bold uppercase tracking-widest text-red-600 dark:text-red-400 hover:underline disabled:opacity-40">Remove</button>
                 </li>
               </ul>
+              <!-- Who was in the team that a file brought in, and has not joined. -->
+              <div v-if="imported.length" data-test="imported-members" class="space-y-2">
+                <h2 class="text-sm font-bold text-gray-900 dark:text-zinc-100">From the imported file</h2>
+                <p class="text-[11px] text-gray-500 dark:text-zinc-400">They were in this team on the old server. Whoever joins with the address of the file gets back what they did. The addresses are kept for 30 days after the import, or until an invitation sent by then ends.</p>
+                <ul class="divide-y divide-gray-100 dark:divide-zinc-800">
+                  <li v-for="m in imported" :key="m.id" data-test="imported-row" class="py-2.5 flex items-center gap-3">
+                    <div class="flex-1 min-w-0">
+                      <p class="text-sm font-bold text-gray-900 dark:text-zinc-100 truncate">{{ m.name || m.email }}</p>
+                      <p class="text-[11px] text-gray-500 dark:text-zinc-400 break-words">{{ m.email }} · {{ m.work }}</p>
+                    </div>
+                    <span v-if="invited(m)" data-test="imported-invited" class="text-[10px] font-bold uppercase tracking-widest text-gray-500 dark:text-zinc-400">Invited</span>
+                    <button v-else type="button" data-test="imported-invite" @click="send(m.email)" :disabled="inviting || busy || stale"
+                            class="text-[10px] font-bold uppercase tracking-widest text-gray-700 dark:text-zinc-200 hover:underline disabled:opacity-40">Invite</button>
+                  </li>
+                </ul>
+                <p v-if="inviteErr" data-test="imported-error" role="alert" class="text-[11px] font-semibold text-red-600 dark:text-red-400">{{ inviteErr }}</p>
+              </div>
             </section>
 
             <!-- Invitations: the form, then those not yet answered. -->
@@ -113,6 +130,14 @@
               </ul>
             </section>
 
+            <!-- The team's own file: any member exports it. -->
+            <section v-else-if="tab === 'data'" class="space-y-3" data-test="team-data">
+              <h4 class="text-sm font-bold text-gray-900 dark:text-zinc-100">Export the team</h4>
+              <p :class="HELP" class="max-w-prose">Download the team as one file, to bring it to another server: its projects with all their issues, its team workspaces with their skills, and the names and email addresses of its members. Your teammates see in the activity that you did.</p>
+              <p :class="HELP" class="max-w-prose">Workspaces, tasks and Pano docs are in the export of whoever owns them. The file only says which of them the team works with, so export your account too.</p>
+              <ExportData :key="teamId" kind="team" :of="teamId" label="Export the team" />
+            </section>
+
             <!-- Leaving, and deleting it for everyone. -->
             <section v-else class="space-y-4">
               <div class="p-6 border border-red-100 dark:border-red-900/30 bg-red-50/30 dark:bg-red-500/5 rounded-sm flex flex-col md:flex-row md:items-center justify-between gap-6 shadow-sm">
@@ -152,7 +177,7 @@
 
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue';
-import { DANGER_BUTTON, FIELD, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles';
+import { DANGER_BUTTON, FIELD, HELP, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
 import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait';
 import { createTeamInvitation, deleteTeam, fetchTeamActivities, leaveTeam as apiLeaveTeam, listTeamInvitations, listTeamMembers, removeTeamMember, revokeTeamInvitation } from '../api';
@@ -163,6 +188,7 @@ import {
 } from '../useTeamMode';
 import { teamWorkspacesOf } from '../useTeamTexts';
 import DeleteModal from '../../../agentrq/frontend/src/components/DeleteModal.vue';
+import ExportData from '../../../agentrq/frontend/src/components/ExportData.vue';
 import InviteLinkModal from '../components/InviteLinkModal.vue';
 import OwnerAvatar from '../../../agentrq/frontend/src/components/OwnerAvatar.vue';
 import SettingsTabs from '../../../agentrq/frontend/src/components/SettingsTabs.vue';
@@ -180,6 +206,7 @@ const TABS = [
   { id: 'invitations', label: 'Invitations', icon: 'M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z' },
   { id: 'activity', label: 'Activity', icon: 'M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z' },
   { id: 'workspaces', label: 'Your workspaces', icon: 'M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z' },
+  { id: 'data', label: 'Export', icon: 'M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5m0 0l5-5m-5 5V4' },
 ];
 const DANGER_TAB = { id: 'danger', label: 'Danger Zone', divider: true, danger: true, icon: 'M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z' };
 // An activity page; a full one may have more behind it.
@@ -201,6 +228,9 @@ const version = () => store.getTeam(teamId.value)?.version;
 
 const members = ref([]);
 const invitations = ref([]);
+// Those an imported file names who have not joined: { id, name, email, work }.
+const imported = ref([]);
+const invited = (m) => invitations.value.some((i) => i.email === m.email);
 const activities = ref(null);
 const moreActivity = ref(false);
 const loadingActivity = ref(false);
@@ -244,6 +274,7 @@ async function load() {
     const [m, i] = await read(() => Promise.all([listTeamMembers(id), listTeamInvitations(id)]));
     members.value = m?.members || [];
     invitations.value = i?.invitations || [];
+    imported.value = i?.imported || [];
     store.setVersion(id, i?.version ?? m?.version);
     stale.value = false;
   } catch (err) {
@@ -380,6 +411,7 @@ watch(teamId, (id) => {
   // its history may still be waiting for the server.
   members.value = [];
   invitations.value = [];
+  imported.value = [];
   removing.value = null;
   confirming.value = '';
   inviteEmail.value = '';

@@ -11,6 +11,9 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -24,6 +27,8 @@ type Users func(ctx context.Context, ids []int64) (map[int64]addon.User, error)
 type Person struct {
 	ID                   int64
 	Name, Email, Picture *string
+	// Account is the account's own id, where the row may name it by another.
+	Account *int64
 }
 
 // batch is how many accounts one read asks for: SQLite takes at most 32766
@@ -58,13 +63,37 @@ func (u Users) Name(ctx context.Context, everyone []Person) error {
 			set(p.Name, a.Name)
 			set(p.Email, a.Email)
 			set(p.Picture, a.Picture)
+			set(p.Account, a.ID)
 		}
 	}
 	return nil
 }
 
-func set(to *string, v string) {
+func set[T any](to *T, v T) {
 	if to != nil {
 		*to = v
 	}
+}
+
+// FoldEmail is an address as two are compared by. Letters beyond ASCII stay:
+// some become an ASCII one in lower case, and another mailbox's address with
+// them.
+func FoldEmail(email string) string {
+	return strings.Map(func(r rune) rune {
+		if 'A' <= r && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, strings.TrimSpace(email))
+}
+
+// LowerEmail is an address as team invitations had it before FoldEmail: in lower
+// case. A letter that becomes an ASCII one stays, as in FoldEmail.
+func LowerEmail(email string) string {
+	return strings.Map(func(r rune) rune {
+		if l := unicode.ToLower(r); r < utf8.RuneSelf || l >= utf8.RuneSelf {
+			return l
+		}
+		return r
+	}, strings.TrimSpace(email))
 }

@@ -96,6 +96,54 @@ func OpenTaskStatus(status string) bool {
 	return false
 }
 
+// TaskOnIssue is a task working on an issue, as the issue follows it. Its
+// Status is AgentRQ's, but a paused schedule's is cron still. Never stored.
+type TaskOnIssue struct {
+	ID          int64
+	UserID      int64
+	WorkspaceID int64
+	Status      string
+	UpdatedAt   time.Time
+}
+
+// CurrentTask is the task an issue follows: the open one, else the most
+// recent; of two, the one changed last.
+func CurrentTask(ts []TaskOnIssue) (TaskOnIssue, bool) {
+	var cur TaskOnIssue
+	for i, t := range ts {
+		if i == 0 || t.after(cur) {
+			cur = t
+		}
+	}
+	return cur, len(ts) > 0
+}
+
+func (t TaskOnIssue) after(o TaskOnIssue) bool {
+	if open, other := OpenTaskStatus(t.Status), OpenTaskStatus(o.Status); open != other {
+		return open
+	}
+	if !t.UpdatedAt.Equal(o.UpdatedAt) {
+		return t.UpdatedAt.After(o.UpdatedAt)
+	}
+	return t.ID > o.ID
+}
+
+// StatusOfTasks is the status the issue's tasks ts give it between them, with
+// the completed ones that expired; unknown with none left.
+func (i Issue) StatusOfTasks(ts []TaskOnIssue) IssueStatus {
+	if len(ts) == 0 {
+		return IssueStatusUnknown
+	}
+	statuses := make([]string, len(ts), len(ts)+1)
+	for n, t := range ts {
+		statuses[n] = t.Status
+	}
+	if i.ExpiredTasks > 0 {
+		statuses = append(statuses, "completed")
+	}
+	return IssueStatusOfTasks(statuses)
+}
+
 // IssueAction is what an issue's history row records. Appended, never
 // renumbered.
 type IssueAction uint8

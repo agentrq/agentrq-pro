@@ -376,6 +376,20 @@ func TestAcceptingByLink(t *testing.T) {
 	})
 }
 
+// An invitation made before addresses were folded as now has this one in lower
+// case: its link still works. Without the link it is to another address.
+func TestAnInvitationMadeInLowerCaseIsAccepted(t *testing.T) {
+	each(t, func(f *fixture) {
+		f.db.Model(&userRow{}).Where("id = ?", eve).Update("email", "Émile@Example.com")
+		rs := must(f.c.CreateInvitation(f.ctx, f.ch(alice), "émile@example.com"))
+		if p := must(f.c.PreviewInvitation(f.ctx, eve, token(rs.Link))); !p.EmailMatches {
+			t.Errorf("Eve previews %+v, want it to be hers", p)
+		}
+		expectNotFound(t, "accepting it without its link", errOf(f.c.AcceptInvitationByID(f.ctx, eve, rs.Invitation.ID)))
+		expectOK(t, "accepting it by its link", errOf(f.c.AcceptInvitation(f.ctx, eve, token(rs.Link))))
+	})
+}
+
 func TestRevokedAndExpiredInvitationsAreRefused(t *testing.T) {
 	each(t, func(f *fixture) {
 		revoked := must(f.c.CreateInvitation(f.ctx, f.ch(bob), "dave@example.com"))

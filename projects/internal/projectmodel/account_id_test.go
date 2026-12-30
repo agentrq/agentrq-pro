@@ -27,6 +27,7 @@ func TestEveryAccountColumnMoves(t *testing.T) {
 			"addon_projects_issue_activities.actor_user_id",
 			"addon_projects_issue_links.added_by_user_id",
 			"addon_projects_issue_blockers.created_by_user_id",
+			"addon_projects_imported_people.user_id",
 		},
 		Others: map[string]string{
 			"addon_projects_projects.id":                            "its own id",
@@ -97,6 +98,16 @@ func TestEveryAccountColumnMoves(t *testing.T) {
 			"addon_projects_team_keys.team_id":                      "a team",
 			"addon_projects_team_keys.issue_key":                    "three letters",
 			"addon_projects_team_keys.last_number":                  "a count",
+			"addon_projects_imported_rows.team_id":                  "a team",
+			"addon_projects_imported_rows.file_id":                  "an id of another server's",
+			"addon_projects_imported_rows.row_id":                   "a project, or a row of one",
+			"addon_projects_imported_people.id":                     "its own id, which no account has",
+			"addon_projects_imported_people.team_id":                "a team",
+			"addon_projects_imported_people.file_id":                "an id of another server's",
+			"addon_projects_imported_choices.row_id":                "a project or an issue",
+			"addon_projects_imported_choices.team_id":               "a team",
+			"addon_projects_imported_choices.file_id":               "an id of another server's",
+			"addon_projects_imported_people.name":                   "a name",
 		},
 	}) {
 		t.Error(problem)

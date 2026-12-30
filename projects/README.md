@@ -85,6 +85,23 @@ What an agent creates or changes is recorded as its workspace and its agent, and
 
 When a member leaves, is removed or deletes their account, their projects and issues stay. Projects they led have no lead, issues assigned to them have no assignee, their workspaces leave the team's projects, and links to the docs they shared go with the shares. When a task is deleted, or its workspace is deleted, archived, unshared or holds its tasks back, the task stops working on its issue; so does a task moved to a workspace that is not on the issue's project, though one moved into a fork of a workspace on it stays. Deleting a project deletes its issues; deleting an issue makes its sub-issues top level. Deleting the team deletes its projects, and so does its only member deleting their account.
 
+## Moving projects to another server
+
+Projects move with their team, in the
+[team's own file](../teams/README.md#moving-a-team-to-another-server): with their
+milestones, links and issues, states, blockers and history. Issues keep their
+keys, such as `CTX-12`, where the number is free. What other people wrote stays
+under their name, which belongs to nobody on the new server.
+
+The check before the import says what to do again by hand:
+
+- choose who leads a project and who has an issue, where that was somebody
+  else: invite them into the team first,
+- have the others put their workspaces on the projects.
+
+Your triggers into projects are in your account's file. One whose project is not
+there when you import that is named in its check: make it again.
+
 ## REST API
 
 Every route is under `/api/v1`, signed in, and answers 404 for a team you're not in. Ids are base62; dates are calendar days (`"2027-01-15"`, `""` for none). A change sends the `version` it read, in its body or as `?version=` on a `DELETE`; a stale one answers 409 `{"error":{…},"conflict":true,"version":N}`. Every refusal is `{"error":{"message","code"}}`.

@@ -141,13 +141,16 @@ export function refusalMessage(err) {
   return err.message
 }
 
-/** A webhook's state: on, off by hand, or off because it kept failing. */
+/**
+ * A webhook's state: on, off by hand, off because it kept failing, or off
+ * since it came with an account's data, with a secret its endpoint lacks.
+ */
 export function webhookState(w) {
   if (w.enabled) return w.failingSince ? 'failing' : 'on'
-  return w.disabledReason === 'failing' ? 'disabled' : 'off'
+  return { failing: 'disabled', imported: 'imported' }[w.disabledReason] || 'off'
 }
 
-export const STATE_LABELS = { on: 'On', failing: 'Failing', off: 'Off', disabled: 'Turned off: failing' }
+export const STATE_LABELS = { on: 'On', failing: 'Failing', off: 'Off', disabled: 'Turned off: failing', imported: 'Off: new secret' }
 
 // The dot beside a state, and its text.
 export const STATE_STYLES = {
@@ -155,6 +158,7 @@ export const STATE_STYLES = {
   failing: { dot: 'bg-amber-500', text: 'text-amber-700 dark:text-amber-400' },
   off: { dot: 'bg-gray-300 dark:bg-zinc-600', text: 'text-gray-500 dark:text-zinc-400' },
   disabled: { dot: 'bg-red-500', text: 'text-red-600 dark:text-red-400' },
+  imported: { dot: 'bg-amber-500', text: 'text-amber-700 dark:text-amber-400' },
 }
 
 const PILLS = {

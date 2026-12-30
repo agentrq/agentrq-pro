@@ -60,6 +60,33 @@ were the only member of is deleted, with its skills, projects and activity.
 While Teams is off, the files of such a team's skills stay in storage until
 the server next starts with Teams on.
 
+### Moving a team to another server
+
+A team has a file of its own, with its members, team workspaces, skills and
+projects. Any member exports it, in the team's settings, and it is imported
+where a new team is made. One member does it for all:
+
+1. Export your account (Settings, Your Data) and the team on the old server.
+2. On the new server, import the team, then your account, then the same team file
+   once more. A trigger that creates issues comes in only when its team is there,
+   and the last import adds what came with your account, such as the workspaces
+   you share with the team.
+3. Invite the others: the team's members page lists them, with the addresses of
+   the file, for 30 days, or until an invitation sent by then ends. Whoever joins
+   with that address gets back what they did, led and were to do.
+4. Each of them imports their own account and then the same team's file, which
+   shares their workspaces with the team again.
+
+Before you approve, the page lists what comes in, what others will see and what
+is left out, and shows every text that agents can read. What other people wrote
+stays under their name until they join, and is marked as imported after that
+too, as a file can be edited. Nobody comes into the team by a file, and the page
+says of nobody outside your organization whether they have an account.
+
+Importing the same file twice makes no second team, also when two members of one
+organization do it; a later file adds what is new, and changes nothing that is
+here. Set up the Git Sync of a team workspace again.
+
 ### Upgrading a server that already has teams
 
 Until v0.27.19 Teams were part of AgentRQ itself and always on. The first

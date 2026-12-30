@@ -28,7 +28,8 @@ type Webhook struct {
 	// the column has one, and the default would win.
 	Enabled bool `gorm:"not null"`
 	// DisabledReason says why a webhook is off: empty when turned off by
-	// hand, "failing" when its deliveries failed for a day.
+	// hand, "failing" when its deliveries failed for a day, "imported" when it
+	// came with an account's data and was never on here.
 	DisabledReason string `gorm:"type:varchar(32);not null"`
 	// FailingSince is the first failed attempt since the last success.
 	FailingSince   *time.Time

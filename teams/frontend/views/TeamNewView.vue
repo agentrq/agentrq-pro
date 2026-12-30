@@ -35,6 +35,13 @@
         </div>
       </form>
 
+      <section class="mt-4 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-sm shadow-sm p-4 sm:p-8 space-y-2" data-test="team-import">
+        <h2 class="text-sm font-bold text-gray-900 dark:text-zinc-100">Import a team</h2>
+        <ImportData kind="team" label="Import a team" @ended="store.load()">
+          Bring in a file that Export the team downloaded on another server. The best order to import is: the team, then your account, then the same team file once more. Your account is imported in Your Data, and that last import adds only what is missing. Nobody else comes in with a file, so invite your teammates afterwards. Imports take up to 16 MB.
+        </ImportData>
+      </section>
+
       <p class="mt-4 text-[11px] text-gray-500 dark:text-zinc-400 px-1" data-test="invitation-hint">
         <router-link v-if="store.pendingCount" to="/invitations" class="font-semibold underline text-gray-900 dark:text-white">
           You have {{ store.pendingCount }} invitation{{ store.pendingCount === 1 ? '' : 's' }}
@@ -49,6 +56,7 @@
 import { onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { createTeam } from '../api';
+import ImportData from '../../../agentrq/frontend/src/components/ImportData.vue';
 import { FIELD, LABEL, PRIMARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles';
 import { useTeamStore, rememberTeam } from '../teamStore';
 import { teamSettings } from '../useTeamMode';

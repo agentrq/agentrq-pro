@@ -45,6 +45,11 @@ func TestName(t *testing.T) {
 	if fmt.Sprint(asked) != "[[1 2 3]]" {
 		t.Errorf("asked for %v, want one read of 1, 2 and 3", asked)
 	}
+	account := int64(9)
+	if err := users.Name(context.Background(), []Person{{ID: 1, Account: &account}}); err != nil || account != 1 {
+		t.Errorf("the account is %d, %v", account, err)
+	}
+	asked = asked[:1]
 	// Nobody to name reads nothing.
 	if err := users.Name(context.Background(), []Person{{}}); err != nil || len(asked) != 1 {
 		t.Errorf("nobody: asked %v, %v", asked, err)
@@ -90,5 +95,24 @@ func TestNameWithoutAnAnswer(t *testing.T) {
 	}
 	if err := Users(nil).Name(context.Background(), []Person{r.person()}); err != nil || r.name != "as it was" {
 		t.Errorf("no Users: %q, %v", r.name, err)
+	}
+}
+
+// Two addresses that are one mailbox's are equal, and a letter that only looks
+// like one in lower case, the Kelvin sign, stays another's.
+func TestFoldEmail(t *testing.T) {
+	for in, want := range map[string]string{" Alice@X.io ": "alice@x.io", "\u212aim@x.io": "\u212aim@x.io", "": ""} {
+		if got := FoldEmail(in); got != want {
+			t.Errorf("%q is %q, want %q", in, got, want)
+		}
+	}
+}
+
+// A letter that lower case makes an ASCII one is another mailbox's.
+func TestLowerEmail(t *testing.T) {
+	for from, want := range map[string]string{" Émile@X.io ": "émile@x.io", "\u212Aim@x.io": "\u212Aim@x.io", "ann@x.io": "ann@x.io"} {
+		if got := LowerEmail(from); got != want {
+			t.Errorf("%q is %q, want %q", from, got, want)
+		}
 	}
 }

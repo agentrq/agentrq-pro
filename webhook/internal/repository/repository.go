@@ -46,6 +46,8 @@ type Repository interface {
 	SaveAccountID(ctx context.Context, oldID, newID int64) error
 	// DeleteAccountWebhooks deletes an account's webhooks, with their logs.
 	DeleteAccountWebhooks(ctx context.Context, userID int64) error
+	AccountWebhooks(ctx context.Context, accountID int64) ([]model.Webhook, error)
+	OwnWorkspaces(ctx context.Context, accountID int64) ([]model.OwnWorkspace, error)
 }
 
 // repository works on the server's database, in the transaction ctx carries.

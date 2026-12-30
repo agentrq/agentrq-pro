@@ -5,6 +5,7 @@
 package teams
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -14,6 +15,8 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq-pro/internal/accountdata/accountdatatest"
+	"github.com/agentrq/agentrq-pro/teams/teamentity"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -111,8 +114,10 @@ func TestAPI(t *testing.T) {
 		q    *gorm.DB
 		want []string
 	}{
-		"Members": {Members(db), []string{"team_id=1 user_id=10"}},
-		"Teams":   {Teams(db), []string{"id=1 name=core"}},
+		"Members":                               {Members(db), []string{"team_id=1 user_id=10"}},
+		"Teams":                                 {Teams(db), []string{"id=1 name=core"}},
+		"TeamsWithOthers, of the one in it":     {TeamsWithOthers(db, 10, apiT0), nil},
+		"TeamsWithOthers, of one who is not in": {TeamsWithOthers(db, 11, apiT0), []string{"id=1 name=core"}},
 		"WorkspaceShares": {WorkspaceShares(db),
 			[]string{"team_id=1 workspace_id=100 user_id=10 hide_tasks=1 team_workspace_id=3"}},
 		"TeamWorkspaces": {TeamWorkspaces(db), []string{"id=3 team_id=1 name=Shared name_key=shared"}},
@@ -171,11 +176,20 @@ func TestAddHooks(t *testing.T) {
 			MemberLeaving: func(tx *gorm.DB, teamID, callerID, userID int64, at time.Time) error {
 				return call(tx, "MemberLeaving", teamID, callerID, userID, at.Equal(apiT0))
 			},
+			MemberLinked: func(tx *gorm.DB, teamID, fileID, userID int64, at time.Time) error {
+				return call(tx, "MemberLinked", teamID, fileID, userID, at.Equal(apiT0))
+			},
 			WorkspaceUnshared: func(tx *gorm.DB, teamID, workspaceID, userID int64, at time.Time) error {
 				return call(tx, "WorkspaceUnshared", teamID, workspaceID, userID, at.Equal(apiT0))
 			},
 			PanoDocUnshared: func(tx *gorm.DB, teamID, docID int64) error { return call(tx, "PanoDocUnshared", teamID, docID) },
 			AccountIDReset:  func(tx *gorm.DB, oldID, newID int64) error { return call(tx, "AccountIDReset", oldID, newID) },
+			TeamData: func(_ context.Context, teamID int64, w addon.DataFileWriter) (teamentity.TeamDataPart, error) {
+				return teamentity.TeamDataPart{Issues: 1}, errors.Join(w.Set(name, teamID), call(&gorm.DB{}, "TeamData", teamID))
+			},
+			ImportTeamData: func(tx *gorm.DB, in teamentity.TeamDataPartImport, write bool) (teamentity.TeamDataPartImported, error) {
+				return teamentity.TeamDataPartImported{Issues: 1}, call(tx, "ImportTeamData", in.TeamID, write)
+			},
 		}
 	}
 	AddHooks(recording("a", false))
@@ -190,6 +204,7 @@ func TestAddHooks(t *testing.T) {
 		deps.LockUser(tx, 42),
 		deps.TeamDeleting(tx, 1),
 		deps.MemberLeaving(tx, 1, 10, 11, apiT0),
+		deps.MemberLinked(&gorm.DB{Statement: &gorm.Statement{Context: t.Context()}}, teammodel.ImportedMember{TeamID: 1, FileID: 70}, 11, apiT0),
 		deps.WorkspaceUnshared(tx, 1, 100, 10, apiT0),
 		deps.PanoDocUnshared(tx, 1, 7),
 	}[1:] {
@@ -200,11 +215,23 @@ func TestAddHooks(t *testing.T) {
 	want := []string{
 		"a TeamDeleting[1]", "b TeamDeleting[1]",
 		"a MemberLeaving[1 10 11 true]", "b MemberLeaving[1 10 11 true]",
+		"a MemberLinked[1 70 11 true]", "b MemberLinked[1 70 11 true]",
 		"a WorkspaceUnshared[1 100 10 true]", "b WorkspaceUnshared[1 100 10 true]",
 		"a PanoDocUnshared[1 7]", "b PanoDocUnshared[1 7]",
 	}
 	if !slices.Equal(calls, want) || locked != 42 {
 		t.Errorf("calls %q, locked %d; want %q, 42", calls, locked, want)
+	}
+
+	// A team's file has each one's part, or there is none.
+	f := &accountdatatest.File{}
+	if _, err := teamDataParts(t.Context(), 1, f); !errors.Is(err, errRefused) || !slices.Equal(f.Names(), []string{"a", "b"}) {
+		t.Errorf("a part that fails: %v, written %v", err, f.Names())
+	}
+
+	calls = nil
+	if _, err := importTeamParts(tx)(t.Context(), teamentity.TeamDataPartImport{TeamID: 5}, true); !errors.Is(err, errRefused) || !slices.Equal(calls, []string{"a ImportTeamData[5 true]", "b ImportTeamData[5 true]"}) {
+		t.Errorf("a part that is not brought in: %v, calls %q", err, calls)
 	}
 
 	// With none failing, every one runs.
@@ -214,5 +241,12 @@ func TestAddHooks(t *testing.T) {
 	calls = nil
 	if err := hookDeps(nil).PanoDocUnshared(tx, 2, 8); err != nil || !slices.Equal(calls, []string{"a PanoDocUnshared[2 8]"}) {
 		t.Errorf("PanoDocUnshared = %v, calls %q", err, calls)
+	}
+	f = &accountdatatest.File{}
+	if parts, err := teamDataParts(t.Context(), 5, f); err != nil || len(parts) != 1 || parts[0].Issues != 1 || f.Data() != `{"a":5}` {
+		t.Errorf("the parts are %+v, %v, written %s", parts, err, f.Data())
+	}
+	if parts, err := importTeamParts(tx)(t.Context(), teamentity.TeamDataPartImport{}, false); err != nil || len(parts) != 1 || parts[0].Issues != 1 {
+		t.Errorf("the parts brought in are %+v, %v", parts, err)
 	}
 }
