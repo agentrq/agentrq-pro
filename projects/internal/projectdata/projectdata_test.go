@@ -411,17 +411,17 @@ func TestImportOfALaterFile(t *testing.T) {
 	old, late := made(1), made(1)
 	late.At = since
 	p.Links = []projectentity.AccountLink{{ID: 80, URL: "https://example.com/old", Made: old}, {ID: 81, URL: "https://example.com/new", Made: late}}
-	in := file(p, aProject(3, "Gone"))
+	in := file(p, aProject(3, "Gone"), aProject(5, "Room now"))
 	in.Cutoff, in.Triggers = cutoff, map[int64]int64{40: 2, 41: 3}
 	got, rows := run(t, s, projectconfig.ProjectCapSettings{}, in)
 	// A trigger of it makes issues in the project here, by its name here.
 	if want := map[int64]addon.AccountDataTarget{40: {ID: 60, Name: "Launched"}}; !maps.Equal(got.Triggers, want) {
 		t.Errorf("the triggers go to %v, want %v", got.Triggers, want)
 	}
-	if c := counts(got); c != "Milestones: 1, Issues: 1, Links on projects: 1, Workspaces on projects: 1" || got.Unchanged != 4 || got.IDs[2] != 60 || s.places != 0 {
+	if c := counts(got); c != "Projects: 1, Milestones: 1, Issues: 1, Links on projects: 1, Workspaces on projects: 1" || got.Unchanged != 4 || got.IDs[2] != 60 || s.places != 1 {
 		t.Errorf("counted %s, %d unchanged, ids %v", c, got.Unchanged, got.IDs)
 	}
-	says(t, got, `project "Gone" is left out: an earlier file brought it in, and it was deleted here`)
+	says(t, got, `project "Gone" is left out: an earlier file brought it in, and it was deleted here`, `older than your last import, and in only now: "Room now". Triggers of that time`)
 	i := rows.Issues[0]
 	if i.ProjectID != 60 || i.ParentID != 61 || i.MilestoneID != 63 || i.CreatorUserID != 800 || len(rows.People) != 0 || len(rows.Keys) != 0 || len(rows.Blockers) != 1 || rows.Blockers[0].BlockerID != 61 || rows.Workspaces[0].WorkspaceID != 101 {
 		t.Errorf("a new issue is %+v of %+v", i, rows)

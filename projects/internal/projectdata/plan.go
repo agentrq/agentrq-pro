@@ -757,13 +757,21 @@ func (p *plan) circle(t *teamPlan) bool {
 // say is what the person approves, and what does not come along.
 func (p *plan) say() {
 	p.result.IDs = map[int64]int64{}
+	var late []string
 	for _, t := range p.teams {
 		for _, pr := range t.projects {
 			p.result.IDs[pr.file.ID] = pr.id
+			if pr.isNew && accountdata.Old(pr.file.Made.At, p.in.Cutoff) {
+				late = append(late, strconv.Quote(pr.name))
+			}
 		}
 		if len(t.renamed) > 0 {
 			p.skip("some issue numbers are taken here: %s", accountdata.Names(t.renamed))
 		}
+	}
+	if len(late) > 0 {
+		// The server gives no trigger from before the last file.
+		p.skip("older than your last import, and in only now: %s. Triggers of that time that create issues there do not come along: make them again here", accountdata.Names(late))
 	}
 	p.count()
 	for _, s := range []struct {
