@@ -30,6 +30,7 @@ import (
 	"github.com/agentrq/agentrq-pro/stripe/internal/repository"
 	"github.com/agentrq/agentrq-pro/stripe/internal/service"
 	"github.com/agentrq/agentrq-pro/stripe/internal/stripetest"
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 var (
@@ -552,6 +553,7 @@ func startOn(t *testing.T, d gorm.Dialector) *world {
 	asked, err := service.New(service.Params{Account: stripetest.Account, Key: stripetest.Key, WebhookSecret: stripetest.Secret, URL: w.stripe.URL})
 	must(t, err)
 	w.controller = New(Params{
+		Count:      func(context.Context, addon.Count) {},
 		Inviting:   true,
 		Repository: w.repo, Service: asked, Now: func() time.Time { return w.at }, NewID: rand.Text, Origin: "https://app.example", Managed: true, Terms: accepted,
 		Every: time.Hour, Grace: 5 * time.Second,

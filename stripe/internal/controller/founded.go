@@ -18,12 +18,18 @@ import (
 	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
 	"github.com/agentrq/agentrq-pro/stripe/internal/service"
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
 )
 
-// AuditCancel is the audit line of a subscription that is to end once the time
-// paid for is over.
-const AuditCancel audit.Action = "billing.subscription.cancel"
+const (
+	// AuditCancel is the audit line of a subscription that is to end once the
+	// time paid for is over.
+	AuditCancel audit.Action = "billing.subscription.cancel"
+	// ActionCancelFounded counts those that were cancelled where somebody was
+	// about to delete the organization or their account.
+	ActionCancelFounded = "cancel_not_delete"
+)
 
 func (c *controller) Founded(ctx context.Context, who entity.Buyer) ([]entity.Founded, error) {
 	rows, err := c.Repository.ListFounded(ctx, who.UserID)
@@ -88,14 +94,14 @@ func (c *controller) CancelFounded(ctx context.Context, who entity.Buyer, organi
 		return until, entity.ErrNotFounded
 	}
 	err = c.alone(ctx, organizationID, func(ctx context.Context) (unread bool, err error) {
-		until, unread, err = c.cancelAtEnd(ctx, organizationID, shown)
+		until, unread, err = c.cancelAtEnd(ctx, who, organizationID, shown)
 		return unread, err
 	})
 	return until, err
 }
 
 // cancelAtEnd is CancelFounded, and whether what it did is not read yet.
-func (c *controller) cancelAtEnd(ctx context.Context, organizationID int64, shown time.Time) (until time.Time, notRead bool, _ error) {
+func (c *controller) cancelAtEnd(ctx context.Context, who entity.Buyer, organizationID int64, shown time.Time) (until time.Time, notRead bool, _ error) {
 	s, b, err := c.cancellable(ctx, organizationID, shown)
 	if err != nil {
 		return until, false, err
@@ -129,6 +135,7 @@ func (c *controller) cancelAtEnd(ctx context.Context, organizationID int64, show
 		until = s.PaidUntil
 		zlog.Warn().Err(unread).Int64("organization_id", organizationID).Msg("[stripe] a subscription was cancelled and could not be read yet")
 	}
+	c.Count(ctx, addon.Count{Action: ActionCancelFounded, UserID: who.UserID, Actor: "human"})
 	audit.SuccessFromContext(ctx, AuditCancel).Int64("organization_id", organizationID).Time("ends_at", until).Msg("a subscription was cancelled for when the time paid for is over")
 	return until, unread != nil, nil
 }

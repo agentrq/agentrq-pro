@@ -5,6 +5,7 @@
 package controller
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"slices"
@@ -15,6 +16,7 @@ import (
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
 	"github.com/agentrq/agentrq-pro/stripe/internal/stripetest"
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 const subscriptionsPath, schedulesPath = "/v1/subscriptions/", "/v1/subscription_schedules/"
@@ -48,6 +50,8 @@ func TestCancelInsteadOfDeleting(t *testing.T) {
 		if _, err := w.RefreshBilling(ctx, ada); err != nil {
 			t.Fatal(err)
 		}
+		var counts []addon.Count
+		w.Count = func(_ context.Context, n addon.Count) { counts = append(counts, n) }
 		want := entity.Founded{OrganizationID: 1, Name: "Person 7’s organization", Standing: entity.StandingRuns, Trial: trial, Until: w.paidFor()}
 		if got := w.founded(t); got != want {
 			t.Errorf("%s: %+v, want %+v", status, got, want)
@@ -63,6 +67,9 @@ func TestCancelInsteadOfDeleting(t *testing.T) {
 		}
 		if n := strings.Count(log.String(), `"action":"`+string(AuditCancel)+`"`); n != 1 || strings.Contains(log.String(), string(AuditTakeBack)) {
 			t.Errorf("%s: %d audit lines", status, n)
+		}
+		if len(counts) != 1 || counts[0] != (addon.Count{Action: ActionCancelFounded, UserID: ada.UserID, Actor: "human"}) {
+			t.Errorf("%s: counted %+v", status, counts)
 		}
 		want.Standing = entity.StandingCanceled
 		if got := w.founded(t); got != want {

@@ -541,3 +541,16 @@
   its own, so a server of the release before takes it and emails all of them.
   `british` is set by `SaveBritish`, cleared by a new customer, never by a
   reading.
+- **Cancelling instead of deleting (`CancelFounded`) goes by who founded the
+  organization, not by the account worked on**, as the deletion of an account
+  does: a founder may be a member alone where they are now. So its routes are not
+  in authz's table of the admins' routes, and `ListFounded` is the check.
+- **It cancels for the date that was shown, or not at all** (`ErrOtherDate`): a
+  renewal in between would have charged them, and end a period later.
+- **What waits is taken back first** (`clear`): Stripe cancels nothing beside a
+  schedule, and it would count only once the subscription is over. If Stripe goes
+  silent after that, the person is told that the change may be gone
+  (`ErrOnlyTakenBack`), never that nothing changed.
+- **The dialog is `deletionDialog`**, which AgentRQ's account settings and authn's
+  Organization tab both draw in the place of their own. An AgentRQ without that
+  place shows its own dialog, with the sentence of `keptAtDeletion`.

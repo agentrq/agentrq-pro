@@ -55,7 +55,7 @@ var AddOn = addon.AddOn{
 	Name:       "stripe",
 	Block:      block,
 	Defaults:   []byte("enabled: false\nallowLiveKey: false\nmanagedPayments: true\npromotionCodes: false\ntermsVersion: \"\"\nsupportEmail: \"\"\n"),
-	Telemetry:  []addon.TelemetryAction{{Name: controller.ActionPromotionCheckout}, {Name: controller.ActionFreeDeletion, NotStored: true}},
+	Telemetry:  []addon.TelemetryAction{{Name: controller.ActionPromotionCheckout}, {Name: controller.ActionCancelFounded}, {Name: controller.ActionFreeDeletion, NotStored: true}},
 	EnabledEnv: "AGENTRQ_STRIPE_ENABLED",
 	Models:     []any{&model.Subscription{}, &model.Plan{}, &model.Product{}, &model.Price{}, &model.Record{}, &model.Trial{}, &model.Consent{}, &model.Notice{}},
 	Sealed:     &addon.Sealed{}, // no table holds anything sealed
