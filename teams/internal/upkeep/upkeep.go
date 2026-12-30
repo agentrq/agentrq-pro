@@ -39,18 +39,18 @@ type Server struct {
 // not hear of it, then records the start, which began at began. Its hooks run
 // while Teams is off too, so only a server that ran without Teams linked
 // reset a workspace's id without moving its team rows: a start moves them by
-// the reset log, since the last start, or the whole log at the first, as
-// Teams' tables may be older than its first start; moving a row moved already
-// changes nothing. An account's reset id moved in the build
+// the whole reset log, as Projects does by what this leaves: a time is an
+// instance's clock's, so a reset stamped before the last start may have been
+// logged after it. An account's reset id moved in the build
 // (accountid.CatchUp). The first start also marks the Git Sync of every
 // account with a shared workspace changed, so each push sends what Teams now
 // gives it, as a push sends only what changed since the last.
 func CatchUp(ctx context.Context, s Starts, server Server, began time.Time) error {
-	since, started, err := s.LastStart(ctx)
+	_, started, err := s.LastStart(ctx)
 	if err != nil {
 		return fmt.Errorf("read the last start: %w", err)
 	}
-	resets, err := server.WorkspaceIDResets(ctx, since)
+	resets, err := server.WorkspaceIDResets(ctx, time.Time{})
 	if err != nil {
 		return fmt.Errorf("read the workspace id resets: %w", err)
 	}

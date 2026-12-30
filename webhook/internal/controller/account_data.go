@@ -17,6 +17,7 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 
 	"github.com/agentrq/agentrq-pro/internal/accountdata"
+	"github.com/agentrq/agentrq-pro/internal/workspaceid"
 	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
 	"github.com/agentrq/agentrq-pro/webhook/internal/mapper"
 	"github.com/agentrq/agentrq-pro/webhook/internal/model"
@@ -37,13 +38,13 @@ func (c *controller) ExportAccountData(ctx context.Context, accountID int64) ([]
 	if err != nil {
 		return nil, err
 	}
-	if next := nextIDs(resets); len(next) > 0 {
+	if next := workspaceid.Next(resets); len(next) > 0 {
 		own, err := c.repo.OwnWorkspaces(ctx, accountID)
 		if err != nil {
 			return nil, err
 		}
 		for former := range next {
-			now := latest(next, former)
+			now := workspaceid.Latest(next, former)
 			if !slices.ContainsFunc(own, func(w model.OwnWorkspace) bool { return w.ID == now }) {
 				continue
 			}

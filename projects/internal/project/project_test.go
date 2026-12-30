@@ -5,7 +5,6 @@
 package project
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -21,12 +20,11 @@ import (
 	"github.com/glebarez/sqlite"
 	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
-	"github.com/rs/zerolog"
-	zlog "github.com/rs/zerolog/log"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
 	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
+	"github.com/agentrq/agentrq-pro/internal/logtest"
 	"github.com/agentrq/agentrq-pro/internal/people/peopletest"
 	"github.com/agentrq/agentrq-pro/projects/internal/coredb"
 	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
@@ -463,16 +461,13 @@ func TestProjectLifecycle(t *testing.T) {
 	// Alice links her doc by its link on this server: it is shared with the
 	// team as it is.
 	doc := projectentity.AddProjectLinkRequest{Ref: projectentity.ProjectRef{UserID: alice, TeamID: 1, ProjectID: p.ID}, URL: origin + "/pano/" + monoflake.ID(plan).String()}
-	var logged bytes.Buffer
-	oldLog := zlog.Logger
-	zlog.Logger = zerolog.New(&logged)
+	audited := logtest.Of(t, `"audit":1`)
 	l, err = f.c.AddLink(f.ctx, doc)
-	zlog.Logger = oldLog
 	if err != nil || l.Kind != projectentity.LinkKindPano || l.DocID != plan || l.Title != "plan" || l.URL != "" {
 		t.Fatalf("a doc by its link: %+v, %v", l, err)
 	}
 	// Sharing a doc is a person's choice, as AgentRQ's own share is: not audited.
-	if s := logged.String(); strings.Contains(s, `"audit":1`) {
+	if s := audited.Next(); s != "" {
 		t.Errorf("the share was audited: %s", s)
 	}
 	if got := f.events.take(); fmt.Sprint(got) != fmt.Sprintf("[project_link_add team_project:%d human]", p.ID) {

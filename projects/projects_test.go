@@ -368,14 +368,15 @@ func host(t *testing.T, db *gorm.DB) (addon.Host, *[]addon.LiveEvent) {
 	next.Store(5000)
 	var live []addon.LiveEvent
 	return addon.Host{
-		Config:          yamlConfig{yaml: "enabled: true\nmaxCreatesPerMinute: 5"},
-		LicenseEdition:  "commercial",
-		LicenseKey:      "good",
-		DB:              func(ctx context.Context) *gorm.DB { return db.WithContext(ctx) },
-		NextID:          func() int64 { return next.Add(1) },
-		AccountIDResets: func(context.Context, time.Time) ([]addon.AccountIDReset, error) { return nil, nil },
-		Origin:          "https://agentrq.example.com",
-		LicenseNames:    []string{"agentrq.example.com"},
+		Config:            yamlConfig{yaml: "enabled: true\nmaxCreatesPerMinute: 5"},
+		LicenseEdition:    "commercial",
+		LicenseKey:        "good",
+		DB:                func(ctx context.Context) *gorm.DB { return db.WithContext(ctx) },
+		NextID:            func() int64 { return next.Add(1) },
+		AccountIDResets:   func(context.Context, time.Time) ([]addon.AccountIDReset, error) { return nil, nil },
+		WorkspaceIDResets: func(context.Context, time.Time) ([]addon.WorkspaceIDReset, error) { return nil, nil },
+		Origin:            "https://agentrq.example.com",
+		LicenseNames:      []string{"agentrq.example.com"},
 		// The two ids differ, so that a route that asks for the wrong one finds nothing.
 		PersonID:     func(fiber.Ctx) string { return "person" },
 		AccountID:    func(c fiber.Ctx) string { return c.Get("X-Test-User") },

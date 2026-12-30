@@ -11,8 +11,7 @@ const StartID = 1
 
 // Start is what the add-on's starts have done, in one row, there from its
 // first start on: a start that finds none is the first. CaughtUpAt is when
-// the last start began, from which the next catches up on the workspace id
-// resets a server without Teams linked made.
+// the last start began.
 type Start struct {
 	ID         int64 `gorm:"primaryKey;autoIncrement:false"`
 	CaughtUpAt time.Time

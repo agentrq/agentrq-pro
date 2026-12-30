@@ -56,8 +56,8 @@ func (noExpiry) CountExpiredInvitations(context.Context) (int, error) { return 0
 
 // The first start moves the team rows by every reset logged, and tells the
 // Git Sync of each account with a shared workspace, once, that it changed; a
-// later one moves them by the resets since the last start, which moves
-// nothing moved already, and tells nothing.
+// later one reads every reset again, which moves nothing moved already, and
+// tells nothing.
 func TestCatchUp(t *testing.T) {
 	db := teamDB(t)
 	for _, row := range []any{
@@ -94,19 +94,16 @@ func TestCatchUp(t *testing.T) {
 	if err := w.catchUp(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if len(got.synced) != 0 || !slices.Equal(asked, []time.Time{{}, first}) {
-		t.Errorf("a later start told the Git Sync of %v and read the resets since %v; want none, and since %v", got.synced, asked, first)
+	if len(got.synced) != 0 || !slices.Equal(asked, []time.Time{{}, {}}) {
+		t.Errorf("a later start told the Git Sync of %v and read the resets since %v; want none, and since ever", got.synced, asked)
 	}
 	if ids := workspaceIDs(t, db); ids != "102 102 200 102" {
 		t.Errorf("after a later start the rows are of %s", ids)
 	}
-	// The next start catches up from this one.
+	// The next start is recorded in its turn.
 	w, _ = startWorker(db, resets, later.Add(time.Hour))
 	if err := w.catchUp(ctx); err != nil {
 		t.Fatal(err)
-	}
-	if !slices.Equal(asked, []time.Time{{}, first, later}) {
-		t.Errorf("the starts read the resets since %v", asked)
 	}
 	// One that began before the start recorded leaves it.
 	w, _ = startWorker(db, resets, first)

@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/agentrq/agentrq-pro/internal/workspaceid"
 	"github.com/agentrq/agentrq-pro/webhook/internal/audits"
 
 	"github.com/agentrq/agentrq/backend/addon"
@@ -311,8 +312,8 @@ func (c *controller) Create(ctx context.Context, userID, workspaceID int64, req 
 	// The id may have been reset while the endpoint was checked, after the
 	// reset's hook ran. One that cannot be moved now is by the next sweep.
 	resets, err := c.resets(ctx)
-	if now := latest(nextIDs(resets), wsID); err == nil && now != wsID {
-		if err = c.repo.MoveWorkspaceWebhooks(ctx, wsID, now); err == nil {
+	if now := workspaceid.Latest(workspaceid.Next(resets), wsID); err == nil && now != wsID {
+		if err = c.moveWebhooks(ctx, wsID, now); err == nil {
 			w.WorkspaceID, wsID = now, now
 		}
 	}

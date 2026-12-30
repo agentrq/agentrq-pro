@@ -83,7 +83,7 @@ func TestCatchUp(t *testing.T) {
 		if (c.says == "" && err != nil) || (c.says != "" && (!errors.Is(err, down) || err.Error() != c.says)) || !slices.Equal(changed, c.changed) {
 			t.Errorf("failing at %q, started %v: %v, changed %v", c.fail, c.started, err, changed)
 		}
-		if c.says == "" && (!s.marked.Equal(time.Unix(9, 0)) || !s.since.Equal(time.Unix(5, 0)) || s.moved != 1) {
+		if c.says == "" && (!s.marked.Equal(time.Unix(9, 0)) || !s.since.IsZero() || s.moved != 1) {
 			t.Errorf("recorded %+v", s)
 		}
 	}

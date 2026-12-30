@@ -14,6 +14,7 @@ import (
 
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq-pro/internal/workspaceid"
 	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
 	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 )
@@ -47,7 +48,7 @@ func (c *controller) notifyDisabled(ctx context.Context, w entity.StoredWebhook,
 		if readErr != nil {
 			zlog.Error().Err(readErr).Int64("webhookID", w.ID).Msg("[webhook] failed to read the workspace id resets")
 		}
-		ws, err = c.host.Workspace(ctx, latest(nextIDs(resets), w.WorkspaceID))
+		ws, err = c.host.Workspace(ctx, workspaceid.Latest(workspaceid.Next(resets), w.WorkspaceID))
 	}
 	if err != nil {
 		zlog.Error().Err(err).Int64("workspaceID", w.WorkspaceID).Msg("[webhook] failed to get the workspace of a turned off webhook")

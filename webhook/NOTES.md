@@ -48,8 +48,16 @@ A workspace's **webhooks** are sent its events (`task.created`, `workspace.merge
   reads the log again before it deletes a gone workspace's webhooks, and a
   request, or a dispatch that finds none, moves any left under a former id
   (`moveStragglers`). A webhook saved while its workspace was reset is moved
-  as it is stored. The log goes by the ids,
+  as it is stored. The log goes by the ids
+  (`internal/workspaceid`),
   never by its order: that is the instances' clocks'.
+- **A webhook made again meanwhile replaces the former one** (`moveWebhooks`):
+  its owner saw none at the new id. Where the two share an address and an
+  event the server sends, the older by id comes off as it moves (never for one
+  an import brought in, which was never on here), with the reason `replaced`, or its
+  endpoint would get those events twice. Never deleted: that could not be
+  undone. What waited on it is still sent, as the newer one was not there for
+  it. Its owner may turn it on again, and it stays on.
 - **A delivery row is kept 3 days**: its status is the last HTTP code, 0
   before an attempt, -1 for no answer, -2 skipped. A crash between a send and
   its status write can send twice: receivers drop a `webhook-id` they have

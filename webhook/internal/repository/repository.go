@@ -16,6 +16,8 @@ import (
 
 // Repository reads and writes the webhooks and their logs.
 type Repository interface {
+	// Transaction runs steps in one transaction, on a repository of it.
+	Transaction(ctx context.Context, steps func(Repository) error) error
 	CreateWebhook(ctx context.Context, w model.Webhook) error
 	CountWebhooks(ctx context.Context, workspaceID int64) (int64, error)
 	GetWebhook(ctx context.Context, id, workspaceID int64) (model.Webhook, error)
@@ -63,6 +65,13 @@ func New(db func(ctx context.Context) *gorm.DB) Repository { return &repository{
 // runs in.
 func In(tx *gorm.DB) (context.Context, Repository) {
 	return tx.Statement.Context, New(func(context.Context) *gorm.DB { return tx })
+}
+
+func (r *repository) Transaction(ctx context.Context, steps func(Repository) error) error {
+	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		_, in := In(tx)
+		return steps(in)
+	})
 }
 
 func (r *repository) conn(ctx context.Context) *gorm.DB { return r.db(ctx).WithContext(ctx) }

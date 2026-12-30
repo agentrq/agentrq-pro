@@ -29,11 +29,6 @@ import (
 	"github.com/agentrq/agentrq/backend/addon/servertest"
 )
 
-// replaceInJSON is a function that agentrq up to v0.28.8 calls in a reset on
-// Postgres, which has none: every reset fails there without it. Remove it
-// once the pinned release no longer calls it.
-const replaceInJSON = `CREATE FUNCTION replace(jsonb, text, text) RETURNS jsonb LANGUAGE sql AS 'SELECT replace($1::text, $2, $3)::jsonb'`
-
 // resetEndpoint is an endpoint that passes its endpoint checks, and holds every
 // other request until answer closes, then answers it 200.
 type resetEndpoint struct {
@@ -95,11 +90,6 @@ func TestServer_AWorkspaceKeepsItsWebhooksAtItsNewID(t *testing.T) {
 				}
 			}
 			t.Cleanup(answer) // or the server waits for the sends
-			if onPostgres {
-				if err := s.DB().Exec(replaceInJSON).Error; err != nil {
-					t.Fatal(err)
-				}
-			}
 			call := func(method, path, body string, into any) {
 				t.Helper()
 				code, got := s.Call(alice, method, path, body)
@@ -248,11 +238,12 @@ func TestServer_AWorkspaceKeepsItsWebhooksAtItsNewID(t *testing.T) {
 
 // A workspace reset on a server without the add-on, which runs no hook of
 // its, keeps its webhooks: the next server with it finds them at the new id,
-// before it reads an event.
+// before it reads an event. One its owner made again meanwhile, on a version
+// that did not follow resets, sends alone: the former one stays, off.
 func TestServer_AResetMadeWithoutWebhooksIsFollowed(t *testing.T) {
 	const alice, workspace = int64(482467435371298817), int64(482467435371298900)
-	for _, onPostgres := range []bool{false, true} {
-		t.Run(fmt.Sprintf("postgres=%v", onPostgres), func(t *testing.T) {
+	for _, c := range []struct{ onPostgres, again bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
+		t.Run(fmt.Sprintf("postgres=%v, made again=%v", c.onPostgres, c.again), func(t *testing.T) {
 			fakeCover(t)
 			to := resetEndpoint{got: make(chan string, 10), answer: make(chan struct{})}
 			close(to.answer)
@@ -262,7 +253,7 @@ func TestServer_AResetMadeWithoutWebhooksIsFollowed(t *testing.T) {
 				h.HTTPClient = func(addon.HTTPOptions) *http.Client { return &http.Client{Transport: to} }
 				return AddOn.Build(h)
 			}
-			database := oneDatabase(t, onPostgres)
+			database := oneDatabase(t, c.onPostgres)
 			start := func(t *testing.T, addOns ...addon.AddOn) *servertest.Server {
 				return servertest.Start(t, servertest.Options{AddOns: append(addOns, addontest.AccountsAddOn(), addontest.SignInAddOn()), Config: database})
 			}
@@ -278,14 +269,19 @@ func TestServer_AResetMadeWithoutWebhooksIsFollowed(t *testing.T) {
 			})
 			t.Run("without it", func(t *testing.T) {
 				s := start(t)
-				if onPostgres {
-					if err := s.DB().Exec(replaceInJSON).Error; err != nil {
-						t.Fatal(err)
-					}
-				}
 				code, body := s.Call(alice, "POST", "/workspaces/"+was+"/reset-id", "")
 				if err := json.Unmarshal([]byte(body), &reset); err != nil || code != http.StatusOK {
 					t.Fatalf("reset answered %d %s", code, body)
+				}
+				if c.again {
+					var w model.Webhook
+					if err := s.DB().First(&w).Error; err != nil {
+						t.Fatal(err)
+					}
+					w.ID, w.WorkspaceID = w.ID+1, monoflake.IDFromBase62(reset.ID).Int64()
+					if err := s.DB().Create(&w).Error; err != nil {
+						t.Fatal(err)
+					}
 				}
 			})
 			t.Run("with it again", func(t *testing.T) {
@@ -295,6 +291,31 @@ func TestServer_AResetMadeWithoutWebhooksIsFollowed(t *testing.T) {
 				}
 				if got := to.next(t); !strings.Contains(got, `"workspaceId":"`+reset.ID+`"`) || strings.Contains(got, was) {
 					t.Errorf("sent %s", got)
+				}
+				code, body := s.Call(alice, "GET", "/workspaces/"+reset.ID+"/webhooks", "")
+				var list struct {
+					Webhooks []struct {
+						ID, DisabledReason string
+						Enabled            bool
+					}
+				}
+				if err := json.Unmarshal([]byte(body), &list); err != nil || code != http.StatusOK {
+					t.Fatalf("list answered %d %s", code, body)
+				}
+				var on, off int
+				for _, w := range list.Webhooks {
+					if w.Enabled {
+						on++
+					} else if w.DisabledReason == "replaced" {
+						off++
+					}
+					code, body := s.Call(alice, "GET", "/workspaces/"+reset.ID+"/webhooks/"+w.ID+"/deliveries", "")
+					if n := strings.Count(body, `"eventType"`); code != http.StatusOK || w.Enabled != (n == 1) {
+						t.Errorf("webhook %+v has the log %d %s", w, code, body)
+					}
+				}
+				if on != 1 || c.again != (off == 1) {
+					t.Errorf("the owner sees %s", body)
 				}
 			})
 		})

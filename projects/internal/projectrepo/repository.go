@@ -68,6 +68,8 @@ type Repository interface {
 	ListProjectWorkspaces(ctx context.Context, projectID int64) ([]ProjectWorkspaceRow, error)
 	ListWorkspaceProjects(ctx context.Context, workspaceID, userID int64) ([]WorkspaceProjectRow, error)
 	RemoveProjectWorkspace(ctx context.Context, ch ProjectChange) error
+	NamedWorkspaces(ctx context.Context) ([]int64, error)
+	MoveWorkspaceID(ctx context.Context, oldID, newID int64) error
 	ProjectIssueCounts(ctx context.Context, projectIDs []int64) ([]ProjectIssueCount, error)
 	ProjectWorkers(ctx context.Context, projectIDs []int64) ([]ProjectWorkerRow, error)
 	MilestoneIssueCounts(ctx context.Context, projectID int64) ([]MilestoneIssueCount, error)

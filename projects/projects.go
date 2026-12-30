@@ -130,8 +130,12 @@ func build(h addon.Host) (addon.Parts, error) {
 	hookSlot.Set(projectrepo.HookHost{Caller: h.Caller, Notify: live})
 	brings.Store(&bringer{data: data, store: account})
 	return addon.Parts{
-		Routes:                 projectapi.Routes(projects, issues, h.AccountID, h.Request),
-		Start:                  live.Follow,
+		Routes: projectapi.Routes(projects, issues, h.AccountID, h.Request),
+		Start: func(ctx context.Context) error {
+			// After Teams', which registered first, and before an event is read.
+			project.FollowResets(ctx, repo, h.WorkspaceIDResets)
+			return live.Follow(ctx)
+		},
 		Stop:                   retries.Stop,
 		Messages:               links.FromMessage,
 		WorkspaceTools:         workspacetools.Tools(ws),

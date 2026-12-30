@@ -190,6 +190,18 @@ account skills are in [AgentRQ's notes on skills](https://github.com/agentrq/age
 - **An address is looked up before the change it decides** (`accountAt`), never
   in its transaction: on SQLite, the change holds the database.
 
+## A workspace whose id is reset (`teamrepo/hooks.go`, `teamrepo/start.go`)
+
+- **Its rows move in the reset's transaction, on or off**, and at a start for
+  the resets a server without Teams made. Its owner, who saw it shared with
+  nobody since, may have shared it again: what is at the new id is their last
+  word. A row that would break a unique index goes, and a share that moves
+  beside one using its team's mission or note keeps the workspace's own.
+- **A start follows the whole log, by the ids** (`internal/workspaceid`), never
+  by its order or times: those are the instances' clocks'.
+- **A start holds only the workspaces with a row to move**, as `SetWorkspaceShare`
+  does, so no share made meanwhile brings a second team's mission.
+
 ## An account whose id is reset (`teamrepo/account_id.go`, `internal/accountid`)
 
 - **The server moves root's account to id 1, and Teams' rows go with it**, in

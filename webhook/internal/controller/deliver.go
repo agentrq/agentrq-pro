@@ -21,6 +21,7 @@ import (
 	"github.com/mustafaturan/fq"
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq-pro/internal/workspaceid"
 	"github.com/agentrq/agentrq-pro/webhook/internal/audits"
 	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
 	"github.com/agentrq/agentrq-pro/webhook/internal/model"
@@ -422,7 +423,9 @@ func (c *controller) attempt(ctx context.Context, j job) bool {
 	if err != nil {
 		return c.unsent(ctx, j, failed, err, "a webhook")
 	}
-	if !w.Enabled {
+	// One that a newer webhook replaced still sends what waited: the newer was
+	// not there for it.
+	if !w.Enabled && w.DisabledReason != DisabledReplaced {
 		c.setStatus(ctx, j.id, model.WebhookDeliverySkipped, true)
 		return true
 	}
@@ -592,11 +595,10 @@ func (c *controller) deleteOrphans(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if now := latest(nextIDs(resets), id); now != id {
-			if err := c.repo.MoveWorkspaceWebhooks(ctx, id, now); err != nil {
+		if now := workspaceid.Latest(workspaceid.Next(resets), id); now != id {
+			if err := c.moveWebhooks(ctx, id, now); err != nil {
 				return err
 			}
-			c.cache.forget(now)
 			continue
 		}
 		if err := c.repo.DeleteWorkspaceWebhooks(ctx, id); err != nil {
