@@ -29,7 +29,8 @@ type Webhook struct {
 	Enabled bool `gorm:"not null"`
 	// DisabledReason says why a webhook is off: empty when turned off by
 	// hand, "failing" when its deliveries failed for a day, "imported" when it
-	// came with an account's data and was never on here.
+	// came with an account's data and was never on here, "replaced" when a newer
+	// one for its address was made while a reset id hid it.
 	DisabledReason string `gorm:"type:varchar(32);not null"`
 	// FailingSince is the first failed attempt since the last success.
 	FailingSince   *time.Time

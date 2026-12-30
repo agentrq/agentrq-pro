@@ -633,12 +633,16 @@ func (r *repository) WorkspaceSharedWithTasks(ctx context.Context, teamID, works
 
 func sharedWithTasks(tx *gorm.DB, teamID, workspaceID, userID int64) (bool, error) {
 	var n int64
-	err := fromShares(tx).
-		Joins("JOIN workspaces ON workspaces.id = workspace_shares.workspace_id AND workspaces.archived_at IS NULL").
-		Where("workspace_shares.team_id = ? AND workspace_shares.workspace_id = ? AND workspace_shares.user_id = ? AND workspace_shares.hide_tasks = ?",
-			teamID, workspaceID, userID, false).
-		Count(&n).Error
+	err := tasksShared(tx, workspaceID).Where("workspace_shares.team_id = ? AND workspace_shares.user_id = ?", teamID, userID).Count(&n).Error
 	return n > 0, err
+}
+
+// tasksShared selects the shares of a workspace, not archived, that show a
+// team its tasks.
+func tasksShared(tx *gorm.DB, workspaceID int64) *gorm.DB {
+	return fromShares(tx).
+		Joins("JOIN workspaces ON workspaces.id = workspace_shares.workspace_id AND workspaces.archived_at IS NULL").
+		Where("workspace_shares.workspace_id = ? AND workspace_shares.hide_tasks = ?", workspaceID, false)
 }
 
 // GetProjectWorkspace is a workspace on a project, as it is listed;

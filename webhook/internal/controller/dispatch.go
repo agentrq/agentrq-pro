@@ -17,6 +17,7 @@ import (
 	zlog "github.com/rs/zerolog/log"
 	"golang.org/x/sync/singleflight"
 
+	"github.com/agentrq/agentrq-pro/internal/workspaceid"
 	"github.com/agentrq/agentrq-pro/webhook/internal/mapper"
 )
 
@@ -158,7 +159,7 @@ func (c *controller) loadHooks(ctx context.Context, workspaceID int64) (cacheEnt
 			// was read.
 			return c.readHooks(ctx, workspaceID)
 		}
-		seen, workspaceID = len(resets), latest(nextIDs(resets), workspaceID)
+		seen, workspaceID = len(resets), workspaceid.Latest(workspaceid.Next(resets), workspaceID)
 	}
 }
 
@@ -331,7 +332,7 @@ func (c *controller) messages(ctx context.Context, w waiting) ([]message, error)
 		if err2 != nil {
 			return nil, err2
 		}
-		if now := latest(nextIDs(resets), entry.in); now != entry.in {
+		if now := workspaceid.Latest(workspaceid.Next(resets), entry.in); now != entry.in {
 			ev.WorkspaceID, ev.ResourceID = now, now
 			key, val, err = c.host.Snapshot(ctx, ev)
 		}

@@ -56,7 +56,31 @@ var WorkspaceRows = []any{&teammodel.WorkspaceShare{}, &teammodel.MemoryExclusio
 // MoveWorkspaceID moves the team rows that name a workspace, and the team
 // log's targets, from its old id to its new one, in tx. A row moved already
 // is left as it is, so moving again by the same reset changes nothing.
+//
+// Its owner, who saw it shared with nobody since a reset no hook ran for, may
+// have shared it again: what the new id has already is their last word. A row
+// that would be one with it goes, and a share that moves beside one using its
+// team's mission or note keeps the workspace's own (oneTeamText).
 func MoveWorkspaceID(tx *gorm.DB, oldID, newID int64) error {
+	for _, k := range []struct {
+		model any
+		key   string // with workspace_id, what is unique
+	}{
+		{&teammodel.WorkspaceShare{}, "team_id"},
+		{&teammodel.TeamSkillChoice{}, "skill_id"},
+		{&teammodel.MemoryExclusion{}, "user_id, excluded_user_id"},
+	} {
+		newer := tx.Model(k.model).Select(k.key).Where("workspace_id = ?", newID)
+		if err := tx.Where("workspace_id = ? AND ("+k.key+") IN (?)", oldID, newer).Delete(k.model).Error; err != nil {
+			return err
+		}
+	}
+	for _, own := range []string{"own_mission", "own_self_learning_note"} {
+		used := tx.Model(&teammodel.WorkspaceShare{}).Select("1").Where("workspace_id = ? AND "+own+" = ?", newID, false)
+		if err := tx.Model(&teammodel.WorkspaceShare{}).Where("workspace_id = ? AND EXISTS (?)", oldID, used).UpdateColumn(own, true).Error; err != nil {
+			return err
+		}
+	}
 	for _, m := range WorkspaceRows {
 		// A fresh model each time, as the server's reset makes one.
 		if err := tx.Model(freshModel(m)).Where("workspace_id = ?", oldID).UpdateColumn("workspace_id", newID).Error; err != nil {

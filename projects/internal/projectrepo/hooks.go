@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/schema"
 
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq-pro/teams"
@@ -192,38 +193,29 @@ func deleteWorkspaceProjects(tx *gorm.DB, workspaceID int64) error {
 	return tx.Where("workspace_id = ?", workspaceID).Delete(&projectmodel.ProjectWorkspace{}).Error
 }
 
+// workspaceColumns name a workspace: its place on projects, the projects,
+// issues and blockers its agent created, and the links and changes it made.
+var workspaceColumns = []struct {
+	table  schema.Tabler
+	column string
+}{
+	{projectmodel.ProjectWorkspace{}, "workspace_id"},
+	{projectmodel.Project{}, "created_by_workspace_id"},
+	{projectmodel.ProjectLink{}, "by_workspace_id"},
+	{projectmodel.Issue{}, "created_by_workspace_id"},
+	{projectmodel.IssueActivity{}, "by_workspace_id"},
+	{projectmodel.IssueLink{}, "by_workspace_id"},
+	{projectmodel.IssueBlocker{}, "created_by_workspace_id"},
+}
+
 // resetWorkspaceID moves what the workspace's agent created, and the
 // changes it made, in any team, to its new id, and the workspace's place on
 // projects. The id alone finds them: while the add-on is off, a row may still
 // name its account by an id the server reset.
 func resetWorkspaceID(tx *gorm.DB, _, oldID, newID int64) error {
-	for _, update := range []func() *gorm.DB{
-		// Its place on projects.
-		func() *gorm.DB {
-			return tx.Model(&projectmodel.ProjectWorkspace{}).Where("workspace_id = ?", oldID).UpdateColumn("workspace_id", newID)
-		},
-		// The projects its agent created, and the links it added.
-		func() *gorm.DB {
-			return tx.Model(&projectmodel.Project{}).Where("created_by_workspace_id = ?", oldID).UpdateColumn("created_by_workspace_id", newID)
-		},
-		func() *gorm.DB {
-			return tx.Model(&projectmodel.ProjectLink{}).Where("by_workspace_id = ?", oldID).UpdateColumn("by_workspace_id", newID)
-		},
-		// The issues its agent created, and the changes it made to any.
-		func() *gorm.DB {
-			return tx.Model(&projectmodel.Issue{}).Where("created_by_workspace_id = ?", oldID).UpdateColumn("created_by_workspace_id", newID)
-		},
-		func() *gorm.DB {
-			return tx.Model(&projectmodel.IssueActivity{}).Where("by_workspace_id = ?", oldID).UpdateColumn("by_workspace_id", newID)
-		},
-		func() *gorm.DB {
-			return tx.Model(&projectmodel.IssueLink{}).Where("by_workspace_id = ?", oldID).UpdateColumn("by_workspace_id", newID)
-		},
-		func() *gorm.DB {
-			return tx.Model(&projectmodel.IssueBlocker{}).Where("created_by_workspace_id = ?", oldID).UpdateColumn("created_by_workspace_id", newID)
-		},
-	} {
-		if err := update().Error; err != nil {
+	for _, c := range workspaceColumns {
+		// By table: UpdateColumn writes the new id back into a model.
+		if err := tx.Table(c.table.TableName()).Where(c.column+" = ?", oldID).UpdateColumn(c.column, newID).Error; err != nil {
 			return err
 		}
 	}

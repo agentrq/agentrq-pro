@@ -305,6 +305,36 @@ func TestOnEveryServer(t *testing.T) {
 	}
 }
 
+// A workspace is reset on a server with the add-on on, off and not linked: its
+// hook runs in the first two, and it is on in the servers before and after.
+func TestWorkspaceResetOnEveryServer(t *testing.T) {
+	var heard, starts int
+	on := addon.AddOn{
+		Name: "x", Block: "x",
+		Hooks: addon.Hooks{WorkspaceIDReset: func(*gorm.DB, int64, int64, int64) error { heard++; return nil }},
+		Build: func(addon.Host) (addon.Parts, error) { starts++; return addon.Parts{}, nil },
+	}
+	t.Setenv(postgresEnv, "")
+	var got []string
+	WorkspaceReset{AddOns: []addon.AddOn{on}, User: 42, Workspace: 100,
+		Before: func(t *testing.T, s *servertest.Server) {
+			heard, starts = 0, 1 // this server's
+			s.AddUser(42, "Ada")
+			s.AddWorkspace(100, 42, "alpha")
+		},
+		After: func(t *testing.T, s *servertest.Server, now int64) {
+			var ids []int64
+			must(t, s.DB().Table("workspaces").Pluck("id", &ids).Error)
+			got = append(got, fmt.Sprint(slices.Equal(ids, []int64{now}) && now != 100, heard, starts))
+		}}.OnEveryServer(t)
+	if want := []string{"true 1 3", "true 1 2", "true 0 2"}; !slices.Equal(got, want) {
+		t.Errorf("the servers saw %q, want %q", got, want)
+	}
+	if _, err := newID(500, "down"); err == nil || !strings.Contains(err.Error(), "500 down") {
+		t.Errorf("a reset that failed gave %v", err)
+	}
+}
+
 type xThing struct {
 	ID int64
 }

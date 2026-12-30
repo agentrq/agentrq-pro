@@ -65,3 +65,26 @@ func TestWebhookWorkspaces(t *testing.T) {
 		t.Errorf("workspaces = %v (%v)", ids, err)
 	}
 }
+
+// Steps that fail leave nothing of what they did.
+func TestTransaction(t *testing.T) {
+	onEachDatabase(t, func(t *testing.T, r Repository) {
+		ctx, undone := context.Background(), errors.New("undone")
+		if err := r.CreateWebhook(ctx, testWebhook(1, 100)); err != nil {
+			t.Fatal(err)
+		}
+		for _, fails := range []error{undone, nil} {
+			err := r.Transaction(ctx, func(in Repository) error {
+				return errors.Join(in.MoveWorkspaceWebhooks(ctx, 100, 101), fails)
+			})
+			ids, readErr := r.WebhookWorkspaces(ctx)
+			want := int64(101)
+			if fails != nil {
+				want = 100
+			}
+			if !errors.Is(err, fails) || readErr != nil || !slices.Equal(ids, []int64{want}) {
+				t.Errorf("failing with %v = %v, the webhook is in %v (%v)", fails, err, ids, readErr)
+			}
+		}
+	})
+}

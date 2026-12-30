@@ -232,6 +232,29 @@ func (r *repo) MoveWorkspaceWebhooks(ctx context.Context, oldID, newID int64) er
 	return r.Repository.MoveWorkspaceWebhooks(ctx, oldID, newID)
 }
 
+// repoInTx is repo in a transaction, with the failures to inject there.
+type repoInTx struct {
+	Repository
+	out *repo
+}
+
+func (r *repo) Transaction(ctx context.Context, steps func(Repository) error) error {
+	return r.Repository.Transaction(ctx, func(in Repository) error { return steps(repoInTx{in, r}) })
+}
+
+func (r repoInTx) MoveWorkspaceWebhooks(ctx context.Context, oldID, newID int64) error {
+	return errors.Join(r.out.err("MoveWorkspaceWebhooks"), r.Repository.MoveWorkspaceWebhooks(ctx, oldID, newID))
+}
+
+func (r repoInTx) ListWebhooks(ctx context.Context, id int64) ([]model.Webhook, error) {
+	rows, err := r.Repository.ListWebhooks(ctx, id)
+	return rows, errors.Join(r.out.err("ListWebhooks"), err)
+}
+
+func (r repoInTx) UpdateWebhook(ctx context.Context, id, ws int64, ch model.WebhookChange) error {
+	return errors.Join(r.out.err("UpdateWebhook"), r.Repository.UpdateWebhook(ctx, id, ws, ch))
+}
+
 func (r *repo) DeleteWorkspaceWebhooks(ctx context.Context, id int64) error {
 	if err := r.err("DeleteWorkspaceWebhooks"); err != nil {
 		return err

@@ -90,6 +90,13 @@ them, which a member's task works on.
   as an event before it would delete root's trigger. An activity's
   from and to values move only under `projectmodel.AccountActions`: a new
   action whose values are accounts goes there, and a test asks.
+- **A workspace's reset id moves in the `WorkspaceIDReset` hook, and at each
+  start for a reset no hook saw** (`project.FollowResets`), made by a server
+  without Projects: after Teams' start, whose shares say what a team can still
+  read. A place on a project put back since stays, and the former one goes; so
+  does one in a team that cannot read the workspace's tasks any more, and
+  those tasks leave its issues. What
+  fails is logged and tried at the next start, and stops no server.
 - **Hooks never publish.** What they change is told through
   `addon.AfterCommit`, so a rolled-back change tells nothing, to the
   `HookSlot`'s notifier read when it runs.

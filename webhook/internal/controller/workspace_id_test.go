@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +19,7 @@ import (
 
 	entity "github.com/agentrq/agentrq-pro/webhook/internal/entity"
 	"github.com/agentrq/agentrq-pro/webhook/internal/mapper"
+	"github.com/agentrq/agentrq-pro/webhook/internal/model"
 	"github.com/agentrq/agentrq-pro/webhook/internal/repository"
 )
 
@@ -470,6 +472,168 @@ func TestOnlyItsOwnIDsChangeInAMessage(t *testing.T) {
 	for _, same := range []string{message(wsID), "null", "not JSON"} {
 		if got := string(withIDsNow([]byte(same), owner, resets)); got != same {
 			t.Errorf("sent %s, want %s", got, same)
+		}
+	}
+}
+
+// again stores a webhook as its owner made it at the workspace's new id, on a
+// version that left the former one where it was.
+func (f fixture) again(t *testing.T, former entity.Webhook, change func(w *model.Webhook)) model.Webhook {
+	t.Helper()
+	w := f.webhook(t, former.ID)
+	w.ID, w.WorkspaceID = former.ID+1000, newWS
+	if change != nil {
+		change(&w)
+	}
+	if err := f.repo.db.Create(&w).Error; err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+// A webhook its owner made again after a reset sends in the place of the
+// former one, which comes off with a reason once it moves. One for another
+// address, or for no event of its, takes the place of none.
+func TestAWebhookMadeAgainAfterAResetReplacesTheFormer(t *testing.T) {
+	for name, c := range map[string]struct {
+		events   string
+		change   func(w *model.Webhook)
+		replaced bool
+	}{
+		"the same":                      {"*", nil, true},
+		"for some of its events":        {"task.*", func(w *model.Webhook) { w.Events = `["task.created","pano.*"]` }, true},
+		"off since":                     {"*", func(w *model.Webhook) { w.Enabled = false }, true},
+		"for other events":              {"task.*", func(w *model.Webhook) { w.Events = `["pano.*"]` }, false},
+		"for another address":           {"*", func(w *model.Webhook) { w.URL = "https://b.io" }, false},
+		"for no event the server sends": {"*", func(w *model.Webhook) { w.Events = `["webhook.*"]` }, false},
+		"brought in, never on yet":      {"*", func(w *model.Webhook) { w.Enabled, w.DisabledReason = false, DisabledImported }, false},
+	} {
+		f, ctx := setup(t), context.Background()
+		former := f.create(t, "https://a.io", c.events)
+		f.host.set(func(h *host) { reset(h, wsID, newWS) })
+		newer := f.again(t, former, c.change)
+		if err := f.c.followResets(ctx); err != nil {
+			t.Fatal(err)
+		}
+		got, reason := f.webhook(t, former.ID), ""
+		if c.replaced {
+			reason = DisabledReplaced
+		}
+		if got.WorkspaceID != newWS || got.Enabled == c.replaced || got.DisabledReason != reason {
+			t.Errorf("%s: the former is in %d, on %v, %q", name, got.WorkspaceID, got.Enabled, got.DisabledReason)
+		}
+		if after := f.webhook(t, newer.ID); after.Enabled != newer.Enabled || after.DisabledReason != newer.DisabledReason {
+			t.Errorf("%s: the newer is on %v, %q", name, after.Enabled, after.DisabledReason)
+		}
+		// Turned on again by its owner, it stays on.
+		if c.replaced {
+			if _, err := f.c.Update(ctx, owner, newWS, former.ID, entity.WebhookRequest{Enabled: ptr(true)}); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.c.followResets(ctx); err != nil || !f.webhook(t, former.ID).Enabled {
+				t.Errorf("%s: turned on again, it is off (%v)", name, err)
+			}
+		}
+	}
+}
+
+// Reset twice with a webhook made after the first, the one made last stays on.
+func TestTheWebhookMadeLastStaysOn(t *testing.T) {
+	f, ctx := setup(t), context.Background()
+	former := f.create(t, "https://a.io", "*")
+	f.host.set(func(h *host) { reset(h, wsID, newWS); reset(h, newWS, newerWS) })
+	newer := f.again(t, former, nil)
+	if err := f.c.followResets(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if a, b := f.webhook(t, former.ID), f.webhook(t, newer.ID); a.WorkspaceID != newerWS || a.Enabled || b.WorkspaceID != newerWS || !b.Enabled {
+		t.Errorf("the former is in %d, on %v; the newer in %d, on %v", a.WorkspaceID, a.Enabled, b.WorkspaceID, b.Enabled)
+	}
+}
+
+// Its endpoint gets each event once: one that waited on the former webhook,
+// which the newer was not there for, and one after both.
+func TestAnEndpointGetsEachEventOnceAfterAReset(t *testing.T) {
+	f, ctx := setup(t), context.Background()
+	rcv := newReceiver(t, 200)
+	former := f.create(t, rcv.URL, "*")
+	if err := f.dispatch(ctx, addon.Event{Type: "task.created", WorkspaceID: wsID}); err != nil {
+		t.Fatal(err)
+	}
+	f.host.set(func(h *host) { reset(h, wsID, newWS) })
+	f.again(t, former, nil)
+	if err := f.c.followResets(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.dispatch(ctx, addon.Event{Type: "task.deleted", WorkspaceID: newWS}); err != nil {
+		t.Fatal(err)
+	}
+	f.run(t)
+	var got []string
+	for _, b := range rcv.bodies {
+		var m struct{ Type string }
+		if err := json.Unmarshal(b, &m); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, m.Type)
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"task.created", "task.deleted"}) {
+		t.Errorf("the endpoint got %v", got)
+	}
+}
+
+// One made as the former moves, after its webhooks were read, is seen.
+func TestAWebhookMadeAgainAsTheFormerMovesReplacesIt(t *testing.T) {
+	f := setup(t)
+	former := f.create(t, "https://a.io", "*")
+	f.host.set(func(h *host) { reset(h, wsID, newWS) })
+	f.repo.listed = func() { f.again(t, former, nil) }
+	if err := f.c.followResets(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.webhook(t, former.ID); got.WorkspaceID != newWS || got.Enabled {
+		t.Errorf("the former is in %d, on %v", got.WorkspaceID, got.Enabled)
+	}
+}
+
+// A webhook its owner adds beside an older one for the same address, while
+// the workspace is reset, is the newer of the two, and stays on.
+func TestAWebhookAddedDuringAResetIsNotReplaced(t *testing.T) {
+	f, ctx := setup(t), context.Background()
+	older := f.create(t, "https://a.io", "*")
+	f.host.set(func(h *host) {
+		h.next = func(h *host) {
+			reset(h, wsID, newWS)
+			if err := repository.MoveWorkspaceID(f.repo.db, owner, wsID, newWS); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	w, err := f.c.Create(ctx, owner, wsID, entity.WebhookRequest{URL: ptr("https://a.io"), Events: &[]string{"task.*"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, b := f.webhook(t, older.ID), f.webhook(t, w.ID); w.WorkspaceID != newWS || !a.Enabled || !b.Enabled || b.WorkspaceID != newWS {
+		t.Errorf("the older is on %v, the one added is in %d, on %v", a.Enabled, b.WorkspaceID, b.Enabled)
+	}
+}
+
+// Webhooks that cannot be read, or turned off, are not moved: the endpoint
+// would get events twice.
+func TestWebhooksThatCannotBeReadDoNotMove(t *testing.T) {
+	for name, fail := range map[string]func(f fixture){
+		"the former": func(f fixture) { f.repo.failOn("ListWebhooks", errDown) },
+		"the newer":  func(f fixture) { f.repo.listed = func() { f.repo.failOn("ListWebhooks", errDown) } },
+		"the change": func(f fixture) { f.repo.failOn("UpdateWebhook", errDown) },
+	} {
+		f := setup(t)
+		w := f.create(t, "https://a.io", "*")
+		f.host.set(func(h *host) { reset(h, wsID, newWS) })
+		f.again(t, w, nil)
+		fail(f)
+		if err := f.c.followResets(context.Background()); !errors.Is(err, errDown) || f.workspaceOf(t, w.ID) != wsID {
+			t.Errorf("%s: err = %v, the webhook is in %d", name, err, f.workspaceOf(t, w.ID))
 		}
 	}
 }

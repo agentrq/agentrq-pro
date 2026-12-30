@@ -21,7 +21,8 @@ func AccountIDReset(ctx context.Context, r Repository, oldID, newID int64) error
 	return r.SaveAccountID(ctx, oldID, newID)
 }
 
-// WorkspaceIDReset moves a workspace's webhooks to its new id.
+// WorkspaceIDReset moves a workspace's webhooks to its new id, where nobody
+// has made one yet.
 func WorkspaceIDReset(ctx context.Context, r Repository, oldID, newID int64) error {
 	return r.MoveWorkspaceWebhooks(ctx, oldID, newID)
 }

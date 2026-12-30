@@ -125,6 +125,13 @@ describe('a webhook\'s page', () => {
     expect(q(el, 'webhook-failing-banner')).toBeNull()
   })
 
+  it('says which webhook sends in the place of one a newer replaced', async () => {
+    api.getWebhook.mockResolvedValue({ webhook: hook({ enabled: false, disabledReason: 'replaced' }) })
+    const { el } = await mountDetail()
+    expect(text(q(el, 'webhook-state'))).toBe('Off: replaced')
+    expect(text(q(el, 'webhook-replaced-banner'))).toContain('turn the newer one off first')
+  })
+
   it('turns it off, then on again after its endpoint passes the check', async () => {
     api.getWebhook.mockResolvedValue({ webhook: hook() })
     const { el, on } = await mountDetail()
