@@ -224,6 +224,7 @@ var routes = map[string]route{
 	"PATCH /api/v1/workspaces/:id/tasks/:taskID/status":                  with(wt, `{"status":{"value":"completed"}}`),
 	"PATCH /api/v1/workspaces/:id/tasks/:taskID/order":                   with(wt, `{"order":{"value":2}}`),
 	"PATCH /api/v1/workspaces/:id/tasks/:taskID/assignee":                with(wt, `{"assignee":{"value":"agent"}}`),
+	"PATCH /api/v1/workspaces/:id/tasks/:taskID/blockers":                with(wt, `{"addTaskIds":["{issueTask}"]}`),
 	"PATCH /api/v1/workspaces/:id/tasks/:taskID/title":                   with(wt, `{"title":{"value":"renamed"}}`),
 	"PATCH /api/v1/workspaces/:id/tasks/:taskID/allow_all":               with(wt, `{"allowAll":{"value":true}}`),
 	"PATCH /api/v1/workspaces/:id/tasks/:taskID/workspace":               with(wt, `{"workspace":{"value":"{workspace2}"}}`),
