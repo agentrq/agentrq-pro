@@ -35,8 +35,8 @@ const (
 	toAsk = 5
 )
 
-// accountFirst tells whoever imports a team before their account.
-const accountFirst = "It is best to import your account's data first, and then the team. If you bring the team in now, import this same file once more after your account: it adds only what is missing, such as your workspaces, your Pano docs and your tasks on issues."
+// thenAccount tells whoever imports a team before their account how to go on.
+const thenAccount = teamentity.ImportOrder + " That last import adds only what is missing, such as your workspaces, your Pano docs and your tasks on issues."
 
 // ErrMeanwhile is something the import goes by that went after it was read.
 // Running the import again answers it.
@@ -510,7 +510,7 @@ func (p *importPlan) share(places map[int64]int64) {
 	p.show("Your workspaces that everybody in the team will see", seen...)
 	if away > 0 {
 		p.skip("%s of yours shared with the team and not here yet", accountdata.Some(away, "workspace", "workspaces"))
-		p.result.Notes = append(p.result.Notes, addon.DataNote{Text: accountFirst})
+		p.result.Notes = append(p.result.Notes, addon.DataNote{Text: thenAccount})
 	}
 	if nowhere > 0 {
 		p.skip("%s of yours in a team workspace that was deleted here: share it with the team by hand", accountdata.Some(nowhere, "workspace", "workspaces"))

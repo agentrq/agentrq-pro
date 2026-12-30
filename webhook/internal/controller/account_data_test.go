@@ -114,6 +114,11 @@ func TestImportAccountData(t *testing.T) {
 	if r, err := f.c.CheckAccountData(ctx, f.repo, in); err != nil || said(r) != want {
 		t.Errorf("the check says %s, %v", said(r), err)
 	}
+	const label, text = "Webhooks, which your supervisor can read", "https://example.com/hook?token=hush\nReleases"
+	texts := []addon.DataText{{Label: label, Title: `"main"`, Text: text}, {Label: label, Title: `"main"`, Text: text}, {Label: label, Title: `"lab"`, Text: "https://example.com/hook?token=hush"}}
+	if r, _ := f.c.CheckAccountData(ctx, f.repo, in); !slices.Equal(r.Texts, texts) {
+		t.Errorf("agents would read %q", r.Texts)
+	}
 	if n, _ := f.repo.CountWebhooks(ctx, wsID); n != 0 {
 		t.Errorf("the check wrote %d", n)
 	}
@@ -157,7 +162,7 @@ func TestImportAccountDataAgain(t *testing.T) {
 	}
 	for name, cutoff := range map[string]time.Time{"by the last file": at, "by what is here": at.Add(-time.Minute)} {
 		in.Cutoff = cutoff
-		if r, err := f.c.ImportAccountData(ctx, f.repo, in); err != nil || said(r) != "" || r.Unchanged != 2 {
+		if r, err := f.c.ImportAccountData(ctx, f.repo, in); err != nil || said(r) != "" || r.Unchanged != 2 || r.Texts != nil {
 			t.Errorf("%s: %+v, %v", name, r, err)
 		}
 	}
@@ -202,7 +207,7 @@ func TestImportAccountDataLeavesOut(t *testing.T) {
 		`webhook 9 ("Releases") of the workspace "main" is left out: this server does not have the events it is for`,
 		`2 webhooks are left out: the workspace did not come along`,
 	}
-	if err != nil || said(r) != strings.Join(want, "\n") || strings.Contains(said(r), "hush") {
+	if err != nil || said(r) != strings.Join(want, "\n") || strings.Contains(said(r), "hush") || r.Texts != nil {
 		t.Errorf("left out %v\n%s", err, said(r))
 	}
 

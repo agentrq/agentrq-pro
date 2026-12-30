@@ -270,7 +270,8 @@ func ToTeamImportedActivityModel(id int64, at time.Time, accountID int64, i team
 const notedTeams = 3
 
 // FromAccountDataToExportNotes says of the teams of an account that is about to
-// be exported that each has a file of its own, and where.
+// be exported that each has a file of its own, and where, and
+// in which order they are imported.
 func FromAccountDataToExportNotes(d teamentity.AccountData) []addon.DataNote {
 	var out []addon.DataNote
 	for _, t := range d.Teams[:min(len(d.Teams), notedTeams)] {
@@ -279,6 +280,9 @@ func FromAccountDataToExportNotes(d teamentity.AccountData) []addon.DataNote {
 	}
 	if more := len(d.Teams) - len(out); more > 0 {
 		out = append(out, addon.DataNote{Text: accountdata.Some(more, "more team of yours is", "more teams of yours are") + " not in this file either. Export each in its settings, under Export."})
+	}
+	if len(out) > 0 {
+		out = append(out, addon.DataNote{Text: teamentity.ImportOrder})
 	}
 	return out
 }

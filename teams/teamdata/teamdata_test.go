@@ -240,7 +240,7 @@ func TestAccount(t *testing.T) {
 	}
 	for want, teams := range map[string][]string{"1 team is in this file only by name: \"core\". Each has": {"core"}, "2 teams are in this file only by name: \"core\", \"ops\". Each has": {"core", "ops"}} {
 		in.Teams = teams
-		if r := c.CheckAccount(in); len(r.Notes) != 1 || !strings.HasPrefix(r.Notes[0].Text, want) || r.Skipped != nil {
+		if r := c.CheckAccount(in); len(r.Notes) != 1 || !strings.HasPrefix(r.Notes[0].Text, want) || !strings.Contains(r.Notes[0].Text, teamentity.ImportOrder) || r.Skipped != nil {
 			t.Errorf("of %v it says %+v", teams, r)
 		}
 	}

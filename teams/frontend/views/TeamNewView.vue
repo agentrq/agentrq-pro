@@ -38,7 +38,7 @@
       <section class="mt-4 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-sm shadow-sm p-4 sm:p-8 space-y-2" data-test="team-import">
         <h2 class="text-sm font-bold text-gray-900 dark:text-zinc-100">Import a team</h2>
         <ImportData kind="team" label="Import a team" @ended="store.load()">
-          Bring in a file that Export the team downloaded on another server. It is best to import your account's data first, in Your Data, and then the team. If the team came first, import its file once more after your account: that adds only what is missing. Nobody else comes in with a file, so invite your teammates afterwards. Imports take up to 32 MB.
+          Bring in a file that Export the team downloaded on another server. The best order to import is: the team, then your account, then the same team file once more. Your account is imported in Your Data, and that last import adds only what is missing. Nobody else comes in with a file, so invite your teammates afterwards. Imports take up to 32 MB.
         </ImportData>
       </section>
 

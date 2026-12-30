@@ -45,7 +45,7 @@ An import adds them to the same workspaces on the new server, each with a new se
 
 The old server keeps sending, signed with the old secret, until you turn its webhook off or delete it there.
 
-A webhook the new server would refuse if you typed it is left out, and the check before the import says why: one that points at the server's own machine, an `http://` URL where private networks aren't allowed, or one past the 10 a workspace may have. The check and the email after it name a webhook by its place in its workspace's list and its description, never by its URL. Importing the same file again adds nothing.
+A webhook the new server would refuse if you typed it is left out, and the check before the import says why: one that points at the server's own machine, an `http://` URL where private networks aren't allowed, or one past the 10 a workspace may have. Before you approve, the check shows each webhook's URL and description, as your supervisor can read both. The email after it, and the reasons why one is left out, never have a URL. Importing the same file again adds nothing.
 
 ## What a delivery looks like
 

@@ -155,6 +155,8 @@ func ImportKind(s *servertest.Server, user int64, kind, file string) Answer {
 func importTo(s *servertest.Server, user int64, path, file string) Answer {
 	status, a := uploadTo(s, user, path, file, true)
 	for end := time.Now().Add(time.Minute); status == http.StatusAccepted && (a.Import.Status == "queued" || a.Import.Status == "running") && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		// One that failed waits minutes for its next attempt: here it is due at once.
+		s.DB().Table("account_import_jobs").Where("finished_at IS NULL AND claimed_at > ?", time.Now().UTC()).UpdateColumn("claimed_at", nil)
 		_, raw := s.Call(user, http.MethodGet, path, "")
 		a = answer(raw)
 	}
