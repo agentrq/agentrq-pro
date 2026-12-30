@@ -295,12 +295,15 @@ func (c *controller) GetTask(ctx context.Context, userID, teamID, taskID int64) 
 	if err != nil {
 		return teamentity.TeamTaskDetail{}, fromHost(err)
 	}
-	// The owner's Pano is theirs alone: a teammate sees no doc of it.
+	// The owner's Pano is theirs alone, and the tasks this one is linked to may
+	// be in workspaces the team does not see: a teammate is sent none of them.
 	var detail map[string]json.RawMessage
 	if err := json.Unmarshal(rs, &detail); err != nil {
 		return teamentity.TeamTaskDetail{}, err
 	}
-	delete(detail, "panoDocs")
+	for _, own := range []string{"panoDocs", "blockedBy", "blocks"} {
+		delete(detail, own)
+	}
 	rs, _ = json.Marshal(detail)
 	out := teamentity.TeamTaskDetail{Detail: rs, Workspace: w}
 	switch p, err := c.reads.TaskPlan(ctx, t.WorkspaceID, t.ID); {
