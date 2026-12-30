@@ -97,7 +97,7 @@ Your **supervisor** manages a workspace's webhooks through its `webhook` tool, n
 
 | Group | Events |
 |---|---|
-| Tasks | `task.created`, `task.updated`, `task.titleUpdated`, `task.completed`, `task.approved`, `task.rejected`, `task.deleted`, `task.forked`, `task.scheduledRunCreated`, `task.allowAllCommandsToggled` |
+| Tasks | `task.created`, `task.updated`, `task.titleUpdated`, `task.blockersUpdated`, `task.completed`, `task.approved`, `task.rejected`, `task.deleted`, `task.forked`, `task.scheduledRunCreated`, `task.allowAllCommandsToggled` |
 | Messages | `message.created`, `message.updated` |
 | Workspace | `workspace.updated`, `workspace.deleted`, `workspace.idReset`, `workspace.forked`, `workspace.merged`, `workspace.shared`, `workspace.siteShared`, `workspace.siteUnshared`, `workspace.gitSyncUpdated`, `workspace.gitSyncPushed` |
 | Pano | `pano.created`, `pano.updated`, `pano.deleted`, `pano.commented`, `pano.linked`, `pano.fileAttached` |
