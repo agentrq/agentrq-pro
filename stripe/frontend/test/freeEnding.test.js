@@ -150,7 +150,7 @@ describe('the end of Free', () => {
 
   it('is set for one organization, found by the address of an admin', async () => {
     const until = midnight(ahead(20))
-    found = [...found, { id: '00000000008', name: 'Borealis', status: 'free', endsAt: until }]
+    found = [...found, { id: '00000000008', name: 'Borealis', status: 'free', endsAt: until }, { id: '00000000009', name: 'Corvus', status: 'free', endsAt: until, deletesAt: until }]
     await open()
     await whom('One')
     await setDate(ahead(30))
@@ -161,8 +161,9 @@ describe('the end of Free', () => {
     expect(document.activeElement.id).toBe('free-email')
     await find('ada@example.com')
     expect(sent('POST /free/find')).toEqual([{ email: 'ada@example.com' }])
-    expect(all('free-found').map((o) => o.querySelector('span').textContent.split(',')[0])).toEqual(['Acme', 'Borealis'])
+    expect(all('free-found').map((o) => o.querySelector('span').textContent.split(',')[0])).toEqual(['Acme', 'Borealis', 'Corvus'])
     expect(text('free-found')).toContain('no date')
+    expect([text('free-found', 1), text('free-found', 2)].map((says) => says.includes('data deleted from'))).toEqual([false, true])
     await submit()
     expect(dialog()).toContain('End Free for Acme?')
     await click('free-confirm')

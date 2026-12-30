@@ -213,7 +213,7 @@ const canEnd = (o) => o.status === 'free' && !o.kept
 // One whose subscription ended since has no plan, and can get this one again.
 const isExempt = (o) => o.status === 'free' && o.kept
 const NO_PLAN = { freeEnded: 'its plan has ended', ended: 'its subscription ended', none: 'no plan' }
-const stands = (o) => NO_PLAN[o.status] ?? (o.kept ? 'for good' : o.endsAt ? `ends on ${when(o.endsAt)}` : 'no date')
+const stands = (o) => NO_PLAN[o.status] ?? (o.kept ? 'for good' : o.endsAt ? `ends on ${when(o.endsAt)}${o.deletesAt ? `, data deleted from ${when(o.deletesAt)} on` : ''}` : 'no date')
 const dataSays = (e) => (e.deletesAt ? `Data deleted from ${when(e.deletesAt)} on` : 'Data stays')
 const manySay = (e) => `${plural(e.organizations, 'organization')}${free.value.mail && e.untold ? `, ${e.untold === e.organizations ? '' : `${e.untold.toLocaleString('en-US')} of them `}not told by email yet` : ''}`
 
