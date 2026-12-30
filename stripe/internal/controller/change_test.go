@@ -5,6 +5,7 @@
 package controller
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
 	"github.com/agentrq/agentrq-pro/stripe/internal/stripetest"
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // plain is an amount that no tax is added to, and taxed one with a tax of 7.
@@ -1050,5 +1052,63 @@ func TestNoExtraAgentsWithoutALimit(t *testing.T) {
 	// They are paid until then.
 	if q, b := w.make(t, pro(3)); q.AtOnce || b.Next.ExtraAgents != 3 {
 		t.Errorf("fewer: %+v, %+v", q, b)
+	}
+}
+
+func TestCheckoutCodeSurvivesChanges(t *testing.T) {
+	w := selling(t)
+	w.PromotionCodes = true
+	log := logged(t)
+	var counts []addon.Count
+	w.Count = func(_ context.Context, count addon.Count) { counts = append(counts, count) }
+	must(t, w.CreatePlan(ctx, entity.Plan{Name: "Studio", AgentsIncluded: 50, AgentsMost: 500, SeatMonth: 6000, SeatYear: 60000, AgentMonth: 100, AgentYear: 1000}), w.change(t, studio, onSale))
+	page := w.buy(t, entity.Order{PlanID: entity.PlanPro, Period: entity.PeriodMonth})
+	if len(counts) != 1 || counts[0] != (addon.Count{Action: ActionPromotionCheckout, UserID: ada.UserID, Actor: "human"}) || !strings.Contains(log.String(), `"promotion_codes":true`) {
+		t.Fatalf("promotion checkout counts: %+v", counts)
+	}
+	for _, code := range []string{"wrong", "expired", "exhausted", "new-only"} {
+		if w.stripe.ApplyCode(page.ID, code) || w.stripe.Checkouts()[0] != page || len(w.stripe.Held(page.Customer)) != 0 {
+			t.Fatal("rejection changed the order")
+		}
+	}
+	if !w.stripe.ApplyCode(page.ID, "SAVE") {
+		t.Fatal("code refused")
+	}
+	w.pay(t, page)
+	w.begins(t, 14)
+	w.reminded(t, now)
+	if len(w.bodies) != 1 || !strings.Contains(w.bodies[0], "Stripe applied a discount") || !strings.Contains(w.bodies[0], ": $0.00.") || !strings.Contains(w.bodies[0], "Stripe estimates $20.00") || strings.Contains(w.bodies[0], "then $20.00") {
+		t.Fatalf("%q", w.bodies)
+	}
+	change := func(plan int16, period entity.Period, n int64, immediate bool) {
+		t.Helper()
+		q, _ := w.make(t, entity.Change{PlanID: plan, Period: period, Seats: n})
+		if q.AtOnce != immediate || w.held().Discount != "di_checkout" {
+			t.Fatalf("%+v", q)
+		}
+	}
+	change(studio, entity.PeriodYear, 2, true)
+	w.hold(t, func(s *stripetest.Subscription) { s.Status = "active" })
+	change(studio, entity.PeriodYear, 3, true)
+	change(entity.PlanPro, entity.PeriodYear, 1, false)
+}
+
+// A once-only code can still be on the checkout after the subscription
+// has lost it. Neither the code nor a zero trial invoice tells us what is due.
+func TestCodeAlreadyUsedAtTrialStart(t *testing.T) {
+	w := selling(t)
+	w.PromotionCodes = true
+	w.Count = func(context.Context, addon.Count) {}
+	page := w.buy(t, entity.Order{PlanID: entity.PlanPro, Period: entity.PeriodMonth})
+	if !w.stripe.ApplyCode(page.ID, "SAVE") {
+		t.Fatal("code refused")
+	}
+	w.pay(t, page)
+	w.hold(t, func(s *stripetest.Subscription) { s.Discount = "" })
+	w.begins(t, 14)
+	w.stripe.Credit(125)
+	w.reminded(t, now)
+	if len(w.bodies) != 1 || !strings.Contains(w.bodies[0], "Stripe applied a discount") || !strings.Contains(w.bodies[0], ": $18.75.") || !strings.Contains(w.bodies[0], "Stripe estimates $20.00 per month") {
+		t.Fatalf("%q", w.bodies)
 	}
 }

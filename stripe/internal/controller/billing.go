@@ -19,10 +19,13 @@ import (
 	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
 	"github.com/agentrq/agentrq-pro/stripe/internal/repository"
 	"github.com/agentrq/agentrq-pro/stripe/internal/service"
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
 )
 
 const (
+	// ActionPromotionCheckout counts pages offering code entry, not redemptions.
+	ActionPromotionCheckout = "promotion_checkout"
 	// AuditCheckout, AuditPortal and AuditEnd are the audit lines of what is
 	// done in Stripe for an organization.
 	AuditCheckout audit.Action = "billing.checkout.create"
@@ -246,7 +249,7 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	}
 	until := c.Now().Add(open)
 	order := service.Checkout{
-		CustomerID: customer, Items: []service.Item{{PriceID: price, Quantity: o.Seats}}, TrialDays: trial, Managed: c.Managed,
+		CustomerID: customer, Items: []service.Item{{PriceID: price, Quantity: o.Seats}}, TrialDays: trial, Managed: c.Managed, PromotionCodes: c.PromotionCodes,
 		DoneURL: c.back("done", who), BackURL: c.back("back", who), ExpiresAt: until,
 	}
 	page, err := c.Service.CreateCheckout(ctx, order)
@@ -330,7 +333,10 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	if err := c.Repository.CreateConsent(ctx, mapper.ConsentToModel(agreed, c.Now())); err != nil {
 		return "", err
 	}
-	audit.SuccessFromContext(ctx, AuditCheckout).Int64("organization_id", who.OrganizationID).Int16("plan", p.ID).Int64("seats", o.Seats).Int("trial_days", trial).
+	if c.PromotionCodes {
+		c.Count(ctx, addon.Count{Action: ActionPromotionCheckout, UserID: who.UserID, Actor: "human"})
+	}
+	audit.SuccessFromContext(ctx, AuditCheckout).Int64("organization_id", who.OrganizationID).Int16("plan", p.ID).Int64("seats", o.Seats).Int("trial_days", trial).Bool("promotion_codes", c.PromotionCodes).
 		Msg("a checkout was opened")
 	return page.URL, nil
 }

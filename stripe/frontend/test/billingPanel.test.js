@@ -492,6 +492,8 @@ describe('the Billing tab', () => {
 
   it('shows what is paid, and leads to the page of Stripe', async () => {
     await open(active)
+    expect(page.textContent).toContain('Seat and agent prices are before discounts.')
+    expect(page.textContent).toContain('All amounts below are before discounts.')
     expect(text('billing-line')).toEqual(['Next payment$25.00 + tax on January 27, 2027', 'Seats1 of 1 seat taken1 seat for $20 a month + tax', 'Active agent connectionsUp to 1510 included, 5 additional agent connections for $5 a month + tax'])
     expect(text('billing-details')).toEqual(["Payment details and invoices are on Stripe's page."])
     expect(text('billing-portal')).toEqual(['Manage subscription'])

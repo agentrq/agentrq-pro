@@ -77,6 +77,7 @@
             <dd class="text-sm/6 text-ink tabular-nums">{{ l.value }}<span v-if="l.under" class="block text-xs/5 text-quiet">{{ l.under }}</span></dd>
           </div>
         </dl>
+        <p v-if="subscribed(billing) && !billing.unknownPrice" class="text-xs/5 text-quiet text-pretty">Seat and agent prices are before discounts. The payment shown includes any applicable discount.</p>
       </section>
 
       <section v-if="canChange" aria-labelledby="billing-amounts" class="space-y-5">

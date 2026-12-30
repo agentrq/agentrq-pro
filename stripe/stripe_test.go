@@ -13,6 +13,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -59,6 +60,7 @@ func start(t *testing.T, config map[string]string, on bool, key string, pretend 
 	for _, p := range pretend {
 		hosts[strings.TrimPrefix(p.URL, "http://")] = p
 	}
+	codes := os.Getenv(codesEnv)
 	tested := AddOn
 	tested.Build = func(h addon.Host) (addon.Parts, error) {
 		// Here, as the test's server starts with none of the server's own
@@ -67,6 +69,7 @@ func start(t *testing.T, config map[string]string, on bool, key string, pretend 
 		t.Setenv(keyEnv, key)
 		t.Setenv(webhookSecretEnv, stripetest.Secret)
 		t.Setenv(deletesEnv, deletes)
+		t.Setenv(codesEnv, codes)
 		return AddOn.Build(h)
 	}
 	config = maps.Clone(config)
@@ -238,6 +241,7 @@ func TestPlansOfAnAdmin(t *testing.T) {
 // Ada subscribes, and her account is deleted: she sees where she stands at each
 // step, and nobody goes on paying.
 func TestSubscribing(t *testing.T) {
+	t.Setenv(codesEnv, "true")
 	pretend := stripetest.New(t)
 	stripeURL = pretend.URL
 	t.Cleanup(func() { stripeURL = "" })
@@ -264,7 +268,7 @@ func TestSubscribing(t *testing.T) {
 		made := pretend.Checkouts()[had:]
 		var mine int64
 		must(t, s.DB().Table("addon_authn_members").Where("id = ?", ada).Select("organization_id").Scan(&mine).Error)
-		if len(made) != 1 || made[0].TrialDays != 14 || !made[0].Managed || !strings.HasSuffix(made[0].Done, "/settings?tab=addon-stripe-billing&organization="+monoflake.ID(mine).String()+"&checkout=done") {
+		if len(made) != 1 || made[0].TrialDays != 14 || !made[0].Managed || made[0].PromotionCodes != "true" || !strings.HasSuffix(made[0].Done, "/settings?tab=addon-stripe-billing&organization="+monoflake.ID(mine).String()+"&checkout=done") {
 			t.Fatalf("%+v", made)
 		}
 		pretend.Pay(made[0].ID)

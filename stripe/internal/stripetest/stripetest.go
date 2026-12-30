@@ -111,6 +111,8 @@ type (
 		ID, Customer, Status, Price, Done, Back, Only string
 		Seats, TrialDays, Expires, Made               int64
 		Managed                                       bool
+		PromotionCodes                                string
+		Discount                                      string
 		Payment                                       string
 	}
 
@@ -289,6 +291,26 @@ func (s *Stripe) Tax(cents int64) {
 	s.tax = cents
 }
 
+// ApplyCode simulates Stripe accepting a code on an open checkout.
+func (s *Stripe) ApplyCode(id, code string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, c := range s.checkouts {
+		if c.ID == id && c.Status == "open" && c.PromotionCodes == "true" && code == "SAVE" {
+			s.checkouts[i].Discount = "di_checkout"
+			return true
+		}
+	}
+	return false
+}
+
+func discounts(id string) []map[string]string {
+	if id == "" {
+		return nil
+	}
+	return []map[string]string{{"id": id, "promotion_code": "promo_test"}}
+}
+
 // Pay has the customer of an open checkout subscribe on it, and is whether it
 // was open.
 func (s *Stripe) Pay(checkout string) bool {
@@ -300,7 +322,7 @@ func (s *Stripe) Pay(checkout string) bool {
 	}
 	c := &s.checkouts[i]
 	c.Status = "complete"
-	sub := Subscription{ID: "sub_of_" + c.ID, Status: "active", Seats: c.Seats, Price: c.Price, PaidUntil: c.Expires, Began: c.Made}
+	sub := Subscription{Discount: c.Discount, ID: "sub_of_" + c.ID, Status: "active", Seats: c.Seats, Price: c.Price, PaidUntil: c.Expires, Began: c.Made}
 	if c.TrialDays > 0 {
 		sub.Status, sub.Trial = "trialing", true
 	}
@@ -681,7 +703,7 @@ func (s *Stripe) price(r *http.Request) (int, []byte) {
 func (s *Stripe) checkout(r *http.Request) (int, []byte) {
 	c := Checkout{
 		ID: fmt.Sprintf("cs_%d", len(s.checkouts)+1), Customer: r.Form.Get("customer"), Status: "open", Price: r.Form.Get("line_items[0][price]"),
-		Only: r.Form.Get("allowed_payment_method_types[0]"), Done: r.Form.Get("success_url"), Back: r.Form.Get("cancel_url"), Managed: r.Form.Get("managed_payments[enabled]") == "true",
+		PromotionCodes: r.Form.Get("allow_promotion_codes"), Only: r.Form.Get("allowed_payment_method_types[0]"), Done: r.Form.Get("success_url"), Back: r.Form.Get("cancel_url"), Managed: r.Form.Get("managed_payments[enabled]") == "true",
 	}
 	c.Seats, _ = strconv.ParseInt(r.Form.Get("line_items[0][quantity]"), 10, 64)
 	c.Expires, _ = strconv.ParseInt(r.Form.Get("expires_at"), 10, 64)
@@ -709,7 +731,7 @@ func (s *Stripe) checkoutOf(subscription string) (int, []byte) {
 	list := []map[string]any{}
 	for _, c := range s.checkouts {
 		if "sub_of_"+c.ID == subscription {
-			list = append(list, map[string]any{"object": "checkout.session", "id": c.ID, "created": c.Made, "status": c.Status, "payment_status": cmp.Or(c.Payment, "paid")})
+			list = append(list, map[string]any{"object": "checkout.session", "id": c.ID, "created": c.Made, "status": c.Status, "discounts": discounts(c.Discount), "payment_status": cmp.Or(c.Payment, "paid")})
 		}
 	}
 	body, _ := json.Marshal(map[string]any{"object": "list", "data": list, "has_more": false})
@@ -881,6 +903,9 @@ func (s *Stripe) preview(form url.Values) (int, []byte) {
 	} else if form.Get("preview_mode") == "" && sub.Next != nil {
 		due = s.costs(*sub.Next)
 	}
+	if sub.Discount == "di_checkout" && form.Get("preview_mode") == "" {
+		due = 0
+	}
 	lines := fmt.Sprintf(`{"object":"line_item","parent":{"type":"subscription_item_details"},"period":{"start":%d,"end":%d}}`, sub.PaidUntil, sub.PaysUntil)
 	if sub.ByHand > 0 {
 		lines += fmt.Sprintf(`,{"object":"line_item","parent":{"type":"invoice_item_details"},"period":{"start":%d,"end":%d}}`, sub.PaidUntil, sub.ByHand)
@@ -1018,6 +1043,7 @@ func (s Subscription) json() map[string]any {
 	out := map[string]any{"object": "subscription", "id": s.ID, "status": s.Status, "livemode": s.Live, "cancel_at_period_end": s.AtPeriodEnd, "cancel_at": s.CancelAt, "items": map[string]any{"object": "list", "data": items}}
 	out["default_payment_method"] = json.RawMessage(Payer)
 	out["collection_method"] = map[bool]string{true: "send_invoice", false: "charge_automatically"}[s.ByInvoice]
+	out["discounts"] = discounts(s.Discount)
 	out["managed_payments"] = map[string]any{"enabled": s.Managed}
 	if out["currency"] = "usd"; s.Pays != "" {
 		out["presentment_details"] = map[string]any{"presentment_currency": s.Pays}

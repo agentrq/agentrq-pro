@@ -31,8 +31,10 @@ type (
 		Waits, Changes, Foreign bool
 		// Trial is that it has not been paid for yet, and Last when it ends if
 		// nothing is paid after EndsAt; zero otherwise.
-		Trial bool
-		Last  time.Time
+		Trial      bool
+		Discounted bool
+		Recurring  *entity.Amount
+		Last       time.Time
 		// British is that the buyer may live in the United Kingdom, and Before
 		// what they paid at PaidAt for the period that runs, with the tax if there
 		// was any; PaidAt is zero for nothing yet.
@@ -209,7 +211,15 @@ func begun(l letter) (string, string) {
 			again += ", and of each for another year"
 		}
 	}
-	facts = append(facts, pay)
+	if l.Discounted {
+		facts[0] = "Standard prices before discounts: " + facts[0]
+		facts = append(facts, "Stripe applied a discount. Payments can change when a discount ends or a credit runs out.")
+		if a := l.Recurring; a != nil {
+			facts = append(facts, fmt.Sprintf("Stripe estimates %s%s per %s after the first payment, excluding one-time discounts and credits.", usd(a.Total), included(a.Taxed), periodNames[l.Period]))
+		}
+	} else {
+		facts = append(facts, pay)
+	}
 	// The server's words, as they were when the page asked; nothing of an order
 	// from before they were kept. They name every reminder, also where the page
 	// took them to live outside the United Kingdom and showed fewer: whoever

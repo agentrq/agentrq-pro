@@ -79,7 +79,7 @@ func TestCheckout(t *testing.T) {
 	if err := s.EndCheckouts(ctx, id, ""); err != nil || !slices.Equal(states(pretend), []string{"expired", "expired", "complete", "expired"}) {
 		t.Errorf("%v, %v", states(pretend), err)
 	}
-	for sub, want := range map[string]Ordered{"sub_of_" + third: {third, true}, "sub_by_hand": {}} {
+	for sub, want := range map[string]Ordered{"sub_of_" + third: {CheckoutID: third, Done: true}, "sub_by_hand": {}} {
 		if page, err := s.CheckoutOf(ctx, sub); err != nil || page != want {
 			t.Errorf("%s was bought on %+v, %v", sub, page, err)
 		}
@@ -90,7 +90,7 @@ func TestCheckout(t *testing.T) {
 	}
 	for status, done := range map[string]bool{"unpaid": false, "paid": true, "no_payment_required": true} {
 		pretend.PaymentIs(status)
-		if page, err := s.CheckoutOf(ctx, "sub_of_"+third); err != nil || page != (Ordered{third, done}) {
+		if page, err := s.CheckoutOf(ctx, "sub_of_"+third); err != nil || page != (Ordered{CheckoutID: third, Done: done}) {
 			t.Errorf("%s: %+v, %v", status, page, err)
 		}
 	}
@@ -341,5 +341,24 @@ func TestADeletedCustomer(t *testing.T) {
 	}
 	if err := s.EndCheckouts(ctx, "cus_1", ""); err != ErrGone {
 		t.Errorf("its checkouts: %v", err)
+	}
+}
+
+func TestPromotionCodes(t *testing.T) {
+	p, s := selling(t)
+	ctx := context.Background()
+	id, err := s.CreateCustomer(ctx, Customer{OrganizationID: 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, managed := range []bool{true, false} {
+		page, err := s.CreateCheckout(ctx, Checkout{CustomerID: id, Items: []Item{{PriceID: "price_1", Quantity: 1}}, ExpiresAt: expires, Managed: managed, PromotionCodes: true})
+		if err != nil || !p.ApplyCode(page.ID, "SAVE") || !p.Pay(page.ID) {
+			t.Fatalf("checkout: %v", err)
+		}
+		order, err := s.CheckoutOf(ctx, "sub_of_"+page.ID)
+		if err != nil || !order.Discounted {
+			t.Fatalf("%+v %v", order, err)
+		}
 	}
 }

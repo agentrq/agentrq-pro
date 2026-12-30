@@ -344,6 +344,11 @@
 - **The first payment of a trial names only the amount Stripe gave**, and no
   amount for later payments: a credit or a discount makes our own sum wrong, and
   the first payment smaller than the next.
+- **A promotion belongs to Stripe.** Checkout can still name it after a
+  once-only discount has left the subscription. Check both, without keeping
+  the code. For a discounted trial, distinguish the next invoice from a
+  recurring estimate (which omits one-time discounts and credits). Leave
+  the estimate out if Stripe refuses it or the subscription is changing.
 - **The end of a trial is said once, in the headline, and not as a warning**:
   whoever just bought has done nothing wrong.
 - **`limit.Plan` has `Seats` beside `People`**: the agents count by what is paid

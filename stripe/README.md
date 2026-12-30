@@ -38,6 +38,10 @@ go run ./scripts/stripe-setup -server https://agentrq.example.com -secret-file ~
 
 You need not make anything else in Stripe. The server makes the products and prices when a plan goes on sale, and the settings of Stripe's own pages when they are first needed.
 
+**Promotion codes** are off by default. Set `promotionCodes: true` in the Stripe block or `AGENTRQ_STRIPE_PROMOTION_CODES=true` and restart. Create codes in Stripe. Stripe checks them on its checkout page. Turning this off leaves existing discounts in place.
+
+A once-only 100% coupon can cover a whole annual invoice. For one month’s value, use a once-only fixed amount in the billing currency, or restrict the coupon to a separate monthly-only product. A product restriction covers all its prices, including annual prices. Check trial timing and Managed Payments in a dedicated sandbox before enabling codes.
+
 **Stripe is the seller**, with its Managed Payments, which take care of the taxes. Turn **managedPayments** off in the block to sell yourself. The add-on then adds no tax to the prices: the taxes are yours to see to. Only cards are taken then, as a change of a subscription is paid at once. A change of this setting counts from the next start of the server on, for new subscriptions. Those that run keep their seller.
 
 **Terms to accept.** Set **app.termsUrl** of the server to the https address of your terms, which the sign-in page links to as well, and **termsVersion** of this add-on to what tells one version from another, such as their date. With only one of the two, nobody can subscribe and nobody needs a plan; the log and the admins' **Plans** page say why. Whoever subscribes then has to tick that they accept them, beside which stands: "Payments are not refunded, except where the law gives you that right." Everybody has to tick that the subscription starts at once and renews by itself, also without terms of yours. The server keeps what was agreed to, by which account and when, with the price, the seats and the words that were shown. Change the version whenever the terms change: the next one to subscribe accepts the new ones.

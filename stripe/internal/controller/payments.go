@@ -213,6 +213,18 @@ func (c *controller) tellOfPayment(ctx context.Context, n notice, was entity.Sub
 			return c.stillOpen(ctx, claim)
 		}
 		l.Consent, l.PaysAt = mapper.ConsentToEntity(row), s.PaidUntil
+		l.Discounted = page.Discounted || b.Discounted
+		// Stripe's recurring preview excludes one-time discounts and credits.
+		// A refused estimate must never hold up the cancellation rights.
+		if l.Discounted && l.Trial && s.PaysAgain() && !l.Waits && s.EndsAt.IsZero() {
+			estimate, err := c.Service.Recurring(ctx, service.Change{SubscriptionID: s.SubscriptionID})
+			if err == nil {
+				a := mapper.AmountToEntity(estimate)
+				l.Recurring = &a
+			} else {
+				zlog.Warn().Int64("organization_id", s.OrganizationID).Msg("[stripe] no recurring estimate for a discounted trial")
+			}
+		}
 		if !s.PaysAgain() {
 			l.EndsOn = s.EndsAt
 		}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
+	"github.com/agentrq/agentrq-pro/stripe/internal/service"
 	"github.com/agentrq/agentrq-pro/stripe/internal/stripetest"
 )
 
@@ -948,6 +949,10 @@ func TestToldWhatTheyAgreedTo(t *testing.T) {
 		says   []string
 		not    string
 	}{
+		"discount paid": {entity.PeriodMonth, func(s *stripetest.Subscription) {
+			s.Discount = "di_active"
+			s.Status, s.Trial, s.Paid = "active", false, []stripetest.Invoice{{Total: 555, At: now.Unix(), PaidAt: now.Unix()}}
+		}, atOnce, now, []string{"Stripe applied a discount", "You paid $5.55", "$21.75, tax included"}, "every month, until"},
 		"in a trial": {entity.PeriodMonth, func(*stripetest.Subscription) {}, nil, now, []string{
 			"began on " + whole(now), "- Pro with 1 seat, for $20.00 a month each\n- no additional agent connections; one that you add costs $1.00 a month\n", "- nothing to pay for the first 14 days, and nothing at all if you cancel before they are over\n",
 			"- then $20.00 + tax where it applies every month, until you cancel\n", "- New price: You are told 30 days before it changes.\n- Reminders: By email 3 days before the first payment. In the United Kingdom also about every six months, 7 days before a payment.\n",
@@ -1063,5 +1068,22 @@ func TestToldWhatTheyAgreedTo(t *testing.T) {
 		if got := w.reminded(t, tc.at.Add(time.Minute)); got != nil {
 			t.Errorf("%s, again: %q", name, got)
 		}
+	}
+}
+
+type noEstimate struct{ service.Service }
+
+func (noEstimate) Recurring(context.Context, service.Change) (service.Amount, error) {
+	return service.Amount{}, service.ErrRefused
+}
+
+func TestDiscountWithoutEstimate(t *testing.T) {
+	w := subscribed(t, entity.PeriodYear)
+	w.hold(t, func(s *stripetest.Subscription) { s.Discount = "di_active" })
+	w.begins(t, 14)
+	w.Service = noEstimate{w.Service}
+	w.reminded(t, now)
+	if len(w.bodies) != 1 || !strings.Contains(w.bodies[0], "Stripe applied a discount") || strings.Contains(w.bodies[0], "Stripe estimates") || strings.Contains(w.bodies[0], "then $200.00") {
+		t.Fatalf("%q", w.bodies)
 	}
 }

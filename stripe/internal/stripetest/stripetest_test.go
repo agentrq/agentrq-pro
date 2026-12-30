@@ -7,6 +7,7 @@ package stripetest
 import (
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -188,7 +189,7 @@ func TestCheckouts(t *testing.T) {
 		{"POST", "/v1/checkout/sessions", session, 200, "cs_3"},
 		{"GET", "/v1/checkout/sessions?status=open&customer=cus_new_1", "", 200, `"has_more":true`},
 		{"GET", "/v1/checkout/sessions?status=open&customer=cus_new_1&starting_after=cs_2", "", 200, `"data":[{"created":1,"id":"cs_1"`},
-		{"GET", "/v1/checkout/sessions?subscription=sub_of_cs_1&limit=1", "", 200, `"data":[{"created":1,"id":"cs_1"`},
+		{"GET", "/v1/checkout/sessions?subscription=sub_of_cs_1&limit=1", "", 200, `"data":[{"created":1,"discounts":null,"id":"cs_1"`},
 		{"GET", "/v1/checkout/sessions?subscription=sub_of_cs_1", "", 200, `"payment_status":"paid","status":"open"`},
 		{"GET", "/v1/checkout/sessions?subscription=sub_9", "", 200, `"data":[]`},
 		{"GET", "/v1/checkout/sessions?status=open&customer=cus_2", "", 200, `"data":[]`},
@@ -235,6 +236,21 @@ func TestCheckouts(t *testing.T) {
 	}
 	if len(s.Customers()) != 1 || len(s.Portals()) != 2 {
 		t.Errorf("%v, %v", s.Customers(), s.Portals())
+	}
+}
+
+func TestCode(t *testing.T) {
+	s := New(t)
+	s.checkouts = []Checkout{{ID: "cs", Customer: "cus", Status: "open", PromotionCodes: "true", Price: SeatPrice, Seats: 1}}
+	if s.ApplyCode("cs", "wrong") || !s.ApplyCode("cs", "SAVE") || !s.Pay("cs") || s.ApplyCode("cs", "SAVE") {
+		t.Fatal("code acceptance")
+	}
+	if len(discounts(s.Held("cus")[0].Discount)) != 1 {
+		t.Fatal("discount missing")
+	}
+	_, body := s.preview(url.Values{"subscription": {"sub_of_cs"}})
+	if !strings.Contains(string(body), `"amount_due":0`) {
+		t.Fatal(string(body))
 	}
 }
 
