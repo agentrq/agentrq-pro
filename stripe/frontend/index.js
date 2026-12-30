@@ -17,7 +17,7 @@ const PLANS_ICON = 'M12 4l9 4.5-9 4.5-9-4.5L12 4zM3 12.5L12 17l9-4.5M3 16.5L12 2
 
 // Said of the organization that is deleted, by itself or with its founder's
 // account: the Terms' section on deleting an organization, in short.
-const ENDS = 'A subscription of your deleted organization ends today, and the rest of the trial, or of the time paid for, is lost: there is no refund for it, except where the law gives you that right. To use it, cancel the subscription instead.'
+const ENDS = 'A subscription of your deleted organization ends today, without a refund for unused days, except where the law gives you that right.'
 
 export default {
   name: 'stripe',
