@@ -64,7 +64,9 @@ type (
 		Names  func(ctx context.Context, ids []int64) (map[int64]string, error)
 		Called func(name, owner string) string
 		// Managed is whether Stripe is the seller, with Managed Payments.
-		Managed        bool
+		Managed bool
+		// PromotionCodes has Stripe's page take a code, and Count counts those
+		// pages for the telemetry.
 		PromotionCodes bool
 		Count          func(context.Context, addon.Count)
 		// Support is the email address that whoever wants their money back is to

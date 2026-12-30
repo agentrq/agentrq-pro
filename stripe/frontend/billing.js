@@ -333,7 +333,10 @@ export function changeSays(b, change, quote, currency = '') {
   const short = quote.seats < taken(quote) ? [joinSays(quote, quote.seats)].filter(Boolean) : []
   const agents = [...seatsSay(b, change, quote), ...short, ...agentsSay(b, change), ...agentPriceSays(b, change, quote)]
   if (currency) agents.push(`You pay in ${currency}, each time at the exchange rate of that day.`)
-  if (!quote.atOnce) return [`Until ${day(quote.from)} everything stays as it is. Stripe estimates ${rate}. You can take it back until then.`, ...agents]
+  // A discount can end, and Stripe leaves one for a single payment out of the rate.
+  const pay = quote.discounted ? `Stripe estimates ${rate}` : ''
+  if (pay) agents.push('There is a discount on your subscription. One for a single payment is not in this estimate, and once a discount ends you pay more.')
+  if (!quote.atOnce) return [`Until ${day(quote.from)} everything stays as it is. From then on ${pay || `you pay ${rate}`}. You can take it back until then.`, ...agents]
   const now = costsNow(quote) ? `It counts at once, and you pay ${pays(quote.due, quote.dueTaxed)} now: the new price, less what is left of what you have paid.` : 'It counts at once, and you pay nothing now.'
-  return [now, `From ${day(quote.from)} Stripe estimates ${rate}.`, ...agents]
+  return [now, `From ${day(quote.from)} ${pay || `it is ${rate}`}.`, ...agents]
 }

@@ -148,7 +148,8 @@ type Bought struct {
 	// when the period that ends at PaidUntil began.
 	PaidFrom, PaidUntil, EndsAt time.Time
 	// Managed is whether Stripe is its seller, whatever the setting is now.
-	Managed    bool
+	Managed bool
+	// Discounted is whether there is a discount on it now.
 	Discounted bool
 	// Currency is another one than US dollars, such as "GBP", that Stripe turns
 	// each payment into at the rate of that day; "" for none.

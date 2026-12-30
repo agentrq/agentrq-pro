@@ -304,6 +304,7 @@ func (s *Stripe) ApplyCode(id, code string) bool {
 	return false
 }
 
+// discounts are those of a checkout, with the code that was typed in.
 func discounts(id string) []map[string]string {
 	if id == "" {
 		return nil
@@ -1043,7 +1044,9 @@ func (s Subscription) json() map[string]any {
 	out := map[string]any{"object": "subscription", "id": s.ID, "status": s.Status, "livemode": s.Live, "cancel_at_period_end": s.AtPeriodEnd, "cancel_at": s.CancelAt, "items": map[string]any{"object": "list", "data": items}}
 	out["default_payment_method"] = json.RawMessage(Payer)
 	out["collection_method"] = map[bool]string{true: "send_invoice", false: "charge_automatically"}[s.ByInvoice]
-	out["discounts"] = discounts(s.Discount)
+	if s.Discount != "" {
+		out["discounts"] = []string{s.Discount} // the ids alone, unless they are asked for whole
+	}
 	out["managed_payments"] = map[string]any{"enabled": s.Managed}
 	if out["currency"] = "usd"; s.Pays != "" {
 		out["presentment_details"] = map[string]any{"presentment_currency": s.Pays}

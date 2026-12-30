@@ -74,7 +74,7 @@ func (c *controller) billing(ctx context.Context, who entity.Buyer) (entity.Bill
 	if err != nil {
 		return entity.Billing{}, err
 	}
-	out := entity.Billing{OrganizationID: who.OrganizationID, Subscription: mapper.SubscriptionToEntity(row), AddsTax: c.Managed, Terms: c.Terms, Reminds: c.MailOn()}
+	out := entity.Billing{OrganizationID: who.OrganizationID, Subscription: mapper.SubscriptionToEntity(row), AddsTax: c.Managed, Terms: c.Terms, Reminds: c.MailOn(), PromotionCodes: c.PromotionCodes}
 	out.Changing = out.ChangingUntil.After(c.Now())
 	if out.TrialUsed, err = c.hadTrial(ctx, who, out.Subscription); err != nil {
 		return entity.Billing{}, err
@@ -333,11 +333,12 @@ func (c *controller) Checkout(ctx context.Context, who entity.Buyer, o entity.Or
 	if err := c.Repository.CreateConsent(ctx, mapper.ConsentToModel(agreed, c.Now())); err != nil {
 		return "", err
 	}
+	line := audit.SuccessFromContext(ctx, AuditCheckout).Int64("organization_id", who.OrganizationID).Int16("plan", p.ID).Int64("seats", o.Seats).Int("trial_days", trial)
 	if c.PromotionCodes {
 		c.Count(ctx, addon.Count{Action: ActionPromotionCheckout, UserID: who.UserID, Actor: "human"})
+		line = line.Bool("promotion_codes", true)
 	}
-	audit.SuccessFromContext(ctx, AuditCheckout).Int64("organization_id", who.OrganizationID).Int16("plan", p.ID).Int64("seats", o.Seats).Int("trial_days", trial).Bool("promotion_codes", c.PromotionCodes).
-		Msg("a checkout was opened")
+	line.Msg("a checkout was opened")
 	return page.URL, nil
 }
 

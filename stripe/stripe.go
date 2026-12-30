@@ -80,7 +80,8 @@ type config struct {
 	AllowLiveKey bool `yaml:"allowLiveKey"`
 	// ManagedPayments has Stripe be the seller, which takes care of the taxes.
 	ManagedPayments bool `yaml:"managedPayments"`
-	PromotionCodes  bool `yaml:"promotionCodes"`
+	// PromotionCodes has Stripe's page take the codes that were made there.
+	PromotionCodes bool `yaml:"promotionCodes"`
 	// TermsVersion is which of the terms at app.termsUrl whoever subscribes
 	// accepts, such as their date; empty for none.
 	TermsVersion string `yaml:"termsVersion"`

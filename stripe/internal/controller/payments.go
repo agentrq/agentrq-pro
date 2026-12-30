@@ -178,6 +178,10 @@ func (c *controller) tellOfPayment(ctx context.Context, n notice, was entity.Sub
 		}
 		prices := mapper.PricesToEntity(rows)
 		l.Amount, l.Period = mapper.AmountToEntity(amount), prices[price].Period
+		l.Discounted, l.Price, l.Seats, l.Extra = b.Discounted, prices[price], s.Seats, s.ExtraAgents
+		if l.Changes {
+			l.Seats, l.Extra = s.Next.Seats, s.Next.ExtraAgents
+		}
 		if n.kind == entity.NoticeRenews && l.Period != entity.PeriodYear && prices[s.PriceID].Period != entity.PeriodYear {
 			return nil // a change to the year was planned, and is not any more
 		}
@@ -213,18 +217,8 @@ func (c *controller) tellOfPayment(ctx context.Context, n notice, was entity.Sub
 			return c.stillOpen(ctx, claim)
 		}
 		l.Consent, l.PaysAt = mapper.ConsentToEntity(row), s.PaidUntil
+		// One for a single payment may have left the subscription already.
 		l.Discounted = page.Discounted || b.Discounted
-		// Stripe's recurring preview excludes one-time discounts and credits.
-		// A refused estimate must never hold up the cancellation rights.
-		if l.Discounted && l.Trial && s.PaysAgain() && !l.Waits && s.EndsAt.IsZero() {
-			estimate, err := c.Service.Recurring(ctx, service.Change{SubscriptionID: s.SubscriptionID})
-			if err == nil {
-				a := mapper.AmountToEntity(estimate)
-				l.Recurring = &a
-			} else {
-				zlog.Warn().Int64("organization_id", s.OrganizationID).Msg("[stripe] no recurring estimate for a discounted trial")
-			}
-		}
 		if !s.PaysAgain() {
 			l.EndsOn = s.EndsAt
 		}

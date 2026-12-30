@@ -105,6 +105,8 @@ type Billing struct {
 	AgentAmount  int64 `json:"agentAmount"`
 	// AddsTax is whether tax may come on top of what is bought now.
 	AddsTax bool `json:"addsTax"`
+	// PromotionCodes is whether Stripe's page takes a code, missing if not.
+	PromotionCodes bool `json:"promotionCodes,omitempty"`
 	// Terms is missing where there are none to accept, and Refunds is to be
 	// said with them, of getting money back.
 	Terms   *Terms `json:"terms,omitempty"`
@@ -191,6 +193,9 @@ type Quote struct {
 	// AgentAmount is what an extra agent costs from then on, 0 for none sold.
 	AgentAmount int64 `json:"agentAmount"`
 	Revision    int64 `json:"revision"`
+	// Discounted is that there is a discount on the subscription, which can end:
+	// Recurring is then an estimate. Missing for none.
+	Discounted bool `json:"discounted,omitempty"`
 }
 
 // Changed is a change that was made, or that waits for a payment on Stripe's
@@ -201,10 +206,12 @@ type Changed struct {
 
 // Payment is what is paid next, in cents of a US dollar, without the tax, and
 // whether tax comes on top. Currency is what Stripe turns it into, missing for
-// dollars. OnItsWay is whether the one before it has not arrived yet.
+// dollars. OnItsWay is whether the one before it has not arrived yet, and
+// Discounted that there is a discount on the subscription, missing for none.
 type Payment struct {
-	Amount   int64  `json:"amount"`
-	Taxed    bool   `json:"taxed"`
-	Currency string `json:"currency,omitempty"`
-	OnItsWay bool   `json:"onItsWay,omitempty"`
+	Amount     int64  `json:"amount"`
+	Taxed      bool   `json:"taxed"`
+	Currency   string `json:"currency,omitempty"`
+	OnItsWay   bool   `json:"onItsWay,omitempty"`
+	Discounted bool   `json:"discounted,omitempty"`
 }

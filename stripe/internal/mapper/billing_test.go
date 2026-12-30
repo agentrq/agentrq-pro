@@ -90,6 +90,13 @@ func TestChangeAndQuote(t *testing.T) {
 	if got := PaymentToView(entity.Payment{Amount: AmountToEntity(service.Amount{Cents: 8, Taxed: true}), Currency: "GBP"}); got != (view.Payment{Amount: 8, Taxed: true, Currency: "GBP"}) {
 		t.Errorf("a payment as %+v", got)
 	}
+	// Each is missing without a discount or a code, as above.
+	if got := PaymentToView(entity.Payment{Discounted: true}); !got.Discounted {
+		t.Errorf("a discount as %+v", got)
+	}
+	if !QuoteToView(entity.Quote{Discounted: true}).Discounted || !BillingToView(entity.Billing{PromotionCodes: true}).PromotionCodes {
+		t.Error("a discount, or that a code can be entered, is not shown")
+	}
 	ch, was, ok := ChangeRequestToEntity([]byte(`{"planId":2,"period":"year","seats":3,"extraAgents":4,"quote":` + shown + `}`))
 	q.People, q.Invited = 0, 0 // which are shown, and nothing to agree to
 	if !ok || ch != (entity.Change{PlanID: 2, Period: entity.PeriodYear, Seats: 3, ExtraAgents: 4}) || was != q {

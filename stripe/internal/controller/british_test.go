@@ -14,7 +14,6 @@ import (
 
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
-	"github.com/agentrq/agentrq-pro/stripe/internal/service"
 	"github.com/agentrq/agentrq-pro/stripe/internal/stripetest"
 )
 
@@ -952,7 +951,10 @@ func TestToldWhatTheyAgreedTo(t *testing.T) {
 		"discount paid": {entity.PeriodMonth, func(s *stripetest.Subscription) {
 			s.Discount = "di_active"
 			s.Status, s.Trial, s.Paid = "active", false, []stripetest.Invoice{{Total: 555, At: now.Unix(), PaidAt: now.Unix()}}
-		}, atOnce, now, []string{"Stripe applied a discount", "You paid $5.55", "$21.75, tax included"}, "every month, until"},
+		}, atOnce, now, []string{
+			"- Pro with 1 seat, for $20.00 a month each\n", "- $20.00 + tax where it applies every month before any discount, until you cancel\n- a discount was given on these prices. It can be for one payment, for some time or for all of them. Once it ends, you pay the prices above\n",
+			"You paid $5.55", "$21.75, tax included",
+		}, "estimate"},
 		"in a trial": {entity.PeriodMonth, func(*stripetest.Subscription) {}, nil, now, []string{
 			"began on " + whole(now), "- Pro with 1 seat, for $20.00 a month each\n- no additional agent connections; one that you add costs $1.00 a month\n", "- nothing to pay for the first 14 days, and nothing at all if you cancel before they are over\n",
 			"- then $20.00 + tax where it applies every month, until you cancel\n", "- New price: You are told 30 days before it changes.\n- Reminders: By email 3 days before the first payment. In the United Kingdom also about every six months, 7 days before a payment.\n",
@@ -1071,19 +1073,25 @@ func TestToldWhatTheyAgreedTo(t *testing.T) {
 	}
 }
 
-type noEstimate struct{ service.Service }
-
-func (noEstimate) Recurring(context.Context, service.Change) (service.Amount, error) {
-	return service.Amount{}, service.ErrRefused
-}
-
-func TestDiscountWithoutEstimate(t *testing.T) {
-	w := subscribed(t, entity.PeriodYear)
-	w.hold(t, func(s *stripetest.Subscription) { s.Discount = "di_active" })
-	w.begins(t, 14)
-	w.Service = noEstimate{w.Service}
-	w.reminded(t, now)
-	if len(w.bodies) != 1 || !strings.Contains(w.bodies[0], "Stripe applied a discount") || strings.Contains(w.bodies[0], "Stripe estimates") || strings.Contains(w.bodies[0], "then $200.00") {
-		t.Fatalf("%q", w.bodies)
+// With a discount the amount to pay is Stripe's alone, and what is paid without
+// one stays in the proof. While Stripe does not say it, nothing is sent: it goes
+// whole an hour later.
+func TestABeginningWithADiscountWaitsForStripe(t *testing.T) {
+	for period, says := range map[entity.Period]string{
+		entity.PeriodMonth: "- then $20.00 every month before any discount, until you cancel\n- a discount was given on these prices.",
+		entity.PeriodYear:  "- then $200.00 every year before any discount, until you cancel; that is about $16.67 a month\n- a discount was given on these prices.",
+	} {
+		w := subscribed(t, period)
+		w.hold(t, func(s *stripetest.Subscription) { s.Discount = "di_checkout" })
+		w.begins(t, 14)
+		w.db.Exec("UPDATE addon_stripe_consents SET adds_tax = ?", false)
+		w.stripe.Break("/v1/invoices/create_preview", http.StatusInternalServerError, false)
+		if got := w.reminded(t, now); got != nil {
+			t.Fatalf("Stripe did not say what is paid: %q", w.bodies)
+		}
+		w.reminded(t, now.Add(2*time.Hour))
+		if len(w.bodies) != 1 || !strings.Contains(w.bodies[0], says) || !strings.Contains(w.bodies[0], "The next payment is on "+date(now.AddDate(0, 0, 14))+": $0.00.") || strings.Contains(w.bodies[0], "estimate") {
+			t.Fatalf("%q", w.bodies)
+		}
 	}
 }

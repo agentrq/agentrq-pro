@@ -7,7 +7,9 @@ package service
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"testing"
 	"time"
@@ -359,6 +361,31 @@ func TestPromotionCodes(t *testing.T) {
 		order, err := s.CheckoutOf(ctx, "sub_of_"+page.ID)
 		if err != nil || !order.Discounted {
 			t.Fatalf("%+v %v", order, err)
+		}
+	}
+}
+
+// Without codes the request is the one that was sent before there were any, to
+// the byte.
+func TestTheRequestWithoutCodes(t *testing.T) {
+	const before = "cancel_url=https%3A%2F%2Fapp.example%2Fback&customer=cus_1&expires_at=1800000000&line_items[0][price]=price_1&line_items[0][quantity]=3&managed_payments[enabled]=true&mode=subscription&payment_method_collection=always&subscription_data[trial_period_days]=14&success_url=https%3A%2F%2Fapp.example%2Fdone"
+	var sent string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		sent = string(body)
+		_, _ = io.WriteString(w, `{"object":"checkout.session","id":"cs_1","url":"https://checkout.example/cs_1"}`)
+	}))
+	defer server.Close()
+	s, err := New(Params{Account: "acct_1", Key: "sk_test_1", URL: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for codes, want := range map[bool]string{false: before, true: "allow_promotion_codes=true&" + before} {
+		if _, err := s.CreateCheckout(context.Background(), Checkout{
+			CustomerID: "cus_1", Items: []Item{{PriceID: "price_1", Quantity: 3}}, TrialDays: 14, Managed: true, PromotionCodes: codes,
+			DoneURL: "https://app.example/done", BackURL: "https://app.example/back", ExpiresAt: expires,
+		}); err != nil || sent != want {
+			t.Errorf("codes %v: %v, sent\n%s", codes, err, sent)
 		}
 	}
 }

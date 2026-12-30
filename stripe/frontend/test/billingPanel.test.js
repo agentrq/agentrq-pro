@@ -490,10 +490,28 @@ describe('the Billing tab', () => {
     expect(text('billing-offer')[0]).toContain('$20')
   })
 
+  it('says nothing of discounts where there is none, nor a code to enter', async () => {
+    await open(none)
+    expect([one('billing-pays') !== undefined, page.textContent.includes('discount'), page.textContent.includes('code')]).toEqual([true, false, false])
+    app.unmount()
+    await open({ ...active, promotionCodes: true })
+    expect([text('billing-line')[0], page.textContent.includes('discount')]).toEqual(['Next payment$25.00 + tax on January 27, 2027', false])
+  })
+  it('says where a code is entered, and that the amounts are without it', async () => {
+    await open({ ...none, promotionCodes: true })
+    expect(text('billing-before-discounts')).toEqual(['All amounts below are before discounts. You can enter a promotion code on Stripe’s page, which shows what you pay with it.'])
+    expect(one('billing-discounted')).toBeUndefined()
+  })
+  it('says that a discount ends, also once no code can be entered any more', async () => {
+    server['GET /payment'] = { amount: 0, taxed: false, discounted: true }
+    await open(active)
+    expect(text('billing-line')[0]).toBe('Next payment$0.00 on January 27, 2027')
+    expect(text('billing-discounted')).toEqual(['There is a discount on your subscription, and the payment shown has it taken off. Once it ends, you pay the prices shown here.'])
+    expect(text('billing-before-discounts')).toEqual(['All amounts below are before discounts.'])
+  })
+
   it('shows what is paid, and leads to the page of Stripe', async () => {
     await open(active)
-    expect(page.textContent).toContain('Seat and agent prices are before discounts.')
-    expect(page.textContent).toContain('All amounts below are before discounts.')
     expect(text('billing-line')).toEqual(['Next payment$25.00 + tax on January 27, 2027', 'Seats1 of 1 seat taken1 seat for $20 a month + tax', 'Active agent connectionsUp to 1510 included, 5 additional agent connections for $5 a month + tax'])
     expect(text('billing-details')).toEqual(["Payment details and invoices are on Stripe's page."])
     expect(text('billing-portal')).toEqual(['Manage subscription'])
