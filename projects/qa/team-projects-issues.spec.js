@@ -29,7 +29,9 @@ const theme = (page, dark) => page.evaluate((d) => {
 // Light and dark, and the page left as it was.
 async function shots(page, name) {
   // The toasts the walk raised would cover the page.
-  for (const b of await page.getByRole('button', { name: 'Dismiss' }).all()) await b.click().catch(() => {})
+  // One closed makes the next the first, and one may go by itself.
+  const dismiss = page.getByRole('button', { name: 'Dismiss' })
+  for (let n = await dismiss.count(); n > 0; n--) await dismiss.first().click({ timeout: 1000 }).catch(() => {})
   await page.waitForTimeout(500)
   await page.screenshot({ path: test.info().outputPath(`${name}-light.png`), animations: 'disabled' })
   await theme(page, true)
@@ -39,7 +41,9 @@ async function shots(page, name) {
 }
 // One section, light and dark.
 async function sectionShots(page, loc, name) {
-  for (const b of await page.getByRole('button', { name: 'Dismiss' }).all()) await b.click().catch(() => {})
+  // One closed makes the next the first, and one may go by itself.
+  const dismiss = page.getByRole('button', { name: 'Dismiss' })
+  for (let n = await dismiss.count(); n > 0; n--) await dismiss.first().click({ timeout: 1000 }).catch(() => {})
   await page.mouse.move(0, 0)
   await page.waitForTimeout(500)
   await loc.screenshot({ path: test.info().outputPath(`${name}-light.png`), animations: 'disabled' })
