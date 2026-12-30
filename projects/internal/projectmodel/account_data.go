@@ -41,8 +41,10 @@ type AccountRows struct {
 	IssueLinks []IssueLink
 	Blockers   []IssueBlocker
 	Activities []IssueActivity
-	// Own are the account's own workspaces, as an export reads them.
-	Own []int64
+	// Own are the account's own workspaces, and OwnTasks those of its tasks
+	// that the history and the links name, as an export reads them.
+	Own      []int64
+	OwnTasks []int64
 	// Tasks are read by an export, IssueTasks stored by an import.
 	Tasks      []AccountIssueTask
 	IssueTasks []IssueTask
@@ -67,6 +69,11 @@ type TeamPlace struct{ TeamID, ID int64 }
 // AccountState is what the teams an import adds to have, and the account has
 // for them. Never stored.
 type AccountState struct {
+	// Teams are the names of those that are there: a new one is not, until
+	// Teams' part of the import is written. Peopled are those with somebody
+	// else in them, or invited, who sees what comes in.
+	Teams   map[int64]string
+	Peopled map[int64]bool
 	// Keys and Rows, by the id in the file, are of a team.
 	Keys map[int64]TeamKey
 	Rows map[TeamPlace]int64
@@ -74,14 +81,15 @@ type AccountState struct {
 	Projects []Project
 	Issues   []Issue
 	Links    []ProjectLink
-	// Workspaces work on projects, whoever's they are. Milestones are how
-	// many a project has.
+	// Workspaces work on projects, whoever's they are.
 	Workspaces []ProjectWorkspace
-	Milestones map[int64]int
+	Milestones []ProjectMilestone
 	People     []ImportedPerson
 	// Parents are the account's own workspaces, each with its parent, or
-	// itself when it is no fork. Docs are its Pano docs that have not expired.
+	// itself when it is no fork, and Names their names. Docs are its Pano docs
+	// that have not expired.
 	Parents map[int64]int64
+	Names   map[int64]string
 	Docs    map[int64]bool
 	// Worked are its tasks that work on an issue already.
 	Worked map[int64]bool

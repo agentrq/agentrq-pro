@@ -153,7 +153,7 @@ here as well.
 - **A section holds the projects of the account's teams, whole**: any member
   reads them all. Others in it are a list of names, and never an account's id.
   Of what is theirs, a workspace on a project or a task on an issue, there is
-  only how many.
+  only how many; a line of history or a link that names their task names none.
 - **What somebody else did stays theirs, by name** (`ImportedPerson`): the row
   names them by an id no account has, where it names an account otherwise.
   `WithImported` puts their names in, wherever `people.Users` does. The name is
@@ -161,7 +161,14 @@ here as well.
   others become nobody, and the check says how many.
 - **What the file names is looked for among the account's own**: a task, a doc
   or a workspace of somebody else is left out. A doc or a workspace also has to
-  be shared with the team by then, which only Write can see.
+  be shared with the team by then, which only Write can see: Teams' part may
+  share it. So Check counts it, and says so where the team is here without it.
+- **What others see at once is a count of its own**, with the names it has here,
+  for a team somebody else is in or invited to (`count`). A sentence would not
+  do: AgentRQ shows only so many, and an edited file could fill them.
+- **An issue follows the tasks that came along, as they are here** (`follow`):
+  an open one comes in blocked. The file's status stands where it was set by
+  hand, or where only finished tasks are left of an issue that is not done.
 - **An issue keeps its number where it is free** in the team, else it has the
   next one, and the check names it. A team here keeps the issue key it has.
 - **`addon_projects_imported_rows` says what a project, a milestone or an issue

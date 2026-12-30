@@ -1216,8 +1216,8 @@ func (s *capStore) GetProjectRow(context.Context, int64) (projectrepo.ProjectRow
 	return projectrepo.ProjectRow{}, s.step("read")
 }
 
-// A project's change is one transaction: the team held only when it reopens
-// or names a lead, the cap counted only for one that reopens, a place taken
+// A project's change is one transaction: the team held first, and only when it
+// leaves the archive, may reopen or names a lead, the cap counted only for one that reopens, a place taken
 // only for one leaving the archive.
 func TestAProjectChangeIsDecidedUnderTheTeamsLock(t *testing.T) {
 	ongoing, done, archived := projectmodel.ProjectStatusOngoing, projectmodel.ProjectStatusCompleted, projectmodel.ProjectStatusArchived
@@ -1237,14 +1237,14 @@ func TestAProjectChangeIsDecidedUnderTheTeamsLock(t *testing.T) {
 		"reopened":         {set: map[string]any{"status": ongoing}, cur: done, cap: 3, has: 2, calls: "team member project count write read"},
 		"reopened, full":   {set: map[string]any{"status": ongoing}, cur: done, cap: 3, has: 3, calls: "team member project count", full: true},
 		"reopened, no cap": {set: map[string]any{"status": ongoing}, cur: done, has: 9, calls: "team member project write read"},
-		"unarchived":       {set: map[string]any{"status": done}, cur: archived, calls: "member project write place read"},
+		"unarchived":       {set: map[string]any{"status": done}, cur: archived, calls: "team member project write place read"},
 		"stays archived":   {set: map[string]any{"status": archived}, cur: archived, calls: "member project write read"},
 		"no team":          {set: map[string]any{"status": ongoing}, cur: done, fail: "team", calls: "team"},
 		"not a member":     {set: map[string]any{"name": "x"}, fail: "member", calls: "member"},
 		"no project":       {set: map[string]any{"name": "x"}, fail: "project", calls: "member project"},
 		"a failing count":  {set: map[string]any{"status": ongoing}, cur: done, cap: 3, fail: "count", calls: "team member project count"},
 		"a failing write":  {set: map[string]any{"name": "x"}, fail: "write", calls: "member project write"},
-		"no place":         {set: map[string]any{"status": done}, cur: archived, fail: "place", calls: "member project write place"},
+		"no place":         {set: map[string]any{"status": done}, cur: archived, fail: "place", calls: "team member project write place"},
 	} {
 		tx := &capStore{has: c.has, cur: c.cur, fail: c.fail}
 		r := NewMockRepository(gomock.NewController(t))

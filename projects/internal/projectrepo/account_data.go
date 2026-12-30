@@ -6,6 +6,7 @@ package projectrepo
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"gorm.io/gorm"
@@ -15,6 +16,7 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq-pro/teams"
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -73,6 +75,15 @@ func (r *AccountStore) AccountRows(ctx context.Context, accountID int64) (projec
 				Where("addon_projects_issue_tasks.issue_id IN (?)", db.Model(&projectmodel.Issue{}).Select("id").Where("team_id IN ?", in)).
 				Order("addon_projects_issue_tasks.created_at, addon_projects_issue_tasks.task_id").Scan(&out.Tasks).Error
 		},
+		func() error {
+			db := r.conn(ctx)
+			lines := func(column string) *gorm.DB {
+				return db.Model(&projectmodel.IssueActivity{}).Select(column).Where("team_id IN ? AND action IN ?", in, []projectmodel.IssueAction{projectmodel.IssueActionTaskLinked, projectmodel.IssueActionTaskUnlinked})
+			}
+			from := db.Model(&projectmodel.IssueLink{}).Select("from_task_id").Where("team_id IN ?", in)
+			return db.Model(&coremodel.Task{}).Where("user_id = ? AND (id IN (?) OR id IN (?) OR id IN (?))", accountID, lines("from_value"), lines("to_value"), from).
+				Order("id").Pluck("id", &out.OwnTasks).Error
+		},
 	)
 	return out, err
 }
@@ -108,29 +119,34 @@ func (r *AccountStore) LockImportTeams(ctx context.Context, teamIDs []int64) err
 // account has for them at now.
 func (r *AccountStore) AccountState(ctx context.Context, accountID int64, teamIDs []int64, now time.Time) (projectmodel.AccountState, error) {
 	out := projectmodel.AccountState{
-		Keys: map[int64]projectmodel.TeamKey{}, Rows: map[projectmodel.TeamPlace]int64{}, Milestones: map[int64]int{}, Parents: map[int64]int64{},
+		Keys: map[int64]projectmodel.TeamKey{}, Rows: map[projectmodel.TeamPlace]int64{}, Parents: map[int64]int64{},
+		Teams: map[int64]string{}, Peopled: map[int64]bool{}, Names: map[int64]string{},
 		Docs: map[int64]bool{}, Worked: map[int64]bool{}, SharedWorkspaces: map[projectmodel.TeamPlace]bool{}, SharedDocs: map[projectmodel.TeamPlace]bool{},
 	}
 	in := func() *gorm.DB { return r.conn(ctx).Where("team_id IN ?", teamIDs) }
 	var keys []projectmodel.TeamKey
 	var rows []projectmodel.ImportedRow
-	var milestones []projectmodel.ProjectMilestone
 	var workspaces []coremodel.Workspace
 	var docs, worked []int64
+	var here, peopled []teammodel.Team
 	var places, shown []projectmodel.TeamPlace
 	err := steps(
+		func() error { return teams.Teams(r.conn(ctx)).Where("id IN ?", teamIDs).Scan(&here).Error },
 		func() error { return in().Find(&keys).Error },
 		func() error { return in().Find(&rows).Error },
 		func() error { return in().Select("id, team_id, status").Find(&out.Projects).Error },
+		func() error {
+			return teams.TeamsWithOthers(r.conn(ctx), accountID, now).Where("id IN ?", teamIDs).Scan(&peopled).Error
+		},
 		func() error {
 			return in().Select("id, team_id, number, project_id, parent_id").Find(&out.Issues).Error
 		},
 		func() error { return in().Select("project_id, key_hash").Find(&out.Links).Error },
 		func() error { return in().Select("project_id, workspace_id").Find(&out.Workspaces).Error },
-		func() error { return in().Select("id, project_id").Find(&milestones).Error },
+		func() error { return in().Select("id, project_id").Find(&out.Milestones).Error },
 		func() error { return in().Order("id").Find(&out.People).Error },
 		func() error {
-			return r.conn(ctx).Select("id, fork_of_id").Where("user_id = ?", accountID).Find(&workspaces).Error
+			return r.conn(ctx).Select("id, name, fork_of_id").Where("user_id = ?", accountID).Find(&workspaces).Error
 		},
 		func() error {
 			return r.conn(ctx).Model(&coremodel.PanoDoc{}).Where("user_id = ? AND expires_at > ?", accountID, now).Pluck("id", &docs).Error
@@ -153,10 +169,14 @@ func (r *AccountStore) AccountState(ctx context.Context, accountID int64, teamID
 	for _, row := range rows {
 		out.Rows[projectmodel.TeamPlace{TeamID: row.TeamID, ID: row.FileID}] = row.RowID
 	}
-	for _, m := range milestones {
-		out.Milestones[m.ProjectID]++
+	for _, t := range here {
+		out.Teams[t.ID] = t.Name
+	}
+	for _, t := range peopled {
+		out.Peopled[t.ID] = true
 	}
 	for _, w := range workspaces {
+		out.Names[w.ID] = w.Name
 		out.Parents[w.ID] = w.ID
 		if w.ForkOfID != 0 {
 			out.Parents[w.ID] = w.ForkOfID
@@ -181,19 +201,20 @@ func (r *AccountStore) AccountState(ctx context.Context, accountID int64, teamID
 // values in one.
 const taskBatch = 10_000
 
-// TaskWorkspaces is the workspace each of the account's own tasks among ids is
-// in; one that is not the account's is left out.
-func (r *AccountStore) TaskWorkspaces(ctx context.Context, accountID int64, ids []int64) (map[int64]int64, error) {
-	out := make(map[int64]int64, len(ids))
+// OwnTasks are the account's own tasks among ids; one that is not the
+// account's is left out.
+func (r *AccountStore) OwnTasks(ctx context.Context, accountID int64, ids []int64) (map[int64]projectmodel.TaskOnIssue, error) {
+	out := make(map[int64]projectmodel.TaskOnIssue, len(ids))
 	for len(ids) > 0 {
 		some := ids[:min(len(ids), taskBatch)]
 		ids = ids[len(some):]
-		var rows []coremodel.Task
-		if err := r.conn(ctx).Select("id, workspace_id").Where("user_id = ? AND id IN ?", accountID, some).Find(&rows).Error; err != nil {
+		var rows []projectmodel.TaskOnIssue
+		if err := r.conn(ctx).Model(&coremodel.Task{}).Select("id, user_id, workspace_id, "+taskStatus+" AS status, updated_at").
+			Where("user_id = ? AND id IN ?", accountID, some).Scan(&rows).Error; err != nil {
 			return nil, err
 		}
 		for _, t := range rows {
-			out[t.ID] = t.WorkspaceID
+			out[t.ID] = t
 		}
 	}
 	return out, nil
@@ -254,7 +275,8 @@ func (r *AccountStore) AddAccountRows(ctx context.Context, accountID int64, team
 			return db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "team_id"}}, DoUpdates: clause.AssignmentColumns([]string{"issue_key", "last_number"})}).Create(&rows.Keys).Error
 		},
 		func() error {
-			if len(rows.Projects) == 0 {
+			// An archived one takes no place, and is no reason to ask.
+			if !slices.ContainsFunc(rows.Projects, func(p projectmodel.Project) bool { return p.Status != projectmodel.ProjectStatusArchived }) {
 				return nil
 			}
 			_, no, err := r.places(ctx, accountID, teamIDs, 0)

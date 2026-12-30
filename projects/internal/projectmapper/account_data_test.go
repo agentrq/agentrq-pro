@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mustafaturan/monoflake"
+
 	"github.com/agentrq/agentrq/backend/addon"
 
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
@@ -46,12 +48,12 @@ func TestAccountDataSurvivesTheFile(t *testing.T) {
 			{ID: two, TeamID: team, Number: 2, ProjectID: pr, MilestoneID: beta, ParentID: one, Title: "Build", Description: "d", Status: projectmodel.IssueStatusBacklog, HeldOverStatus: projectmodel.IssueStatusOngoing,
 				DueDate: &day, SortOrder: 3, CreatorUserID: me, AssigneeUserID: me, CreatedAt: at, UpdatedAt: at},
 		},
-		IssueLinks: []projectmodel.IssueLink{{ID: 3, IssueID: two, Kind: projectmodel.LinkKindExternal, URL: "https://a.example", Title: "a", Source: projectmodel.IssueLinkSourceAuto, FromTaskID: task, AddedByUserID: bob, RemovedAt: &at, CreatedAt: at}, {ID: 4, IssueID: 404}},
+		IssueLinks: []projectmodel.IssueLink{{ID: 3, IssueID: two, Kind: projectmodel.LinkKindExternal, URL: "https://a.example", Title: "a", Source: projectmodel.IssueLinkSourceAuto, FromTaskID: task, AddedByUserID: bob, RemovedAt: &at, CreatedAt: at}, {ID: 4, IssueID: 404}, {ID: 5, IssueID: two, URL: "https://b.example", FromTaskID: bobsTask, CreatedAt: at}},
 		Blockers:   []projectmodel.IssueBlocker{{IssueID: two, BlockerID: one, CreatedByUserID: bob, CreatedAt: at}, {IssueID: 404, BlockerID: one}},
 		Activities: []projectmodel.IssueActivity{
 			act(two, projectmodel.IssueActionCreated, 0, 0), act(two, projectmodel.IssueActionStatusChanged, int64(projectmodel.IssueStatusBacklog), int64(projectmodel.IssueStatusCompleted)),
 			act(two, projectmodel.IssueActionPriorityChanged, int64(projectmodel.IssuePriorityNone), int64(projectmodel.IssuePriorityHigh)), act(two, projectmodel.IssueActionAssigneeChanged, bob, me),
-			act(two, projectmodel.IssueActionAssigneeChanged, 0, gone), act(two, projectmodel.IssueActionTaskLinked, 0, task), act(404, projectmodel.IssueActionCreated, 0, 0),
+			act(two, projectmodel.IssueActionAssigneeChanged, 0, gone), act(two, projectmodel.IssueActionTaskLinked, 0, task), act(two, projectmodel.IssueActionTaskUnlinked, bobsTask, 0), act(404, projectmodel.IssueActionCreated, 0, 0),
 		},
 		Tasks: []projectmodel.AccountIssueTask{{TaskID: task, IssueID: two, UserID: me, WorkspaceID: site, Status: "ongoing", CreatedAt: at}, {TaskID: bobsTask, IssueID: one, UserID: bob, WorkspaceID: shop, Status: "completed"},
 			{TaskID: 5, IssueID: one, UserID: bob, Status: "ongoing"}, {TaskID: 6, IssueID: 404, UserID: me}},
@@ -59,7 +61,7 @@ func TestAccountDataSurvivesTheFile(t *testing.T) {
 	if ids := AccountPeople(rows); !slices.Contains(ids, gone) || !slices.Contains(ids, bob) || slices.Contains(ids, task) || slices.Contains(ids, int64(projectmodel.IssueStatusCompleted)) {
 		t.Errorf("the people are %v", ids)
 	}
-	d := FromAccountRowsModelToEntity(rows, AccountNames{Account: me, Names: map[int64]string{bob: "Bob"}, Workspaces: map[int64]bool{site: true}, OwnPage: func(u string) bool { return u == "own" }})
+	d := FromAccountRowsModelToEntity(rows, AccountNames{Account: me, Names: map[int64]string{bob: "Bob"}, Workspaces: map[int64]bool{site: true}, Tasks: map[int64]bool{task: true}, OwnPage: func(u string) bool { return u == "own" }})
 	by := func(p projectentity.PersonRef) projectentity.AccountMade {
 		return projectentity.AccountMade{By: p, At: at}
 	}
@@ -79,10 +81,10 @@ func TestAccountDataSurvivesTheFile(t *testing.T) {
 				{ID: one, Number: 1, Title: "Draw", Status: "completed", Priority: "none", StartedAt: &at, CompletedAt: &at, Assignee: 1, Worker: 1, Made: by(1), UpdatedAt: at, DoneTasks: 2},
 				{ID: two, Number: 2, MilestoneID: beta, ParentID: one, Title: "Build", Description: "d", Status: "backlog", HeldOver: "ongoing", Priority: "none", SortOrder: 3, DueDate: "2027-01-02", Assignee: projectentity.RefAccount, Made: by(projectentity.RefAccount), UpdatedAt: at,
 					Tasks:     []projectentity.AccountIssueTask{{ID: task, WorkspaceID: site, CreatedAt: at}},
-					Links:     []projectentity.AccountLink{{ID: 3, URL: "https://a.example", Title: "a", Auto: true, FromTaskID: task, Made: by(1), RemovedAt: &at}},
+					Links:     []projectentity.AccountLink{{ID: 3, URL: "https://a.example", Title: "a", Auto: true, FromTaskID: task, Made: by(1), RemovedAt: &at}, {ID: 5, URL: "https://b.example", Made: by(projectentity.RefNobody)}},
 					BlockedBy: []projectentity.AccountBlocker{{IssueID: one, Made: by(1)}},
 					History: []projectentity.AccountActivity{line(projectentity.IssueActionCreated, 0, 0), line(projectentity.IssueActionStatusChanged, int64(projectentity.IssueStatusBacklog), int64(projectentity.IssueStatusCompleted)),
-						line(projectentity.IssueActionPriorityChanged, int64(projectentity.IssuePriorityNone), int64(projectentity.IssuePriorityHigh)), line(projectentity.IssueActionAssigneeChanged, 1, -1), line(projectentity.IssueActionAssigneeChanged, 0, 0), line(projectentity.IssueActionTaskLinked, 0, task)}},
+						line(projectentity.IssueActionPriorityChanged, int64(projectentity.IssuePriorityNone), int64(projectentity.IssuePriorityHigh)), line(projectentity.IssueActionAssigneeChanged, 1, -1), line(projectentity.IssueActionAssigneeChanged, 0, 0), line(projectentity.IssueActionTaskLinked, 0, task), line(projectentity.IssueActionTaskUnlinked, 0, 0)}},
 			},
 		}}}},
 	}
@@ -92,6 +94,9 @@ func TestAccountDataSurvivesTheFile(t *testing.T) {
 	section := FromAccountDataEntityToSection(d)
 	in := addon.AccountDataImport{AccountID: 5, PersonID: 6, Data: section, Cutoff: at, Workspaces: map[int64]int64{site: 7}, HasTask: func(id int64) bool { return id == task },
 		NewID: func(name string, id int64) (int64, bool) { return id + 1, name == "teams" }}
+	if strings.Contains(string(section), monoflake.ID(bobsTask).String()) {
+		t.Errorf("the file has the id of Bob's task: %s", section)
+	}
 	got, err := FromSectionToAccountDataImportEntity(in)
 	if err != nil || !reflect.DeepEqual(got.Data, want) || got.AccountID != 5 || !got.Cutoff.Equal(at) || got.Workspaces[site] != 7 || !got.HasTask(task) {
 		t.Errorf("read back %+v, %v", got, err)

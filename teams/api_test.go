@@ -111,8 +111,10 @@ func TestAPI(t *testing.T) {
 		q    *gorm.DB
 		want []string
 	}{
-		"Members": {Members(db), []string{"team_id=1 user_id=10"}},
-		"Teams":   {Teams(db), []string{"id=1 name=core"}},
+		"Members":                               {Members(db), []string{"team_id=1 user_id=10"}},
+		"Teams":                                 {Teams(db), []string{"id=1 name=core"}},
+		"TeamsWithOthers, of the one in it":     {TeamsWithOthers(db, 10, apiT0), nil},
+		"TeamsWithOthers, of one who is not in": {TeamsWithOthers(db, 11, apiT0), []string{"id=1 name=core"}},
 		"WorkspaceShares": {WorkspaceShares(db),
 			[]string{"team_id=1 workspace_id=100 user_id=10 hide_tasks=1 team_workspace_id=3"}},
 		"TeamWorkspaces": {TeamWorkspaces(db), []string{"id=3 team_id=1 name=Shared name_key=shared"}},

@@ -329,12 +329,13 @@ func FromIssueActionEntityToModel(a projectentity.IssueAction) projectmodel.Issu
 }
 
 // AccountNames are who an export names: Account by RefAccount, and the others
-// by Names. Workspaces are the account's own, and OwnPage is whether a URL is
-// of this server.
+// by Names. Workspaces and Tasks are the account's own, and OwnPage is whether
+// a URL is of this server.
 type AccountNames struct {
 	Account    int64
 	Names      map[int64]string
 	Workspaces map[int64]bool
+	Tasks      map[int64]bool
 	OwnPage    func(url string) bool
 
 	refs   map[string]projectentity.PersonRef
@@ -364,6 +365,14 @@ func (n *AccountNames) made(by, workspace int64, at time.Time) projectentity.Acc
 		workspace = 0
 	}
 	return projectentity.AccountMade{By: n.ref(by), WorkspaceID: workspace, At: at}
+}
+
+// task is the id of a task of the account's own, 0 for another's.
+func (n *AccountNames) task(id int64) int64 {
+	if !n.Tasks[id] {
+		return 0
+	}
+	return id
 }
 
 // linked is the doc id and the URL of a link: a doc's has no URL.
@@ -433,7 +442,7 @@ func FromAccountRowsModelToEntity(rows projectmodel.AccountRows, n AccountNames)
 	}
 	for _, l := range rows.IssueLinks {
 		if i := issues[l.IssueID]; i != nil {
-			e := projectentity.AccountLink{ID: l.ID, Title: l.Title, Auto: l.Source == projectmodel.IssueLinkSourceAuto, FromTaskID: l.FromTaskID,
+			e := projectentity.AccountLink{ID: l.ID, Title: l.Title, Auto: l.Source == projectmodel.IssueLinkSourceAuto, FromTaskID: n.task(l.FromTaskID),
 				Made: n.made(l.AddedByUserID, l.ByWorkspaceID, l.CreatedAt), RemovedAt: l.RemovedAt}
 			e.DocID, e.URL, e.Own = n.linked(l.Kind, l.TargetID, l.URL)
 			i.Links = append(i.Links, e)
@@ -454,6 +463,8 @@ func FromAccountRowsModelToEntity(rows projectmodel.AccountRows, n AccountNames)
 				e.From, e.To = int64(FromIssuePriorityModelToEntity(projectmodel.IssuePriority(a.FromValue))), int64(FromIssuePriorityModelToEntity(projectmodel.IssuePriority(a.ToValue)))
 			case projectmodel.IssueActionAssigneeChanged:
 				e.From, e.To = int64(n.ref(a.FromValue)), int64(n.ref(a.ToValue))
+			case projectmodel.IssueActionTaskLinked, projectmodel.IssueActionTaskUnlinked:
+				e.From, e.To = n.task(a.FromValue), n.task(a.ToValue)
 			}
 			i.History = append(i.History, e)
 		}

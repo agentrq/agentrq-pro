@@ -836,11 +836,11 @@ func issueChanges(tx *gorm.DB, iss projectmodel.Issue, u IssueUpdate, project in
 		if err != nil {
 			return nil, nil, err
 		}
-		if cur, ok := currentIssueTask(ts); byAgent && ok && projectmodel.OpenTaskStatus(cur.Status) {
+		if cur, ok := projectmodel.CurrentTask(ts); byAgent && ok && projectmodel.OpenTaskStatus(cur.Status) {
 			return nil, nil, ErrIssueTaskOpen
 		}
 		// Set to what its tasks say, it follows them again.
-		over := statusOfTasks(iss, ts)
+		over := iss.StatusOfTasks(ts)
 		if over == *u.Status {
 			over = projectmodel.IssueStatusUnknown
 		}

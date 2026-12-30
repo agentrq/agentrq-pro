@@ -51,7 +51,7 @@ type (
 	Repository interface {
 		LockImportTeams(ctx context.Context, teamIDs []int64) error
 		AccountState(ctx context.Context, accountID int64, teamIDs []int64, now time.Time) (projectmodel.AccountState, error)
-		TaskWorkspaces(ctx context.Context, accountID int64, ids []int64) (map[int64]int64, error)
+		OwnTasks(ctx context.Context, accountID int64, ids []int64) (map[int64]projectmodel.TaskOnIssue, error)
 		ProjectsWithoutPlace(ctx context.Context, accountID int64, teamIDs []int64, more int) (short int, why string, err error)
 		AddAccountRows(ctx context.Context, accountID int64, teamIDs []int64, rows projectmodel.AccountRows) error
 	}
@@ -133,11 +133,15 @@ func (c *Controller) Export(ctx context.Context, accountID int64) (projectentity
 	for id, name := range found {
 		names[id] = *name
 	}
-	own := make(map[int64]bool, len(rows.Own))
-	for _, id := range rows.Own {
-		own[id] = true
+	return projectmapper.FromAccountRowsModelToEntity(rows, projectmapper.AccountNames{Account: accountID, Names: names, Workspaces: setOf(rows.Own), Tasks: setOf(rows.OwnTasks), OwnPage: c.ownPage}), nil
+}
+
+func setOf(ids []int64) map[int64]bool {
+	out := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		out[id] = true
 	}
-	return projectmapper.FromAccountRowsModelToEntity(rows, projectmapper.AccountNames{Account: accountID, Names: names, Workspaces: own, OwnPage: c.ownPage}), nil
+	return out
 }
 
 // ownPage is whether u is a task's or an issue's page on this server.

@@ -42,10 +42,11 @@ type (
 		id    int64
 		file  projectentity.AccountProject
 		isNew bool
-		// links are the keys of its links, workspaces those that work on it.
+		// links are the keys of its links, workspaces those that work on it,
+		// and milestones the ids of its own.
 		links      map[int64]bool
 		workspaces map[int64]bool
-		milestones int
+		milestones map[int64]bool
 		issues     int
 		coming     []*issuePlan
 	}
@@ -77,10 +78,10 @@ type (
 		now     time.Time
 		writing bool
 		state   projectmodel.AccountState
-		// taskPlaces are the workspaces the tasks are in, once writing.
-		taskPlaces map[int64]int64
-		teamIDs    []int64
-		teams      []*teamPlan
+		// tasksHere are the account's tasks on the issues, once writing.
+		tasksHere map[int64]projectmodel.TaskOnIssue
+		teamIDs   []int64
+		teams     []*teamPlan
 		// ids are what the file's projects and milestones became, issues its
 		// issues and links its links.
 		ids      map[int64]int64
@@ -92,6 +93,8 @@ type (
 		result   addon.AccountDataResult
 		// What does not come along, to be said once for all projects.
 		led, assigned, tasks, docs, others, capped int
+		// unshared are workspaces and docs a team that is here is not shown yet.
+		unshared int
 	}
 )
 
@@ -128,6 +131,12 @@ func (c *Controller) plan(ctx context.Context, r Repository, in projectentity.Ac
 	}
 	for _, t := range p.teams {
 		p.number(t)
+	}
+	// Before any issue: its history names those of other projects too.
+	for _, t := range p.teams {
+		for _, pr := range t.projects {
+			p.fillMilestones(t, pr)
+		}
 	}
 	var problems accountdata.Problems
 	for _, t := range p.teams {
@@ -169,7 +178,7 @@ func (p *plan) read(ctx context.Context, r Repository) (err error) {
 			}
 		}
 	}
-	p.taskPlaces, err = r.TaskWorkspaces(ctx, p.in.AccountID, tasks)
+	p.tasksHere, err = r.OwnTasks(ctx, p.in.AccountID, tasks)
 	return err
 }
 
@@ -200,6 +209,11 @@ func (p *plan) choose(ctx context.Context, r Repository) error {
 			pr.issues++
 		}
 	}
+	for _, m := range p.state.Milestones {
+		if pr := here[m.ProjectID]; pr != nil {
+			pr.milestones[m.ID] = true
+		}
+	}
 	places := 0 // how many of the coming ones count
 	for _, t := range p.teams {
 		files := slices.Clone(t.file.Projects)
@@ -214,7 +228,7 @@ func (p *plan) choose(ctx context.Context, r Repository) error {
 					p.skip("project %q is left out: an earlier file brought it in, and it was deleted here", f.Name)
 					continue
 				}
-				pr.file, pr.milestones = f, p.state.Milestones[id]
+				pr.file = f
 				t.projects = append(t.projects, pr)
 				p.ids[f.ID] = id
 				continue
@@ -258,7 +272,7 @@ func (p *plan) choose(ctx context.Context, r Repository) error {
 }
 
 func newProjectPlan(id int64) *projectPlan {
-	return &projectPlan{id: id, links: map[int64]bool{}, workspaces: map[int64]bool{}}
+	return &projectPlan{id: id, links: map[int64]bool{}, workspaces: map[int64]bool{}, milestones: map[int64]bool{}}
 }
 
 // leave takes out short of the coming projects that need a place in the
@@ -398,7 +412,42 @@ func (p *plan) room(have, most int) bool {
 	return true
 }
 
-// fill plans a project with all in it: only what is not there yet, for one
+// fillMilestones plans a project's milestones. One an earlier file brought in
+// that was deleted here is none.
+func (p *plan) fillMilestones(t *teamPlan, pr *projectPlan) {
+	for _, m := range pr.file.Milestones {
+		if id, was := p.state.Rows[projectmodel.TeamPlace{TeamID: t.id, ID: m.ID}]; was {
+			if pr.milestones[id] {
+				p.ids[m.ID] = id
+			}
+			continue
+		}
+		if !p.room(len(pr.milestones), p.c.p.Caps.MaxMilestonesPerProject) {
+			continue
+		}
+		id := p.c.p.NextID()
+		p.ids[m.ID], pr.milestones[id] = id, true
+		p.rows.Milestones = append(p.rows.Milestones, projectmodel.ProjectMilestone{ID: id, TeamID: t.id, ProjectID: pr.id, Name: strings.TrimSpace(m.Name), Description: m.Description,
+			TargetDate: projectmapper.FromDayEntityToModel(m.TargetDate), SortOrder: m.SortOrder, Version: 1, CreatedAt: p.at(m.CreatedAt), UpdatedAt: p.at(m.UpdatedAt)})
+		p.came(t, m.ID, id)
+	}
+}
+
+// shown is whether the team is shown something of the account's, among those
+// it is shown now. Only once writing is that so for sure: Teams' part of the
+// import may share it, so the check has it come in, and says so where the
+// team is here and is not shown it.
+func (p *plan) shown(t *teamPlan, among map[projectmodel.TeamPlace]bool, id int64) bool {
+	if among[projectmodel.TeamPlace{TeamID: t.id, ID: id}] {
+		return true
+	}
+	if _, here := p.state.Teams[t.id]; here && !p.writing {
+		p.unshared++
+	}
+	return !p.writing
+}
+
+// fill plans a project with what is in it: only what is not there yet, for one
 // that is here.
 func (p *plan) fill(t *teamPlan, pr *projectPlan) {
 	f, caps := pr.file, p.c.p.Caps
@@ -419,28 +468,13 @@ func (p *plan) fill(t *teamPlan, pr *projectPlan) {
 			p.others++
 		}
 	}
-	for _, m := range f.Milestones {
-		if id, was := p.state.Rows[projectmodel.TeamPlace{TeamID: t.id, ID: m.ID}]; was {
-			p.ids[m.ID] = id
-			continue
-		}
-		if !p.room(pr.milestones, caps.MaxMilestonesPerProject) {
-			continue
-		}
-		pr.milestones++
-		id := p.c.p.NextID()
-		p.ids[m.ID] = id
-		p.rows.Milestones = append(p.rows.Milestones, projectmodel.ProjectMilestone{ID: id, TeamID: t.id, ProjectID: pr.id, Name: strings.TrimSpace(m.Name), Description: m.Description,
-			TargetDate: projectmapper.FromDayEntityToModel(m.TargetDate), SortOrder: m.SortOrder, Version: 1, CreatedAt: p.at(m.CreatedAt), UpdatedAt: p.at(m.UpdatedAt)})
-		p.came(t, m.ID, id)
-	}
 	for _, w := range f.Workspaces {
 		if !pr.isNew && accountdata.Old(w.At, p.in.Cutoff) {
 			continue
 		}
 		// A fork works for its parent, and two of the file may be one here.
 		id := p.state.Parents[p.in.Workspaces[w.ID]]
-		if id == 0 || pr.workspaces[id] || p.writing && !p.state.SharedWorkspaces[projectmodel.TeamPlace{TeamID: t.id, ID: id}] || !p.room(len(pr.workspaces), caps.MaxWorkspacesPerProject) {
+		if id == 0 || pr.workspaces[id] || !p.shown(t, p.state.SharedWorkspaces, id) || !p.room(len(pr.workspaces), caps.MaxWorkspacesPerProject) {
 			continue
 		}
 		pr.workspaces[id] = true
@@ -481,6 +515,7 @@ func (p *plan) fillIssue(t *teamPlan, pr *projectPlan, i *issuePlan) {
 	if parent := p.issues[f.ParentID]; parent != nil && parent != i && parent.top && parent.project == pr.id {
 		row.ParentID = parent.id
 	}
+	var tasks []projectmodel.TaskOnIssue
 	for _, task := range f.Tasks {
 		if !p.works(pr, task) {
 			if task.Done {
@@ -492,10 +527,9 @@ func (p *plan) fillIssue(t *teamPlan, pr *projectPlan, i *issuePlan) {
 		}
 		p.state.Worked[task.ID] = true
 		p.rows.IssueTasks = append(p.rows.IssueTasks, projectmodel.IssueTask{TaskID: task.ID, IssueID: i.id, CreatedAt: p.at(task.CreatedAt)})
-		if row.TaskID == 0 || !task.Done {
-			row.TaskID = task.ID
-		}
+		tasks = append(tasks, p.tasksHere[task.ID])
 	}
+	follow(&row, tasks)
 	p.rows.Issues = append(p.rows.Issues, row)
 	p.came(t, f.ID, i.id)
 
@@ -537,6 +571,28 @@ func (p *plan) fillIssue(t *teamPlan, pr *projectPlan, i *issuePlan) {
 	}
 }
 
+// follow sets what the issue has of the tasks that came along with it, as they
+// are here: one that was open came in blocked, and another's is not here. The
+// file's status stands where it was set by hand, or where the tasks left are
+// done and the issue is not.
+func follow(row *projectmodel.Issue, tasks []projectmodel.TaskOnIssue) {
+	over := row.HeldOverStatus
+	row.HeldOverStatus = projectmodel.IssueStatusUnknown
+	cur, ok := projectmodel.CurrentTask(tasks)
+	if !ok {
+		return
+	}
+	row.TaskID, row.WorkerUserID = cur.ID, cur.UserID
+	own := row.StatusOfTasks(tasks)
+	switch {
+	case own == projectmodel.IssueStatusUnknown || own == row.Status:
+	case over != projectmodel.IssueStatusUnknown || own == projectmodel.IssueStatusCompleted || own == projectmodel.IssueStatusRejected:
+		row.HeldOverStatus = own
+	default:
+		row.Status, row.CompletedAt = own, nil
+	}
+}
+
 // milestone is what a milestone of the file is here, 0 for one that is not on
 // the project.
 func (p *plan) milestone(pr *projectPlan, id int64) int64 {
@@ -556,7 +612,7 @@ func (p *plan) works(pr *projectPlan, t projectentity.AccountIssueTask) bool {
 	}
 	in := p.in.Workspaces[t.WorkspaceID]
 	if p.writing {
-		in = p.taskPlaces[t.ID]
+		in = p.tasksHere[t.ID].WorkspaceID
 	}
 	return pr.workspaces[p.state.Parents[in]]
 }
@@ -591,7 +647,7 @@ func (p *plan) value(t *teamPlan, a projectentity.IssueAction, v int64) int64 {
 func (p *plan) linkTo(t *teamPlan, l projectentity.AccountLink) (projectmodel.IssueLink, bool) {
 	title := issue.OneLine(l.Title)
 	if l.DocID != 0 {
-		if !p.state.Docs[l.DocID] || p.writing && !p.state.SharedDocs[projectmodel.TeamPlace{TeamID: t.id, ID: l.DocID}] {
+		if !p.state.Docs[l.DocID] || !p.shown(t, p.state.SharedDocs, l.DocID) {
 			p.docs++
 			return projectmodel.IssueLink{}, false
 		}
@@ -600,7 +656,12 @@ func (p *plan) linkTo(t *teamPlan, l projectentity.AccountLink) (projectmodel.Is
 	}
 	u := l.URL
 	if l.Own {
-		u = p.moved(u)
+		if u = p.moved(u); u != l.URL {
+			// Its title may be what the page was called there, an issue's key.
+			if was, _ := linkclass.Classify(l.URL, "", originOf(l.URL)); title == issue.OneLine(was.Label) {
+				title = ""
+			}
+		}
 	}
 	found, _ := linkclass.Classify(u, title, p.c.origins...)
 	if found.Kind == linkclass.KindPano {
@@ -684,14 +745,7 @@ func (p *plan) say() {
 			p.skip("some issue numbers are taken here: %s", accountdata.Names(t.renamed))
 		}
 	}
-	for _, n := range []addon.AccountDataCount{
-		{Label: "Projects", N: len(p.rows.Projects)}, {Label: "Milestones", N: len(p.rows.Milestones)}, {Label: "Issues", N: len(p.rows.Issues)},
-		{Label: "Links on projects", N: len(p.rows.Links)}, {Label: "Workspaces on projects", N: len(p.rows.Workspaces)},
-	} {
-		if n.N > 0 {
-			p.result.Counts = append(p.result.Counts, n)
-		}
-	}
+	p.count()
 	for _, s := range []struct {
 		n    int
 		text string
@@ -700,11 +754,68 @@ func (p *plan) say() {
 		{p.assigned, accountdata.Some(p.assigned, "issue was", "issues were") + " assigned to somebody else: assign again once they are in the team"},
 		{p.others, "on " + accountdata.Some(p.others, "project", "projects") + " workspaces of others worked too: they add theirs again once they are in the team"},
 		{p.tasks, accountdata.Some(p.tasks, "open task", "open tasks") + " of yours no longer work on an issue, as the task or its workspace is not there"},
+		{p.unshared, accountdata.Some(p.unshared, "workspace or Pano doc is", "workspaces and Pano docs are") + " not shared with the team here: on its projects and issues they come in, with the tasks in them, only if this import shares them too"},
 		{p.docs, accountdata.Some(p.docs, "link", "links") + " to a Pano doc that is not yours here, or not shared with the team, stay out"},
 		{p.capped, accountdata.Some(p.capped, "issue, milestone, link or workspace is", "issues, milestones, links and workspaces are") + " over what this server allows on one project or issue, and stay out"},
 	} {
 		if s.n > 0 {
 			p.skip("%s", s.text)
+		}
+	}
+}
+
+// count is what comes in. What a team with other people gets is apart, with
+// its name here, as they see it at once: a count is always shown, and only so
+// many sentences are.
+func (p *plan) count() {
+	add := func(of func(teamID int64) bool, after string, names bool) {
+		var projects, workspaces []string
+		var milestones, issues, links int
+		for _, r := range p.rows.Projects {
+			if of(r.TeamID) {
+				projects = append(projects, strconv.Quote(r.Name))
+			}
+		}
+		for _, r := range p.rows.Milestones {
+			if of(r.TeamID) {
+				milestones++
+			}
+		}
+		for _, r := range p.rows.Issues {
+			if of(r.TeamID) {
+				issues++
+			}
+		}
+		for _, r := range p.rows.Links {
+			if of(r.TeamID) {
+				links++
+			}
+		}
+		for _, r := range p.rows.Workspaces {
+			if of(r.TeamID) {
+				workspaces = append(workspaces, strconv.Quote(p.state.Names[r.WorkspaceID]))
+			}
+		}
+		named := func(list []string) string {
+			if !names {
+				return after
+			}
+			slices.Sort(list)
+			return after + " (" + strings.Join(slices.Compact(list), ", ") + ")"
+		}
+		for _, n := range []addon.AccountDataCount{
+			{Label: "Projects" + named(projects), N: len(projects)}, {Label: "Milestones" + after, N: milestones}, {Label: "Issues" + after, N: issues},
+			{Label: "Links on projects" + after, N: links}, {Label: "Workspaces on projects" + named(workspaces), N: len(workspaces)},
+		} {
+			if n.N > 0 {
+				p.result.Counts = append(p.result.Counts, n)
+			}
+		}
+	}
+	add(func(id int64) bool { return !p.state.Peopled[id] }, "", false)
+	for _, t := range p.teams {
+		if p.state.Peopled[t.id] {
+			add(func(id int64) bool { return id == t.id }, fmt.Sprintf(" everybody in the team %q will see", p.state.Teams[t.id]), true)
 		}
 	}
 }

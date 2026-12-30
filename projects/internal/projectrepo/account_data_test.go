@@ -75,7 +75,7 @@ func TestAnImportedTeamsProjects(t *testing.T) {
 			t.Fatal(err)
 		}
 		place := func(id int64) projectmodel.TeamPlace { return projectmodel.TeamPlace{TeamID: 1, ID: id} }
-		if s.Keys[1].LastNumber != 40 || len(s.Keys) != 1 || !maps.Equal(s.Rows, map[projectmodel.TeamPlace]int64{place(1): 901}) || len(s.Projects) != 2 || len(s.Issues) != 2 || len(s.Links) != 1 || len(s.Workspaces) != 2 || s.Milestones[901] != 1 ||
+		if s.Keys[1].LastNumber != 40 || len(s.Keys) != 1 || !maps.Equal(s.Rows, map[projectmodel.TeamPlace]int64{place(1): 901}) || len(s.Projects) != 2 || len(s.Issues) != 2 || len(s.Links) != 1 || len(s.Workspaces) != 2 || len(s.Milestones) != 1 || s.Milestones[0].ID != 902 || s.Milestones[0].ProjectID != 901 || s.Teams[1] == "" || len(s.Teams) != 1 || !s.Peopled[1] || s.Names[pjBackend] == "" ||
 			len(s.People) != 1 || s.People[0].Name != "Bob, before" || !maps.Equal(s.Worked, map[int64]bool{908: true}) {
 			t.Errorf("the team has %+v", s)
 		}
@@ -88,21 +88,28 @@ func TestAnImportedTeamsProjects(t *testing.T) {
 		}
 		// Only the account's own tasks, however many are asked for.
 		ids := make([]int64, taskBatch)
-		if got, err := r.TaskWorkspaces(ctx, pjAlice, append(ids, 908, 909, 404)); err != nil || !maps.Equal(got, map[int64]int64{908: pjBackend}) {
-			t.Errorf("the tasks are in %v, %v", got, err)
+		if got, err := r.OwnTasks(ctx, pjAlice, append(ids, 908, 909, 404)); err != nil || len(got) != 1 || got[908].ID != 908 || got[908].UserID != pjAlice || got[908].WorkspaceID != pjBackend || got[908].Status != "ongoing" {
+			t.Errorf("the tasks are %v, %v", got, err)
 		}
 
 		// An export has the projects of the account's teams, whoever's they
 		// are, and none of another team's.
-		if err := g.db.Create(&projectmodel.IssueTask{TaskID: 909, IssueID: 906, CreatedAt: teamT0}).Error; err != nil {
-			t.Fatal(err)
+		for _, row := range []any{&projectmodel.IssueTask{TaskID: 909, IssueID: 906, CreatedAt: teamT0},
+			&coremodel.Task{ID: 910, UserID: pjAlice, WorkspaceID: pjBackend, Title: "t", Status: "completed"}, &coremodel.Task{ID: 911, UserID: pjAlice, WorkspaceID: pjBackend, Title: "t", Status: "completed"},
+			&projectmodel.IssueActivity{TeamID: 1, IssueID: 905, Action: projectmodel.IssueActionTaskLinked, ToValue: 908}, &projectmodel.IssueActivity{TeamID: 1, IssueID: 905, Action: projectmodel.IssueActionTaskUnlinked, FromValue: 909},
+			// An id of another kind, that a task of hers has too.
+			&projectmodel.IssueActivity{TeamID: 1, IssueID: 905, Action: projectmodel.IssueActionLinkAdded, ToValue: 911},
+			&projectmodel.IssueLink{ID: 912, TeamID: 1, IssueID: 905, KeyHash: 6, URL: "https://b.example", FromTaskID: 910}} {
+			if err := g.db.Create(row).Error; err != nil {
+				t.Fatal(err)
+			}
 		}
 		out, err := r.AccountRows(ctx, pjAlice)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(out.Keys) != 1 || len(out.Projects) != 2 || len(out.Milestones) != 1 || len(out.Links) != 1 || len(out.Workspaces) != 2 || len(out.Issues) != 2 || out.Issues[0].Number != 39 || len(out.IssueLinks) != 1 || len(out.Blockers) != 1 ||
-			len(out.Activities) != 1 || len(out.Tasks) != 2 || out.Tasks[0].UserID != pjAlice || out.Tasks[0].WorkspaceID != pjBackend || out.Tasks[1].Status != "completed" ||
+		if len(out.Keys) != 1 || len(out.Projects) != 2 || len(out.Milestones) != 1 || len(out.Links) != 1 || len(out.Workspaces) != 2 || len(out.Issues) != 2 || out.Issues[0].Number != 39 || len(out.IssueLinks) != 2 || !slices.Equal(out.OwnTasks, []int64{908, 910}) || len(out.Blockers) != 1 ||
+			len(out.Activities) != 4 || len(out.Tasks) != 2 || out.Tasks[0].UserID != pjAlice || out.Tasks[0].WorkspaceID != pjBackend || out.Tasks[1].Status != "completed" ||
 			!slices.Equal(out.Own, []int64{pjBackend, pjFork, pjPrivate, pjHidden, pjArchived}) {
 			t.Errorf("exported %+v", out)
 		}
@@ -142,6 +149,11 @@ func TestImportedProjectsTakePlaces(t *testing.T) {
 		}
 		if err := addAccountTeam(g.db); !errors.As(err, new(*addon.Refusal)) {
 			t.Errorf("a full organization: %v", err)
+		}
+		// An archived project takes no place, however full it is.
+		archived := projectmodel.AccountRows{Projects: []projectmodel.Project{{ID: 960, TeamID: 1, Name: "Old", NameKey: "old", Status: projectmodel.ProjectStatusArchived, Version: 1}}}
+		if err := r.AddAccountRows(t.Context(), pjAlice, []int64{1}, archived); err != nil {
+			t.Errorf("an archived project in a full organization: %v", err)
 		}
 		with = limit.ErrMeanwhile
 		if err := addAccountTeam(g.db); !errors.Is(err, limit.ErrMeanwhile) || errors.As(err, new(*addon.Refusal)) {
@@ -192,7 +204,7 @@ func TestAccountDataFailsWithTheDatabase(t *testing.T) {
 		_, rows := r.AccountRows(t.Context(), pjAlice)
 		_, state := r.AccountState(t.Context(), pjAlice, []int64{1}, teamT0)
 		_, people := r.ImportedPeople(t.Context(), []int64{1})
-		_, tasks := r.TaskWorkspaces(t.Context(), pjAlice, []int64{1})
+		_, tasks := r.OwnTasks(t.Context(), pjAlice, []int64{1})
 		_, _, places := r.ProjectsWithoutPlace(t.Context(), pjAlice, []int64{1}, 1)
 		lock := r.LockImportTeams(t.Context(), []int64{1})
 		for what, err := range map[string]error{"an export": rows, "the state": state, "people": people, "tasks": tasks, "places": places, "the locks": lock} {
