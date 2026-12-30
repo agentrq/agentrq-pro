@@ -101,7 +101,7 @@ func TestExportNotes(t *testing.T) {
 		t.Errorf("without the projects it says %+v", notes)
 	}
 	notes := FromAccountDataToExportNotes(teamentity.AccountData{Teams: []teamentity.AccountTeam{{ID: idCore, Name: "core"}, {ID: 2, Name: "ops"}}})
-	if len(notes) != 2 || !strings.Contains(notes[0].Text, `"core" and its projects are not in this file`) || notes[0].Link != "/teams/"+accountdata.FormatID(idCore)+"/settings?tab=data" || notes[0].LinkText == "" {
+	if len(notes) != 3 || notes[2].Text != teamentity.ImportOrder || !strings.Contains(notes[0].Text, `"core" and its projects are not in this file`) || notes[0].Link != "/teams/"+accountdata.FormatID(idCore)+"/settings?tab=data" || notes[0].LinkText == "" {
 		t.Errorf("before an account's export it says %+v", notes)
 	}
 	// However many and long: they are sent in one header.
@@ -116,7 +116,7 @@ func TestExportNotes(t *testing.T) {
 			size += 11 // as two escapes
 		}
 	}
-	if len(notes) != notedTeams+1 || !strings.HasPrefix(notes[notedTeams].Text, "497 more teams of yours are not in this file either") || size > 3000 {
+	if len(notes) != notedTeams+2 || !strings.HasPrefix(notes[notedTeams].Text, "497 more teams of yours are not in this file either") || size > 3000 {
 		t.Errorf("of 500 teams it says %d notes in %d bytes, the last %+v", len(notes), size, notes[len(notes)-1])
 	}
 }

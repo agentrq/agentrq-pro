@@ -67,9 +67,10 @@ projects. Any member exports it, in the team's settings, and it is imported
 where a new team is made. One member does it for all:
 
 1. Export your account (Settings, Your Data) and the team on the old server.
-2. Import your account on the new server, and then the team. If you brought the
-   team in first, import the same team's file again after your account: it adds
-   what was missing.
+2. On the new server, import the team, then your account, then the same team file
+   once more. A trigger that creates issues comes in only when its team is there,
+   and the last import adds what came with your account, such as the workspaces
+   you share with the team.
 3. Invite the others: the team's members page lists them, with the addresses of
    the file, for 30 days, or until an invitation sent by then ends. Whoever joins
    with that address gets back what they did, led and were to do.

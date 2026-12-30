@@ -24,7 +24,8 @@ func (c *Controller) ExportAccount(ctx context.Context, accountID int64) (teamen
 	return teammapper.FromTeamModelsToAccountData(rows), nil
 }
 
-// CheckAccount says that the teams of an account's file are not in it.
+// CheckAccount says that the teams of an account's file are not in it, and that
+// they go first: what comes before its team is left out for good.
 func (c *Controller) CheckAccount(in teamentity.AccountDataImport) addon.AccountDataResult {
 	var out addon.AccountDataResult
 	var names []string
@@ -32,8 +33,8 @@ func (c *Controller) CheckAccount(in teamentity.AccountDataImport) addon.Account
 		names = append(names, fmt.Sprintf("%.60q", name))
 	}
 	if len(names) > 0 {
-		out.Notes = []addon.DataNote{{Text: fmt.Sprintf("%s in this file only by name: %s. Each has a file of its own, with its projects: export it on the old server, in the team's settings.",
-			are(len(names)), accountdata.Names(names))}}
+		out.Notes = []addon.DataNote{{Text: fmt.Sprintf("%s in this file only by name: %s. Each has a file of its own, with its projects: export it on the old server, in the team's settings. %s A trigger that creates issues comes in only when its team is here.",
+			are(len(names)), accountdata.Names(names), teamentity.ImportOrder)}}
 	}
 	return out
 }

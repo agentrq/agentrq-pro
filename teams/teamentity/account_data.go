@@ -4,6 +4,11 @@
 
 package teamentity
 
+// ImportOrder is the order to import a team and an account in, in the same words
+// wherever it is said: a trigger into a project comes in only after the project,
+// and a workspace shared with the team is connected only once it is there.
+const ImportOrder = "The best order to import is: the team, then your account, then the same team file once more."
+
 // AccountData is Teams' section of an account's file: the names of its teams.
 // Each team has a file of its own (TeamData).
 type AccountData struct {

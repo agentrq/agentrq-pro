@@ -18,6 +18,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/internal/accountdata"
 	"github.com/agentrq/agentrq-pro/internal/accountdata/accountdatatest"
+	"github.com/agentrq/agentrq-pro/teams/teamentity"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq-pro/teams/teamrepo"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -229,7 +230,7 @@ func TestServer_ATeamMoves(t *testing.T) {
 	file = strings.Replace(file, "alice@example.com", "ALICE, moved@Example.com", 1)
 	status, checked := accountdatatest.UploadKind(s.Server, erin, "team", file, false)
 	if status != http.StatusOK || !slices.Equal(checked.Shown("Team"), []string{`"core", a new team with you alone in it`}) || !strings.Contains(strings.Join(checked.Shown("You in this file"), ""), `"Alice"`) ||
-		len(checked.Import.Counts.AgentTexts) == 0 || !strings.Contains(quoted(checked), "The team's.") || len(checked.Import.AddOnNotes) != 1 || !strings.Contains(checked.Import.AddOnNotes[0].Text, "import your account's data first") {
+		len(checked.Import.Counts.AgentTexts) == 0 || !strings.Contains(quoted(checked), "The team's.") || len(checked.Import.AddOnNotes) != 1 || !strings.Contains(checked.Import.AddOnNotes[0].Text, teamentity.ImportOrder) {
 		t.Fatalf("checked: %d %s", status, quoted(checked))
 	}
 	var teams int64
@@ -386,7 +387,7 @@ func TestServer_AnAccountsFileNamesItsTeams(t *testing.T) {
 		t.Fatalf("exported %d %s", status, section)
 	}
 	notes, err := p.ExportNotes(t.Context(), alice, alice)
-	if err != nil || len(notes) != 1 || !strings.Contains(notes[0].Text, `"core"`) || notes[0].Link != "/teams/"+team+"/settings?tab=data" {
+	if err != nil || len(notes) != 2 || notes[1].Text != teamentity.ImportOrder || !strings.Contains(notes[0].Text, `"core"`) || notes[0].Link != "/teams/"+team+"/settings?tab=data" {
 		t.Errorf("before the export it says %+v, %v", notes, err)
 	}
 	if notes, err := p.ExportNotes(t.Context(), erin, erin); err != nil || len(notes) != 0 {

@@ -302,7 +302,7 @@ func TestImportATeamFirst(t *testing.T) {
 	c, s, in := importing(), arriving(), aTeam()
 	s.state.Workspaces, s.state.Files, s.state.Docs = nil, nil, nil
 	got, err := c.CheckTeam(t.Context(), s, in)
-	if err != nil || len(got.Notes) != 2 || got.Notes[0].Text != accountFirst || !slices.Contains(got.Skipped, "1 workspace of yours shared with the team and not here yet") || shown(got, "Your workspaces that everybody in the team will see") != nil {
+	if err != nil || len(got.Notes) != 2 || got.Notes[0].Text != thenAccount || !slices.Contains(got.Skipped, "1 workspace of yours shared with the team and not here yet") || shown(got, "Your workspaces that everybody in the team will see") != nil {
 		t.Errorf("says %+v, %v", got, err)
 	}
 	in.Data.Members = in.Data.Members[:1]

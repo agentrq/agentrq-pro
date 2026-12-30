@@ -167,8 +167,10 @@ account skills are in [AgentRQ's notes on skills](https://github.com/agentrq/age
   to be added there, or it is approved unseen.
 - **The files of skills are stored before the transaction**, under new keys each
   time, and dropped when it does not commit (`Store`, `Drop`).
-- **The account's file is best imported first.** A team brought in before it is
-  completed by the same file once more, so many imports a day are allowed.
+- **The order that works for everybody is the team, the account, and the same team
+  file once more** (`teamentity.ImportOrder`, the same words everywhere). A
+  trigger whose project is not here is left out for good, and the workspaces of
+  the account are connected once they are here. So many imports a day are allowed.
 - **Both shapes (`teammapper`) are read for years**: add fields, never rename
   one, and raise the version when one changes its meaning.
 
