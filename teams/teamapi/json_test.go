@@ -7,6 +7,7 @@ package teamapi
 import (
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -71,6 +72,36 @@ func TestTeamTaskLinksEveryFileThroughTheTeam(t *testing.T) {
 	// The number past float64's precision is the server's, digit for digit.
 	if m := object(t, string(got["metadata"])); string(m["big"]) != "12345678901234567" {
 		t.Errorf("metadata is %s", got["metadata"])
+	}
+}
+
+// A card's images are its message's files by their links, so a team gets them
+// by the team's too, and nothing else of the card changes.
+func TestTeamTaskLinksACardsFilesThroughTheTeam(t *testing.T) {
+	card := func(a, b string) string {
+		return `{"type":"a2ui","big":12345678901234567,"messages":[{"updateComponents":{"components":[
+			{"id":"i","component":"Image","url":"` + a + `"},{"id":"v","component":"Video","url":"` + b + `","posterUrl":"` + a + `"},
+			{"id":"t","component":"Text","text":"see ` + a + `"},{"id":"o","component":"Image","url":"/storage/other"}]}},null,true]}`
+	}
+	raw := `{"id":"T","messages":[
+		{"id":"m","metadata":` + card("https://files.example/a", "/storage/b") + `,"attachments":[{"id":"a","url":"https://files.example/a"},{"id":"b","url":"/storage/b"},{"id":"c"}]},
+		{"id":"n","metadata":{"url":"/storage/b"}},{"id":"o","attachments":[{"id":"d","url":"/storage/d"}]}]}`
+	in := object(t, raw)
+	before, _ := json.Marshal(in)
+	got, err := FromTaskViewToTeamTaskView(in, w, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(got)
+	want := strings.Replace(card(taskBase+"a", taskBase+"b"), "see "+taskBase+"a", "see https://files.example/a", 1)
+	sameJSON(t, "the task", b, `{"id":"T","messages":[
+		{"id":"m","metadata":`+want+`,"attachments":[{"id":"a","url":"`+taskBase+`a"},{"id":"b","url":"`+taskBase+`b"},{"id":"c","url":"`+taskBase+`c"}]},
+		{"id":"n","metadata":{"url":"/storage/b"}},{"id":"o","attachments":[{"id":"d","url":"`+taskBase+`d"}]}],"owner":`+ownerJSON+`,"sharedName":"API"}`)
+	if !strings.Contains(string(b), `"big":12345678901234567`) {
+		t.Errorf("a number of the card changed: %s", b)
+	}
+	if after, _ := json.Marshal(in); string(after) != string(before) {
+		t.Errorf("the server's task was changed to %s", after)
 	}
 }
 
