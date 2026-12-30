@@ -47,7 +47,7 @@
               <!-- Who was in the team that a file brought in, and has not joined. -->
               <div v-if="imported.length" data-test="imported-members" class="space-y-2">
                 <h2 class="text-sm font-bold text-gray-900 dark:text-zinc-100">From the imported file</h2>
-                <p class="text-[11px] text-gray-500 dark:text-zinc-400">They were in this team on the old server. Whoever joins with the address of the file gets back what they did. The addresses are kept for 30 days after the import.</p>
+                <p class="text-[11px] text-gray-500 dark:text-zinc-400">They were in this team on the old server. Whoever joins with the address of the file gets back what they did. The addresses are kept for 30 days after the import, or until an invitation sent by then ends.</p>
                 <ul class="divide-y divide-gray-100 dark:divide-zinc-800">
                   <li v-for="m in imported" :key="m.id" data-test="imported-row" class="py-2.5 flex items-center gap-3">
                     <div class="flex-1 min-w-0">
