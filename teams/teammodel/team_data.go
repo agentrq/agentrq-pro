@@ -20,6 +20,19 @@ type OrganizationTeam struct {
 
 func (OrganizationTeam) TableName() string { return "addon_teams_organization_teams" }
 
+// ImportedRow is what a team workspace or a skill of a file became in the team
+// it was imported into, so that the file finds it under another name, and does
+// not bring back what was deleted here. It outlives the row, and goes with the
+// team.
+type ImportedRow struct {
+	TeamID int64 `gorm:"primaryKey;autoIncrement:false"`
+	// FileID is its id in the file, which is another server's.
+	FileID int64 `gorm:"primaryKey;autoIncrement:false"`
+	RowID  int64 `gorm:"not null"`
+}
+
+func (ImportedRow) TableName() string { return "addon_teams_imported_rows" }
+
 // ImportedWorkspace is the workspace here that a workspace of a file an account
 // imported became, so that a team's file, which names it by its old id, finds
 // it, whichever of the two comes first. It is the account's own, and gives
@@ -78,6 +91,9 @@ type ImportState struct {
 	Skills         []TeamSkill
 	Shares         []WorkspaceShare
 	DocShares      []PanoDocShare
+	// Rows are what its team workspaces and skills are here, by their ids in
+	// files imported before.
+	Rows map[int64]int64
 }
 
 // OwnWorkspace is a workspace of the account's.

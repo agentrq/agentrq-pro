@@ -20,6 +20,7 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 
 	"github.com/agentrq/agentrq-pro/internal/accountdata/accountdatatest"
+	"github.com/agentrq/agentrq-pro/projects/internal/linkclass"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectconfig"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmapper"
@@ -46,6 +47,7 @@ var (
 
 // store keeps what an import writes; the step named fails fails.
 type store struct {
+	held   bool
 	state  projectmodel.ImportState
 	out    projectmodel.TeamRows
 	issues []projectmodel.Issue
@@ -93,7 +95,8 @@ func (s *store) LockImportTeam(context.Context, int64) error { return s.step("lo
 func (s *store) ImportState(context.Context, int64, int64) (projectmodel.ImportState, error) {
 	return s.state, s.step("state")
 }
-func (s *store) OwnTasks(_ context.Context, _ int64, ids []int64) (map[int64]projectmodel.TaskOnIssue, error) {
+func (s *store) OwnTasks(_ context.Context, _ int64, ids []int64, hold bool) (map[int64]projectmodel.TaskOnIssue, error) {
+	s.held = hold
 	s.asked = append(s.asked, ids...)
 	return s.tasks, s.step("tasks")
 }
@@ -402,7 +405,7 @@ func TestImport(t *testing.T) {
 	if k := rows.Keys; len(k) != 1 || k[0] != (projectmodel.TeamKey{TeamID: core, IssueKey: "CTX", LastNumber: 9}) {
 		t.Errorf("the key is %+v", k)
 	}
-	if len(rows.Imported) != 10 || s.places != 1 || !slices.Equal(s.asked, []int64{70, 71, 72, 90, 91, 92}) {
+	if len(rows.Imported) != 13 || s.places != 1 || !slices.Equal(s.asked, []int64{70, 71, 72, 90, 91, 92}) {
 		t.Errorf("noted %+v, asked for %d places and the tasks %v", rows.Imported, s.places, s.asked)
 	}
 }
@@ -775,5 +778,56 @@ func TestTheSameFileConnectsWhatWasMissing(t *testing.T) {
 	}
 	if len(rows.Issues) != 0 || len(rows.IssueTasks) != 2 || rows.IssueTasks[0] != (projectmodel.IssueTask{TaskID: 70, IssueID: 61, CreatedAt: before}) || rows.IssueTasks[1].TaskID != 71 || !maps.Equal(rows.Connected, map[int64]int64{61: 1}) {
 		t.Errorf("connected %+v on %v", rows.IssueTasks, rows.Connected)
+	}
+}
+
+// A link of an issue to a Pano doc comes in with a later import, once the doc is
+// here and shared with the team: once, and not where it was taken off or the
+// issue links to it already. No other link of an issue that is here does.
+func TestTheSameFileBringsLinksToDocs(t *testing.T) {
+	i, j := anIssue(20, 1), anIssue(21, 2)
+	i.Links = []projectentity.DataLink{{ID: 80, DocID: 30, Title: "Plan", Made: made(aMe)}, {ID: 81, DocID: 30, Made: made(aMe)}, {ID: 82, DocID: 31, Made: made(aMe)}, {ID: 83, URL: "https://a.example", Made: made(aMe)}}
+	j.Links = []projectentity.DataLink{{ID: 84, DocID: 30, Made: made(aMe)}, {ID: 85, DocID: 30, Made: made(aMe)}}
+	s := having()
+	s.state.Key = projectmodel.TeamKey{TeamID: core, IssueKey: "CTX", LastNumber: 9}
+	s.state.Projects = []projectmodel.Project{{ID: 60, TeamID: core, Name: "Launch", Status: projectmodel.ProjectStatusOngoing}}
+	s.state.Issues = []projectmodel.Issue{{ID: 61, TeamID: core, Number: 1, ProjectID: 60}, {ID: 62, TeamID: core, Number: 2, ProjectID: 60}}
+	s.state.Rows = map[int64]int64{2: 60, 20: 61, 21: 62, 84: 63}
+	s.state.IssueLinks = []projectmodel.IssueLink{{IssueID: 62, KeyHash: linkclass.KeyHash(monoflake.ID(30).String())}}
+	got, rows := run(t, s, projectconfig.ProjectCapSettings{}, file(aProject(2, "Launch", i, j)))
+	if len(rows.IssueLinks) != 1 || rows.IssueLinks[0].IssueID != 61 || rows.IssueLinks[0].TargetID != 30 || rows.IssueLinks[0].Title != "Plan" || rows.IssueLinks[0].AddedByUserID != me {
+		t.Errorf("links %+v", rows.IssueLinks)
+	}
+	if want := []projectmodel.ImportedRow{{TeamID: core, FileID: 80, RowID: rows.IssueLinks[0].ID}}; !slices.Equal(rows.Imported, want) {
+		t.Errorf("what the file became is %+v, want %+v", rows.Imported, want)
+	}
+	if c := counts(got); c != "Links to your Pano docs on issues that are here: 1" {
+		t.Errorf("counted %s", c)
+	}
+	got, _, err := controller(s, projectconfig.ProjectCapSettings{}).Import(t.Context(), s, file(aProject(2, "Launch", i, j)), false)
+	if err != nil || len(got.Texts) != 1 || got.Texts[0] != (addon.DataText{Label: "Links on issues that are here already", Title: "1 issue", Text: "CTX-1\n\nLink Plan"}) {
+		t.Errorf("the texts are %+v", got.Texts)
+	}
+}
+
+// A task that was on an issue here, and is on a new one in a later file, comes
+// in on that one.
+func TestATaskThatMovedToANewIssue(t *testing.T) {
+	i := anIssue(21, 2)
+	i.Tasks = []projectentity.DataTask{{ID: 70, Owner: aMe, WorkspaceID: 10, Done: true}}
+	p := aProject(2, "Launch", i)
+	p.Workspaces = []projectentity.DataWorkspace{{ID: 25, WorkspaceID: 10, Owner: aMe}}
+	s := having()
+	s.state.Projects = []projectmodel.Project{{ID: 60, TeamID: core, Name: "Launch", Status: projectmodel.ProjectStatusOngoing}}
+	s.state.Rows = map[int64]int64{2: 60, 70: 61}
+	_, rows := run(t, s, projectconfig.ProjectCapSettings{}, file(p))
+	if len(rows.IssueTasks) != 1 || rows.IssueTasks[0].TaskID != 70 || slices.ContainsFunc(rows.Imported, func(r projectmodel.ImportedRow) bool { return r.FileID == 70 }) {
+		t.Errorf("tasks %+v, and the file became %+v", rows.IssueTasks, rows.Imported)
+	}
+	if !s.held {
+		t.Error("its tasks were not held")
+	}
+	if _, _, err := controller(s, projectconfig.ProjectCapSettings{}).Import(t.Context(), s, file(p), false); err != nil || s.held {
+		t.Errorf("a check holds them: %v, %v", s.held, err)
 	}
 }

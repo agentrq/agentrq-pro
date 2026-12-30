@@ -55,6 +55,7 @@ type (
 		AddImportedTeam(ctx context.Context, team teammodel.Team, first teammodel.TeamMember, from teammodel.OrganizationTeam, act teammodel.TeamManagementActivity) error
 		AddToTeam(ctx context.Context, teamID, accountID int64, at time.Time) error
 		AddTeamWorkspaces(ctx context.Context, all []teammodel.TeamWorkspace) error
+		AddImportedRows(ctx context.Context, rows []teammodel.ImportedRow) error
 		AddTeamSkill(ctx context.Context, s teammodel.TeamSkill, files []teammodel.TeamSkillFile) error
 		AddShare(ctx context.Context, s teammodel.WorkspaceShare, act teammodel.TeamManagementActivity) error
 		AddDocShare(ctx context.Context, s teammodel.PanoDocShare, act teammodel.TeamManagementActivity) error

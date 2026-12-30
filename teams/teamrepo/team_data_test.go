@@ -159,14 +159,32 @@ func TestAnImportedTeam(t *testing.T) {
 		if was, err := r.TeamOfFile(t.Context(), tsErin, 9); err != nil || was.TeamID != 50 || was.Name != "moved" || !was.Member || was.Colleagues != nil {
 			t.Errorf("the file's team is %+v, %v", was, err)
 		}
-		// Another organization is not told of it.
+		// Another organization is not told of it, but for whoever is in it: one
+		// their own made of the file comes first.
 		if was, err := r.TeamOfFile(t.Context(), tsBob, 9); err != nil || was.TeamID != 0 {
 			t.Errorf("for Bob the file's team is %+v, %v", was, err)
+		}
+		if err := db.Create(&teammodel.TeamMember{ID: 59, TeamID: 50, UserID: tsBob}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if was, err := r.TeamOfFile(t.Context(), tsBob, 9); err != nil || was.TeamID != 50 || !was.Member {
+			t.Errorf("once Bob joined, the file's team is %+v, %v", was, err)
+		}
+		own := teammodel.OrganizationTeam{OrganizationID: tsBob, FileTeamID: 9, TeamID: 1}
+		if err := db.Create(&own).Error; err != nil {
+			t.Fatal(err)
+		}
+		if was, err := r.TeamOfFile(t.Context(), tsBob, 9); err != nil || was.TeamID != 1 || !was.Member {
+			t.Errorf("with one of his own, the file's team is %+v, %v", was, err)
+		}
+		if err := errors.Join(db.Where("organization_id = ?", tsBob).Delete(&own).Error, db.Delete(&teammodel.TeamMember{ID: 59}).Error); err != nil {
+			t.Fatal(err)
 		}
 		into := func(user int64) error {
 			return db.Transaction(func(tx *gorm.DB) error {
 				ctx, r := r.In(tx)
-				return errors.Join(r.HoldTeam(ctx, 50), r.AddToTeam(ctx, 50, user, teamT0), r.AddTeamWorkspaces(ctx, nil),
+				return errors.Join(r.HoldTeam(ctx, 50), r.AddToTeam(ctx, 50, user, teamT0), r.AddTeamWorkspaces(ctx, nil), r.AddImportedRows(ctx, nil),
+					r.AddImportedRows(ctx, []teammodel.ImportedRow{{TeamID: 50, FileID: 1, RowID: 860}}),
 					r.AddTeamWorkspaces(ctx, []teammodel.TeamWorkspace{{ID: 860, TeamID: 50, Name: "Site", NameKey: "site", Version: 1}}),
 					r.AddTeamSkill(ctx, teammodel.TeamSkill{ID: 870, TeamWorkspaceID: 860, Name: "ship", Description: "Ships."}, []teammodel.TeamSkillFile{{ID: 871, Path: "SKILL.md", SizeBytes: 3, StorageID: "t-1/2/3", Version: 1}}),
 					r.AddShare(ctx, teammodel.WorkspaceShare{ID: 862, TeamID: 50, TeamWorkspaceID: 860, WorkspaceID: 500, UserID: user}, act(863)),
@@ -181,7 +199,7 @@ func TestAnImportedTeam(t *testing.T) {
 			t.Fatal(err)
 		}
 		state, err := r.ImportState(t.Context(), tsErin, 50, teamT0)
-		if err != nil || state.Teams != 2 || state.Members != 1 || len(state.TeamWorkspaces) != 1 || state.TeamWorkspaces[0].NameKey != "site" || len(state.Skills) != 1 || state.Skills[0].Name != "ship" ||
+		if err != nil || state.Teams != 2 || state.Members != 1 || len(state.TeamWorkspaces) != 1 || state.TeamWorkspaces[0].NameKey != "site" || len(state.Skills) != 1 || state.Skills[0].Name != "ship" || state.Skills[0].ID != 870 || !maps.Equal(state.Rows, map[int64]int64{1: 860}) ||
 			len(state.Shares) != 1 || state.Shares[0].WorkspaceID != 500 || len(state.DocShares) != 1 || state.DocShares[0].DocID != 70 ||
 			len(state.Workspaces) != 2 || state.Workspaces[501].Name != "site-2" || state.Workspaces[501].ForkOfID != 500 || !maps.Equal(state.Docs, map[int64]string{70: "Plan"}) || !maps.Equal(state.Files, map[int64]int64{10: 500}) {
 			t.Errorf("the account has %+v, %v", state, err)
@@ -241,6 +259,23 @@ func TestAFilesTeamIsItsOrganizations(t *testing.T) {
 		}
 		if was, err := r.TeamOfFile(t.Context(), tsErin, 9); err != nil || was.Member || was.Colleagues != nil {
 			t.Errorf("once she left, the file's team is %+v, %v", was, err)
+		}
+		// A colleague makes the file's team theirs between the read and the
+		// write of this one.
+		name := "test:meanwhile"
+		if err := db.Callback().Update().Before("gorm:update").Register(name, func(tx *gorm.DB) {
+			if tx.Statement.Table == "addon_teams_organization_teams" {
+				tx.AddError(tx.Session(&gorm.Session{NewDB: true}).Exec("UPDATE addon_teams_organization_teams SET team_id = 1 WHERE file_team_id = 9").Error)
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		err := importing(db, r, 60, acme)
+		if err := db.Callback().Update().Remove(name); err != nil {
+			t.Fatal(err)
+		}
+		if !errors.Is(err, limit.ErrMeanwhile) {
+			t.Errorf("with a colleague's at the same moment: %v", err)
 		}
 		if err := importing(db, r, 60, acme); err != nil {
 			t.Errorf("another: %v", err)

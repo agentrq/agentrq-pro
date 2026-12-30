@@ -6,6 +6,7 @@ package projectrepo
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"time"
@@ -165,6 +166,7 @@ func (r *DataStore) ImportState(ctx context.Context, accountID, teamID int64) (p
 		func() error { return in().Select("project_id, workspace_id").Find(&out.Workspaces).Error },
 		func() error { return in().Select("id, project_id").Find(&out.Milestones).Error },
 		func() error { return in().Order("id").Find(&out.People).Error },
+		func() error { return in().Select("issue_id, key_hash").Find(&out.IssueLinks).Error },
 		func() error {
 			return r.conn(ctx).Select("id, name, fork_of_id").Where("user_id = ?", accountID).Find(&workspaces).Error
 		},
@@ -197,15 +199,25 @@ func (r *DataStore) ImportState(ctx context.Context, accountID, teamID int64) (p
 const taskBatch = 10_000
 
 // OwnTasks are the account's own tasks among ids; one that is not the
-// account's is left out.
-func (r *DataStore) OwnTasks(ctx context.Context, accountID int64, ids []int64) (map[int64]projectmodel.TaskOnIssue, error) {
+// account's is left out. With hold they stay as they are until the transaction
+// ends. A task's row is taken before its team's, which the import has by now, so
+// one that somebody is changing is not waited for: that is limit.ErrMeanwhile,
+// and the import runs again.
+func (r *DataStore) OwnTasks(ctx context.Context, accountID int64, ids []int64, hold bool) (map[int64]projectmodel.TaskOnIssue, error) {
 	out := make(map[int64]projectmodel.TaskOnIssue, len(ids))
 	for len(ids) > 0 {
 		some := ids[:min(len(ids), taskBatch)]
 		ids = ids[len(some):]
 		var rows []projectmodel.TaskOnIssue
-		if err := r.conn(ctx).Model(&coremodel.Task{}).Select("id, user_id, workspace_id, "+taskStatus+" AS status, updated_at").
-			Where("user_id = ? AND id IN ?", accountID, some).Scan(&rows).Error; err != nil {
+		q := r.conn(ctx)
+		if hold {
+			q = q.Clauses(clause.Locking{Strength: "UPDATE", Options: "NOWAIT"})
+		}
+		var busy interface{ SQLState() string }
+		if err := q.Model(&coremodel.Task{}).Select("id, user_id, workspace_id, "+taskStatus+" AS status, updated_at").
+			Where("user_id = ? AND id IN ?", accountID, some).Order("id").Find(&rows).Error; errors.As(err, &busy) && busy.SQLState() == "55P03" {
+			return nil, limit.ErrMeanwhile
+		} else if err != nil {
 			return nil, err
 		}
 		for _, t := range rows {
@@ -286,7 +298,8 @@ func (r *DataStore) AddImport(ctx context.Context, accountID, teamID int64, at t
 }
 
 // connect has each issue follow the tasks it was just given, of which as many as
-// it says were counted as completed ones that are gone.
+// it says were counted as completed ones that are gone. The status it has stays,
+// as one set by hand does, until its tasks' own is another.
 func connect(tx *gorm.DB, who issueActor, issues map[int64]int64) error {
 	for _, id := range slices.Sorted(maps.Keys(issues)) {
 		iss, err := lockIssue(tx, id)
@@ -294,7 +307,14 @@ func connect(tx *gorm.DB, who issueActor, issues map[int64]int64) error {
 			return err
 		}
 		iss.ExpiredTasks = max(iss.ExpiredTasks-issues[id], 0)
-		if err := tx.Model(&projectmodel.Issue{}).Where("id = ?", id).UpdateColumn("expired_tasks", iss.ExpiredTasks).Error; err != nil {
+		tasks, err := issueTasks(tx, id)
+		if err != nil {
+			return err
+		}
+		if own := iss.StatusOfTasks(tasks); own != iss.Status {
+			iss.HeldOverStatus = own
+		}
+		if err := tx.Model(&projectmodel.Issue{}).Where("id = ?", id).UpdateColumns(map[string]any{"expired_tasks": iss.ExpiredTasks, "held_over_status": iss.HeldOverStatus}).Error; err != nil {
 			return err
 		}
 		if err := followTasks(tx, iss, who, 0); err != nil {

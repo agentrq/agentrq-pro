@@ -86,7 +86,7 @@ func TestAnImportedTeamsProjects(t *testing.T) {
 		}
 		// Only the account's own tasks, however many are asked for.
 		ids := make([]int64, taskBatch)
-		if got, err := r.OwnTasks(ctx, pjAlice, append(ids, 908, 909, 404)); err != nil || len(got) != 1 || got[908].ID != 908 || got[908].UserID != pjAlice || got[908].WorkspaceID != pjBackend || got[908].Status != "ongoing" {
+		if got, err := r.OwnTasks(ctx, pjAlice, append(ids, 908, 909, 404), false); err != nil || len(got) != 1 || got[908].ID != 908 || got[908].UserID != pjAlice || got[908].WorkspaceID != pjBackend || got[908].Status != "ongoing" {
 			t.Errorf("the tasks are %v, %v", got, err)
 		}
 
@@ -200,7 +200,7 @@ func TestAnImportConnectsTasks(t *testing.T) {
 		}
 		set(905, projectmodel.IssueStatusCompleted, 2)
 		set(906, projectmodel.IssueStatusOngoing, 0)
-		for _, row := range []any{&coremodel.Task{ID: 920, UserID: pjAlice, WorkspaceID: pjBackend, Title: "t", Status: "completed"}, &coremodel.Task{ID: 921, UserID: pjAlice, WorkspaceID: pjBackend, Title: "t", Status: "blocked"}} {
+		for _, row := range []any{&coremodel.Task{ID: 922, UserID: pjAlice, WorkspaceID: pjBackend, Title: "t", Status: "ongoing"}, &coremodel.Task{ID: 920, UserID: pjAlice, WorkspaceID: pjBackend, Title: "t", Status: "completed"}, &coremodel.Task{ID: 921, UserID: pjAlice, WorkspaceID: pjBackend, Title: "t", Status: "blocked"}} {
 			if err := g.db.Create(row).Error; err != nil {
 				t.Fatal(err)
 			}
@@ -218,18 +218,42 @@ func TestAnImportConnectsTasks(t *testing.T) {
 		if err := g.db.Order("id").Find(&issues, []int64{905, 906}).Error; err != nil {
 			t.Fatal(err)
 		}
-		if done, open := issues[0], issues[1]; done.ExpiredTasks != 1 || done.TaskID != 920 || done.Status != projectmodel.IssueStatusCompleted || open.TaskID != 921 || open.Status != projectmodel.IssueStatusBlocked {
+		if done, open := issues[0], issues[1]; done.ExpiredTasks != 1 || done.TaskID != 920 || done.Status != projectmodel.IssueStatusCompleted || open.TaskID != 921 || open.Status != projectmodel.IssueStatusOngoing || open.HeldOverStatus != projectmodel.IssueStatusBlocked {
 			t.Errorf("the issues are %+v and %+v", done, open)
+		}
+		// One that somebody completed by hand is not opened again.
+		if err := g.db.Where("task_id = ?", 920).Delete(&projectmodel.IssueTask{}).Error; err != nil {
+			t.Fatal(err)
+		}
+		set(905, projectmodel.IssueStatusCompleted, 0)
+		if err := connecting(map[int64]int64{905: 0}, projectmodel.IssueTask{TaskID: 922, IssueID: 905, CreatedAt: teamT0}); err != nil {
+			t.Fatal(err)
+		}
+		var byHand projectmodel.Issue
+		var said int64
+		if err := errors.Join(g.db.First(&byHand, 905).Error, g.db.Model(&projectmodel.IssueActivity{}).Where("issue_id IN (905, 906) AND action = ?", projectmodel.IssueActionStatusChanged).Count(&said).Error); err != nil {
+			t.Fatal(err)
+		}
+		if byHand.Status != projectmodel.IssueStatusCompleted || byHand.HeldOverStatus != projectmodel.IssueStatusOngoing || byHand.TaskID != 922 || said != 0 {
+			t.Errorf("the one completed by hand is %+v, with %d changes in its history", byHand, said)
 		}
 		if err := connecting(map[int64]int64{404: 0}); err == nil {
 			t.Error("an issue that is gone was connected")
 		}
-		for _, kind := range []string{"row", "update"} {
-			failTeamStatement(t, g.db, kind, map[string]string{"row": "tasks", "update": "addon_projects_issues"}[kind], 0)
+		failing := func(what string) {
+			t.Helper()
 			if err := connecting(map[int64]int64{905: 0}); !errors.Is(err, errTeamDB) {
-				t.Errorf("with a failing %s: %v", kind, err)
+				t.Errorf("%s failing: %v", what, err)
 			}
 		}
+		failTeamStatement(t, g.db, "update", "addon_projects_issues", 0)
+		failing("the issue's own row")
+		if err := g.db.Callback().Update().Remove("test:team-fail-update-addon_projects_issues"); err != nil {
+			t.Fatal(err)
+		}
+		failTeamStatement(t, g.db, "row", "tasks", 1)
+		failing("the second read of its tasks")
+		failing("the first")
 	})
 }
 
@@ -283,13 +307,43 @@ func TestTeamDataFailsWithTheDatabase(t *testing.T) {
 		_, rows := r.TeamRows(t.Context(), 1)
 		_, state := r.ImportState(t.Context(), pjAlice, 1)
 		_, people := r.ImportedPeople(t.Context(), []int64{1})
-		_, tasks := r.OwnTasks(t.Context(), pjAlice, []int64{1})
+		_, tasks := r.OwnTasks(t.Context(), pjAlice, []int64{1}, false)
 		_, _, places := r.ProjectsWithoutPlace(t.Context(), pjAlice, 1, 1)
 		lock := r.LockImportTeam(t.Context(), 1)
 		for what, err := range map[string]error{"an export": rows, "the state": state, "people": people, "tasks": tasks, "places": places, "the locks": lock} {
 			if !errors.Is(err, errTeamDB) {
 				t.Errorf("%s: %v", what, err)
 			}
+		}
+	})
+}
+
+// A task that somebody is changing is not waited for, as an import holds the
+// team by then: it runs again.
+func TestAnImportHoldsItsTasks(t *testing.T) {
+	forEachIssueDB(t, func(t *testing.T, g issueRig) {
+		if g.db.Dialector.Name() != "postgres" {
+			t.Skip("SQLite has one writer")
+		}
+		if err := g.db.Create(&coremodel.Task{ID: 930, UserID: pjAlice, WorkspaceID: pjBackend, Title: "t", Status: "ongoing"}).Error; err != nil {
+			t.Fatal(err)
+		}
+		holding := func(during func() error) error {
+			return g.db.Transaction(func(tx *gorm.DB) error {
+				ctx, r := dataStore(g.db).In(tx)
+				if got, err := r.OwnTasks(ctx, pjAlice, []int64{930}, true); err != nil || got[930].Status != "ongoing" {
+					return errors.Join(err, errTeamDB)
+				}
+				return during()
+			})
+		}
+		if err := holding(func() error {
+			if err := holding(func() error { return nil }); !errors.Is(err, limit.ErrMeanwhile) {
+				t.Errorf("a task another import holds: %v", err)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
 		}
 	})
 }

@@ -41,6 +41,7 @@ func Models() []any {
 		&Start{},
 		&DeletedFile{},
 		&OrganizationTeam{},
+		&ImportedRow{},
 		&ImportedWorkspace{},
 	}
 }

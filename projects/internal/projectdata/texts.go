@@ -10,6 +10,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 
+	"github.com/agentrq/agentrq-pro/internal/accountdata"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmapper"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 )
@@ -58,6 +59,15 @@ func (p *plan) texts() (out []addon.DataText) {
 			}
 			out = append(out, addon.DataText{Label: "Issues of a project", Title: title, Text: strings.Join(words, "\n\n---\n\n")})
 		}
+	}
+	var here []string
+	for _, k := range p.team.known {
+		if links := onIssue[k.id]; links != nil {
+			here = append(here, said(append([]string{projectmapper.IssueIdentifier(p.team.key, p.issues[k.file.ID].number)}, links...)...))
+		}
+	}
+	if here != nil {
+		out = append(out, addon.DataText{Label: "Links on issues that are here already", Title: accountdata.Some(len(here), "issue", "issues"), Text: strings.Join(here, "\n\n---\n\n")})
 	}
 	return out
 }

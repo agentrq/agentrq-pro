@@ -137,9 +137,13 @@ account skills are in [AgentRQ's notes on skills](https://github.com/agentrq/age
 - **`addon_teams_organization_teams` says which team a file's team became, for
   one organization**, so that two members who both import make one team. One who
   is not in it is told whom of their colleagues to ask, and nobody of another
-  organization learns that the team is here. In no organization an account
+  organization learns that the team is here, but who is in it: for a member the
+  file is always that team, whoever imported it first. In no organization an account
   stands for itself (`internal/organization`), so the column moves with it.
   A team deleted here may come back with its file.
+- **`addon_teams_imported_rows` says what each team workspace and skill of a file
+  became**, as Projects' table does, so one renamed here is found again and one
+  deleted here stays deleted.
 - **The check runs again inside the write, and must say the same**: AgentRQ
   compares both. So it reads the file and the database alone, in a fixed order,
   and says nothing with a clock or a new id in it. What went in between is

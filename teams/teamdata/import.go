@@ -28,7 +28,7 @@ import (
 
 const (
 	// maxWorkspaceName is the longest name of a team workspace, in characters.
-	maxWorkspaceName = 255
+	maxWorkspaceName = 128
 	// maxSkillFiles is how many files of skills a team's file may have: each may
 	// be a request to a bucket.
 	maxSkillFiles = 10_000
@@ -76,6 +76,7 @@ type (
 
 		workspaces []teammodel.TeamWorkspace
 		skills     []skillPlan
+		rows       []teammodel.ImportedRow
 		shares     []teammodel.WorkspaceShare
 		docShares  []teammodel.PanoDocShare
 		result     addon.DataFileResult
@@ -226,7 +227,7 @@ func checkTeam(d teamentity.TeamData) error {
 			problems.Add("a Pano doc shared with the team has no id AgentRQ made")
 		}
 	}
-	files, skills := 0, map[int64]bool{}
+	files, skills := 0, maps.Clone(places) // an id is of one thing
 	for _, s := range d.Skills {
 		if s.ID <= 0 || skills[s.ID] || !places[s.TeamWorkspaceID] {
 			problems.Add("the skill %.60q has no id, or no team workspace, of its own", s.Name)
@@ -364,33 +365,49 @@ func (p *importPlan) say() {
 }
 
 // places plans the team workspaces with their skills, and answers what each is
-// here. One of that name in the team stays as it is.
+// here. One that an earlier file brought in, or of that name in the team, stays
+// as it is, and one that was deleted here stays out, which is 0.
 func (p *importPlan) places() map[int64]int64 {
-	there, taken, skills := map[string]int64{}, map[int64]map[string]bool{}, map[int64]int{}
+	there, taken, skills := map[string]int64{}, map[int64]map[string]int64{}, map[int64]int{}
+	still := map[int64]bool{}
 	for _, w := range p.state.TeamWorkspaces {
-		there[w.NameKey] = w.ID
+		there[w.NameKey], still[w.ID] = w.ID, true
 	}
-	have := func(place int64, name string) {
+	came := func(fileID, id int64) {
+		p.rows = append(p.rows, teammodel.ImportedRow{TeamID: p.id, FileID: fileID, RowID: id})
+	}
+	have := func(place int64, name string, id int64) {
 		if taken[place] == nil {
-			taken[place] = map[string]bool{}
+			taken[place] = map[string]int64{}
 		}
-		taken[place][name] = true
+		taken[place][name] = id
 		skills[place]++
 	}
 	for _, s := range p.state.Skills {
-		have(s.TeamWorkspaceID, s.Name)
+		have(s.TeamWorkspaceID, s.Name, s.ID)
 	}
 	places, called := map[int64]int64{}, map[int64]string{}
 	for _, w := range p.in.Data.Workspaces {
 		key, name := teamview.WorkspaceKey(w.Name), strings.TrimSpace(w.Name)
 		called[w.ID] = name
+		if id, was := p.state.Rows[w.ID]; was {
+			p.result.Unchanged++
+			if still[id] {
+				places[w.ID] = id
+			} else {
+				p.skip("the team workspace %q is left out: an earlier file brought it in, and it was deleted here", name)
+			}
+			continue
+		}
 		if id, has := there[key]; has {
 			places[w.ID] = id
+			came(w.ID, id)
 			p.result.Unchanged++
 			continue
 		}
 		id := p.c.p.NextID()
 		places[w.ID] = id
+		came(w.ID, id)
 		p.workspaces = append(p.workspaces, teammodel.TeamWorkspace{
 			ID: id, TeamID: p.id, Name: name, NameKey: key, Version: 1,
 			Mission: w.Mission, SelfLearningLoopNote: w.SelfLearningLoopNote, CreatedAt: accountdata.At(w.CreatedAt, p.now), UpdatedAt: p.now,
@@ -408,21 +425,28 @@ func (p *importPlan) places() map[int64]int64 {
 	p.show("Team workspaces that come in", names...)
 	for _, s := range p.in.Data.Skills {
 		place := places[s.TeamWorkspaceID]
+		if _, was := p.state.Rows[s.ID]; was || place == 0 {
+			p.result.Unchanged++
+			continue
+		}
 		name, description, err := p.c.p.CheckSkill(s.Name, s.Files)
 		switch most := p.c.p.MaxSkills(); {
 		case err != nil:
 			p.skip("the skill %.60q of %q: %v", s.Name, called[s.TeamWorkspaceID], err)
 			continue
-		case taken[place][name]:
+		case taken[place][name] != 0:
+			came(s.ID, taken[place][name])
 			p.result.Unchanged++
 			continue
 		case most > 0 && skills[place] >= most:
 			p.skip("the skill %q of %q: a team workspace may have at most %d", name, called[s.TeamWorkspaceID], most)
 			continue
 		}
-		have(place, name)
+		id := p.c.p.NextID()
+		have(place, name, id)
+		came(s.ID, id)
 		p.skills = append(p.skills, skillPlan{fileID: s.ID, files: s.Files, row: teammodel.TeamSkill{
-			ID: p.c.p.NextID(), CreatedAt: accountdata.At(s.CreatedAt, p.now), UpdatedAt: p.now, TeamWorkspaceID: place, Name: name, Description: description, SourceType: "manual",
+			ID: id, CreatedAt: accountdata.At(s.CreatedAt, p.now), UpdatedAt: p.now, TeamWorkspaceID: place, Name: name, Description: description, SourceType: "manual",
 		}})
 		for _, path := range slices.Sorted(maps.Keys(s.Files)) {
 			p.text("Skill of a team workspace", fmt.Sprintf("%s/%s in %q", name, path, called[s.TeamWorkspaceID]), s.Files[path])
@@ -447,7 +471,7 @@ func (p *importPlan) share(places map[int64]int64) {
 			p.seen[s.WorkspaceID] = true
 		}
 	}
-	away, others, coming := 0, 0, map[int64]int{}
+	away, others, nowhere, coming := 0, 0, 0, map[int64]int{}
 	for _, s := range p.in.Data.Shares {
 		// No fork: one is never shared by itself.
 		own, here := p.state.Workspaces[p.mine[s.WorkspaceID]]
@@ -456,6 +480,8 @@ func (p *importPlan) share(places map[int64]int64) {
 			others++
 		case !here || own.ForkOfID != 0:
 			away++
+		case !shared[own.ID] && places[s.TeamWorkspaceID] == 0:
+			nowhere++
 		case !shared[own.ID]:
 			shared[own.ID] = true
 			coming[own.ID] = len(p.shares)
@@ -481,6 +507,9 @@ func (p *importPlan) share(places map[int64]int64) {
 	if away > 0 {
 		p.skip("%s of yours shared with the team and not here yet", accountdata.Some(away, "workspace", "workspaces"))
 		p.result.Notes = append(p.result.Notes, addon.DataNote{Text: accountFirst})
+	}
+	if nowhere > 0 {
+		p.skip("%s of yours in a team workspace that was deleted here: share it with the team by hand", accountdata.Some(nowhere, "workspace", "workspaces"))
 	}
 	if others > 0 {
 		p.skip("%s of others: each of them connects theirs by importing this file again, once they are in the team and their account's data is here", accountdata.Some(others, "shared workspace", "shared workspaces"))
@@ -575,6 +604,9 @@ func (p *importPlan) write(ctx context.Context, r ImportRepository, stored Store
 		return err
 	}
 	if err := r.AddTeamWorkspaces(ctx, p.workspaces); err != nil {
+		return err
+	}
+	if err := r.AddImportedRows(ctx, p.rows); err != nil {
 		return err
 	}
 	for _, s := range p.skills {

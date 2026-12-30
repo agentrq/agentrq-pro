@@ -54,7 +54,7 @@ type (
 	Repository interface {
 		LockImportTeam(ctx context.Context, teamID int64) error
 		ImportState(ctx context.Context, accountID, teamID int64) (projectmodel.ImportState, error)
-		OwnTasks(ctx context.Context, accountID int64, ids []int64) (map[int64]projectmodel.TaskOnIssue, error)
+		OwnTasks(ctx context.Context, accountID int64, ids []int64, hold bool) (map[int64]projectmodel.TaskOnIssue, error)
 		ProjectsWithoutPlace(ctx context.Context, accountID, teamID int64, more int) (short int, why string, err error)
 		AddImport(ctx context.Context, accountID, teamID int64, at time.Time, rows projectmodel.TeamRows) error
 	}
@@ -205,7 +205,7 @@ func originOf(u string) string {
 // Import brings the projects of a team's file into the team, on r, the import's
 // transaction; with write false it only says what it would, and writes nothing.
 func (c *Controller) Import(ctx context.Context, r Repository, in projectentity.TeamDataImport, write bool) (addon.DataFileResult, projectentity.TeamDataImported, error) {
-	p, err := c.plan(ctx, r, in)
+	p, err := c.plan(ctx, r, in, write)
 	if err != nil {
 		return addon.DataFileResult{}, projectentity.TeamDataImported{}, err
 	}

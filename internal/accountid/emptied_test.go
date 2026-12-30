@@ -128,6 +128,7 @@ func ofTeam(team int64) []placed {
 	return []placed{
 		{table: "addon_teams_teams", id: "id", set: map[string]any{"id": team}},
 		{table: "addon_projects_team_keys", id: "team_id", set: map[string]any{"team_id": team}},
+		{table: "addon_teams_imported_rows", id: "file_id", set: map[string]any{"team_id": team, "file_id": team}},
 		{table: "addon_projects_imported_rows", id: "file_id", set: map[string]any{"team_id": team, "file_id": team}},
 		{table: "addon_projects_imported_people", id: "id", set: map[string]any{"team_id": team, "id": team}},
 	}

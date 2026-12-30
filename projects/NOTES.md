@@ -182,9 +182,15 @@ While Projects is off, whoever imports is told that no project comes in.
 - **An issue keeps its number where it is free** in the team, else it has the
   next one, and the check names it. A team here keeps the issue key it has.
 - **`addon_projects_imported_rows` says what a project of a file became, and each
-  milestone, issue, link, workspace and task of it.** It outlives them, so that one deleted here does not come
-  back, and goes with the team. A later file adds to a project; it changes
-  nothing there, not a status either.
+  milestone, issue, link, workspace and task of it.** It outlives them, so that
+  one deleted here does not come back, and goes with the team. A later file adds
+  to a project; it changes nothing there, not a status either: an issue that
+  gets its tasks keeps its status, and theirs is held over (`connect`). Of an
+  issue that is here only tasks and links to Pano docs come in later, as they
+  need the account's own data.
+- **An import holds its tasks with `NOWAIT`** (`OwnTasks`): a task's row is taken
+  before its team's everywhere else, and an import has the team by then. One that
+  somebody is changing is `limit.ErrMeanwhile`, and the import runs again.
 - **What is over a cap stays out with a sentence**, as a project past the
   organization's limit does: the oldest come first.
 - **A link to a page of the old server leads to that page here** when it came

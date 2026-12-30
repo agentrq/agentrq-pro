@@ -117,7 +117,8 @@ func (r *Repo) HoldTeam(ctx context.Context, teamID int64) error {
 	return LockTeam(r.conn(ctx), teamID)
 }
 
-// TeamOfFile is what the team of a file is for the account's organization.
+// TeamOfFile is what the team of a file is for the account's organization. One
+// that another organization made of it is told of only to whoever is in it.
 func (r *Repo) TeamOfFile(ctx context.Context, accountID, fileTeamID int64) (teammodel.TeamOfFile, error) {
 	var out teammodel.TeamOfFile
 	db := r.conn(ctx)
@@ -129,8 +130,17 @@ func (r *Repo) TeamOfFile(ctx context.Context, accountID, fileTeamID int64) (tea
 			return err
 		},
 		func() error {
-			was := db.Model(&teammodel.OrganizationTeam{}).Select("team_id").Where("organization_id = ? AND file_team_id = ?", out.OrganizationID, fileTeamID)
-			return db.Select("id, name").Where("id IN (?)", was).Find(&found).Error
+			of := func() *gorm.DB {
+				return db.Model(&teammodel.OrganizationTeam{}).Select("team_id").Where("file_team_id = ?", fileTeamID)
+			}
+			mine := func() *gorm.DB {
+				return db.Model(&teammodel.TeamMember{}).Select("team_id").Where("user_id = ?", accountID)
+			}
+			// Those they are in, their organization's first, before one of it they
+			// are not in.
+			return db.Select("id, name").Where("id IN (?) OR (id IN (?) AND id IN (?))", of().Where("organization_id = ?", out.OrganizationID), of(), mine()).
+				Order(clause.Expr{SQL: "CASE WHEN id IN (?) THEN 0 ELSE 1 END, CASE WHEN id IN (?) THEN 0 ELSE 1 END, id", Vars: []any{mine(), of().Where("organization_id = ?", out.OrganizationID)}}).
+				Limit(1).Find(&found).Error
 		},
 	)
 	if err != nil || len(found) == 0 {
@@ -159,13 +169,15 @@ func (r *Repo) TeamOfFile(ctx context.Context, accountID, fileTeamID int64) (tea
 
 // ImportState is what the account, and the team, have that an import goes by.
 func (r *Repo) ImportState(ctx context.Context, accountID, teamID int64, now time.Time) (teammodel.ImportState, error) {
-	out := teammodel.ImportState{Workspaces: map[int64]teammodel.OwnWorkspace{}, Files: map[int64]int64{}, Docs: map[int64]string{}}
+	out := teammodel.ImportState{Workspaces: map[int64]teammodel.OwnWorkspace{}, Files: map[int64]int64{}, Docs: map[int64]string{}, Rows: map[int64]int64{}}
 	db := func() *gorm.DB { return r.conn(ctx) }
 	var teams, members int64
 	var workspaces []teammodel.OwnWorkspace
 	var from []teammodel.ImportedWorkspace
 	var docs []PanoDoc
+	var rows []teammodel.ImportedRow
 	err := all(
+		func() error { return db().Where("team_id = ?", teamID).Find(&rows).Error },
 		func() error {
 			return db().Model(&teammodel.TeamMember{}).Where("user_id = ?", accountID).Count(&teams).Error
 		},
@@ -183,7 +195,7 @@ func (r *Repo) ImportState(ctx context.Context, accountID, teamID int64, now tim
 			return db().Select("id, team_id, name_key").Where("team_id = ?", teamID).Find(&out.TeamWorkspaces).Error
 		},
 		func() error {
-			return db().Select("team_workspace_id, name").Where("team_workspace_id IN (?)", db().Model(&teammodel.TeamWorkspace{}).Select("id").Where("team_id = ?", teamID)).Find(&out.Skills).Error
+			return db().Select("id, team_workspace_id, name").Where("team_workspace_id IN (?)", db().Model(&teammodel.TeamWorkspace{}).Select("id").Where("team_id = ?", teamID)).Find(&out.Skills).Error
 		},
 		func() error {
 			return db().Select("workspace_id, user_id, hide_tasks").Where("team_id = ?", teamID).Find(&out.Shares).Error
@@ -193,6 +205,9 @@ func (r *Repo) ImportState(ctx context.Context, accountID, teamID int64, now tim
 		},
 	)
 	out.Teams, out.Members = int(teams), int(members)
+	for _, row := range rows {
+		out.Rows[row.FileID] = row.RowID
+	}
 	for _, w := range workspaces {
 		out.Workspaces[w.ID] = w
 	}
@@ -240,8 +255,14 @@ func (r *Repo) AddImportedTeam(ctx context.Context, team teammodel.Team, first t
 			case was.TeamID == 0:
 				return tx.Create(&from).Error
 			}
-			return tx.Model(&teammodel.OrganizationTeam{}).Where("organization_id = ? AND file_team_id = ?", from.OrganizationID, from.FileTeamID).
-				Updates(map[string]any{"team_id": from.TeamID, "created_at": from.CreatedAt}).Error
+			// Only while it is still the team it was: a colleague may have made
+			// theirs the file's at the same moment.
+			res := tx.Model(&teammodel.OrganizationTeam{}).Where("organization_id = ? AND file_team_id = ? AND team_id = ?", from.OrganizationID, from.FileTeamID, was.TeamID).
+				Updates(map[string]any{"team_id": from.TeamID, "created_at": from.CreatedAt})
+			if res.Error == nil && res.RowsAffected == 0 {
+				return limit.ErrMeanwhile
+			}
+			return res.Error
 		},
 		func() error { return Record(tx, act) },
 		func() error {
@@ -272,6 +293,14 @@ func (r *Repo) AddTeamWorkspaces(ctx context.Context, all []teammodel.TeamWorksp
 		return nil
 	}
 	return r.conn(ctx).CreateInBatches(all, importBatch).Error
+}
+
+// AddImportedRows stores what team workspaces and skills of a file became.
+func (r *Repo) AddImportedRows(ctx context.Context, rows []teammodel.ImportedRow) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	return r.conn(ctx).CreateInBatches(rows, importBatch).Error
 }
 
 // AddTeamSkill stores a new skill of a team workspace with its files, which are

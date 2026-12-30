@@ -353,7 +353,7 @@ func (r *Repo) deleteTeamRows(tx *gorm.DB, teamID int64, act teammodel.TeamManag
 	if err := r.deps.TeamDeleting(tx, teamID); err != nil {
 		return nil, err
 	}
-	for _, m := range []any{&teammodel.TeamMember{}, &teammodel.TeamInvitation{}, &teammodel.WorkspaceShare{}, &teammodel.PanoDocShare{}, &teammodel.TeamWorkspaceGitSync{}, &teammodel.TeamWorkspace{}, &teammodel.OrganizationTeam{}} {
+	for _, m := range []any{&teammodel.TeamMember{}, &teammodel.TeamInvitation{}, &teammodel.WorkspaceShare{}, &teammodel.PanoDocShare{}, &teammodel.TeamWorkspaceGitSync{}, &teammodel.TeamWorkspace{}, &teammodel.OrganizationTeam{}, &teammodel.ImportedRow{}} {
 		if err := tx.Where("team_id = ?", teamID).Delete(m).Error; err != nil {
 			return nil, err
 		}

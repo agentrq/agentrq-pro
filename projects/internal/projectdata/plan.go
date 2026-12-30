@@ -86,13 +86,15 @@ type (
 		team      *teamPlan
 		// ids are what the file's projects and milestones became, issues its
 		// issues and links its links.
-		ids      map[int64]int64
-		issues   map[int64]*issuePlan
-		byNumber map[int64]*issuePlan
-		links    map[int64]int64
-		people   map[int64]int64 // by their id in the file
-		rows     projectmodel.TeamRows
-		result   addon.DataFileResult
+		ids        map[int64]int64
+		issues     map[int64]*issuePlan
+		byNumber   map[int64]*issuePlan
+		links      map[int64]int64
+		linked     map[int64]map[int64]bool // the keys of what issues here link to
+		linkedDocs int                      // links to docs that issues here get
+		people     map[int64]int64          // by their id in the file
+		rows       projectmodel.TeamRows
+		result     addon.DataFileResult
 		// What does not come along, to be said once for all projects.
 		led, assigned, tasks, docs, others, away, capped int
 		// working are the account's workspaces that go on on a project, both by
@@ -107,7 +109,7 @@ func (p *plan) skip(format string, args ...any) {
 
 // plan works out what comes in: an *addon.Refusal of the file when it is not
 // one an export wrote.
-func (c *Controller) plan(ctx context.Context, r Repository, in projectentity.TeamDataImport) (*plan, error) {
+func (c *Controller) plan(ctx context.Context, r Repository, in projectentity.TeamDataImport, hold bool) (*plan, error) {
 	if err := check(in.Data); err != nil {
 		return nil, err
 	}
@@ -116,7 +118,7 @@ func (c *Controller) plan(ctx context.Context, r Repository, in projectentity.Te
 		byNumber: map[int64]*issuePlan{}, links: map[int64]int64{}, people: map[int64]int64{},
 		team: &teamPlan{id: in.TeamID, file: in.Data, used: map[int64]bool{}},
 	}
-	if err := p.read(ctx, r); err != nil {
+	if err := p.read(ctx, r, hold); err != nil {
 		return nil, err
 	}
 	if err := p.choose(ctx, r); err != nil {
@@ -143,8 +145,9 @@ func (c *Controller) plan(ctx context.Context, r Repository, in projectentity.Te
 	return p, nil
 }
 
-// read holds what the import adds to, and reads it.
-func (p *plan) read(ctx context.Context, r Repository) (err error) {
+// read holds what the import adds to, and reads it: with hold the account's
+// tasks too, so that what an issue has of them is true as it is written.
+func (p *plan) read(ctx context.Context, r Repository, hold bool) (err error) {
 	if err := r.LockImportTeam(ctx, p.in.TeamID); err != nil {
 		return err
 	}
@@ -154,7 +157,14 @@ func (p *plan) read(ctx context.Context, r Repository) (err error) {
 	for _, o := range p.state.People {
 		p.people[o.FileID] = o.ID
 	}
-	p.tasksHere, err = r.OwnTasks(ctx, p.in.AccountID, tasksNamed(p.in.Data))
+	p.linked = map[int64]map[int64]bool{}
+	for _, l := range p.state.IssueLinks {
+		if p.linked[l.IssueID] == nil {
+			p.linked[l.IssueID] = map[int64]bool{}
+		}
+		p.linked[l.IssueID][l.KeyHash] = true
+	}
+	p.tasksHere, err = r.OwnTasks(ctx, p.in.AccountID, tasksNamed(p.in.Data), hold)
 	return err
 }
 
@@ -402,8 +412,12 @@ func (p *plan) atPtr(t *time.Time) *time.Time {
 	return &at
 }
 
-// came notes what a row of the file became.
+// came notes what a row of the file became, the first time: a task may be on
+// another issue in a later file.
 func (p *plan) came(t *teamPlan, fileID, id int64) {
+	if _, was := p.state.Rows[fileID]; was {
+		return
+	}
 	p.rows.Imported = append(p.rows.Imported, projectmodel.ImportedRow{TeamID: t.id, FileID: fileID, RowID: id})
 }
 
@@ -536,17 +550,7 @@ func (p *plan) fillIssue(t *teamPlan, pr *projectPlan, i *issuePlan) {
 			continue
 		}
 		keys[to.KeyHash] = true
-		to.ID, to.TeamID, to.IssueID = p.c.p.NextID(), t.id, i.id
-		to.Source = projectmodel.IssueLinkSourceManual
-		if l.Auto {
-			to.Source = projectmodel.IssueLinkSourceAuto
-		}
-		if l.FromTaskID > 0 && p.hasTask(l.FromTaskID) {
-			to.FromTaskID = l.FromTaskID
-		}
-		to.AddedByUserID, to.ByWorkspaceID, to.RemovedAt, to.CreatedAt = p.by(t, l.Made.By), p.in.Workspaces[l.Made.WorkspaceID], p.atPtr(l.RemovedAt), p.at(l.Made.At)
-		p.links[l.ID] = to.ID
-		p.rows.IssueLinks = append(p.rows.IssueLinks, to)
+		p.link(t, i.id, l, to)
 	}
 	waits := map[int64]bool{i.id: true}
 	for _, b := range f.BlockedBy {
@@ -567,10 +571,41 @@ func (p *plan) fillIssue(t *teamPlan, pr *projectPlan, i *issuePlan) {
 	}
 }
 
-// connect puts the account's tasks that were not here, or not in the team,
-// when their issue came in on it. One that was, and was taken off it here, stays
-// off, and nothing else of an issue that is here changes.
+// link plans a link of the file on an issue, which goes to to.
+func (p *plan) link(t *teamPlan, issueID int64, l projectentity.DataLink, to projectmodel.IssueLink) {
+	to.ID, to.TeamID, to.IssueID = p.c.p.NextID(), t.id, issueID
+	to.Source = projectmodel.IssueLinkSourceManual
+	if l.Auto {
+		to.Source = projectmodel.IssueLinkSourceAuto
+	}
+	if l.FromTaskID > 0 && p.hasTask(l.FromTaskID) {
+		to.FromTaskID = l.FromTaskID
+	}
+	to.AddedByUserID, to.ByWorkspaceID, to.RemovedAt, to.CreatedAt = p.by(t, l.Made.By), p.in.Workspaces[l.Made.WorkspaceID], p.atPtr(l.RemovedAt), p.at(l.Made.At)
+	p.links[l.ID] = to.ID
+	p.rows.IssueLinks = append(p.rows.IssueLinks, to)
+	p.came(t, l.ID, to.ID)
+}
+
+// connect puts the account's tasks, and the links to its Pano docs, that were
+// not here, or not in the team, when their issue came in on it. One that was, and
+// was taken off it here, stays off, and nothing else of an issue that is here
+// changes.
 func (p *plan) connect(k knownIssue) {
+	keys := p.linked[k.id]
+	for _, l := range k.file.Links {
+		if _, was := p.state.Rows[l.ID]; was || l.DocID == 0 {
+			continue
+		}
+		if to, ok := p.linkTo(p.team, l); ok && !keys[to.KeyHash] && p.room(len(keys), p.c.p.Caps.MaxLinksPerIssue) {
+			if keys == nil {
+				keys = map[int64]bool{}
+			}
+			keys[to.KeyHash] = true
+			p.link(p.team, k.id, l, to)
+			p.linkedDocs++
+		}
+	}
 	for _, task := range k.file.Tasks {
 		_, was := p.state.Rows[task.ID]
 		switch {
@@ -783,6 +818,7 @@ func (p *plan) count() {
 	for _, n := range []addon.AccountDataCount{
 		{Label: "Projects", N: len(p.rows.Projects)}, {Label: "Milestones", N: len(p.rows.Milestones)}, {Label: "Issues", N: len(p.rows.Issues)},
 		{Label: "Links on projects", N: len(p.rows.Links)}, {Label: "Workspaces of yours on projects", N: len(p.rows.Workspaces)}, {Label: "Tasks of yours on issues", N: len(p.rows.IssueTasks)},
+		{Label: "Links to your Pano docs on issues that are here", N: p.linkedDocs},
 	} {
 		if n.N > 0 {
 			p.result.Counts = append(p.result.Counts, n)

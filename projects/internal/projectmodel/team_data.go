@@ -78,6 +78,8 @@ type ImportState struct {
 	Workspaces []ProjectWorkspace
 	Milestones []ProjectMilestone
 	People     []ImportedPerson
+	// IssueLinks are what its issues link to: the issue and the key.
+	IssueLinks []IssueLink
 	// Parents are what each of the account's workspaces is, itself or for a
 	// fork its parent, and Names what they are called.
 	Parents map[int64]int64
