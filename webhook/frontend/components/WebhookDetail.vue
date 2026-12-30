@@ -74,6 +74,13 @@
           Deliveries are retried. If none succeeds within a day of then, the webhook is turned off and you are emailed.
         </span>
       </div>
+      <div v-else-if="state === 'imported'" data-test="webhook-imported-banner" :class="[BANNER, 'bg-amber-50 dark:bg-amber-500/10 border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-200']">
+        <svg class="w-4 h-4 shrink-0 mt-px" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495ZM10 5a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 10 5Zm0 9a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z" clip-rule="evenodd" /></svg>
+        <span>
+          <strong>Brought in from another server, and not sending yet.</strong>
+          It has a new signing secret here. Give it to your endpoint, then turn the webhook on: that checks the endpoint.
+        </span>
+      </div>
 
       <!-- The signing secret. Unlike a hook's token it is kept sealed, not
            hashed, since every delivery is signed with it, so it can be shown again. -->

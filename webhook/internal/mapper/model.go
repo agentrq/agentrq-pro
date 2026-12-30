@@ -52,7 +52,8 @@ func FromStoredWebhookEntityToModel(w entity.StoredWebhook) model.Webhook {
 	return model.Webhook{
 		ID: w.ID, WorkspaceID: w.WorkspaceID, UserID: w.UserID, URL: w.URL, Description: w.Description,
 		Events: eventsJSON(w.Events), Secret: w.SealedSecret, Enabled: w.Enabled,
-		CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt,
+		DisabledReason: w.DisabledReason,
+		CreatedAt:      w.CreatedAt, UpdatedAt: w.UpdatedAt,
 	}
 }
 

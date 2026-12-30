@@ -131,7 +131,8 @@ var sealing = map[string]struct {
 	times   int
 	columns []string
 }{
-	"webhook/internal/controller/webhook.go:Create": {1, []string{"addon_webhook_webhooks.secret"}},
+	"webhook/internal/controller/account_data.go:ImportAccountData": {1, []string{"addon_webhook_webhooks.secret"}},
+	"webhook/internal/controller/webhook.go:Create":                 {1, []string{"addon_webhook_webhooks.secret"}},
 	// The secret replaced moves to prev_secret as it is.
 	"webhook/internal/controller/webhook.go:RotateSecret": {1, []string{"addon_webhook_webhooks.secret", "addon_webhook_webhooks.prev_secret"}},
 	// What its callers store.
