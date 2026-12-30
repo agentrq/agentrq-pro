@@ -43,7 +43,7 @@ AgentRQ, the `agentrq` submodule.
 - **Each owner chooses whose memory their own workspace's index lists (`addon_teams_memory_exclusions`, no row = included).** `teamview.MemoryPeers` is the one filter, for the index and for `<workspaceId>/<name>` alike, given to the memory tool and Git Sync as the Teams add-on's parts' `WorkspaceMemory` (`teamparts`); a row never touches the teammate's side. A row outlives an unshare, but leaving, a removal and a team's deletion drop every row between two people who no longer share a team (`dropStaleExclusions`), so a teammate who comes back starts included.
 - **A person reads a teammate's memory from their own workspace (`teammateWorkspace`): its `TeamPeers`, then `CanReadWorkspaceInTeam`, then the owner's own `ListMemories`/`GetMemory`.** Not `MemoryPeers`: a row in `addon_teams_memory_exclusions` is what your agent reads, never what you may.
 - **A share can hold its tasks or memory back (`hide_*`, stored negated so an old row shares both; a `default:true` would drop a false on INSERT).** Tasks: `CanReadTasksInTeam`, `ListTeamReaders` and the task list; memory: `ListTeamPeerWorkspaces`, which keeps the workspace itself. `CanReadWorkspaceInTeam` ignores them, since the memory read uses it. `hide_skills` is no longer set: only the startup link conversion reads it, so a share change leaves it as it was.
-- **A file's link in team mode is the team's route** (`/api/v1/teams/:teamId/tasks/:taskId/attachments/:id`), in every response and event. The public `/storage` link has no session, so a teammate would keep the file after the share ends.
+- **A file's link in team mode is the team's route** (`/api/v1/teams/:teamId/tasks/:taskId/attachments/:id`), in every response and event. The public `/storage` link has no session, so a teammate would keep the file after the share ends. A card names its images by the same links, inside the message's metadata: they change with the files', or the page refuses them as no file of the message.
 - **Team task events go on the account stream as `team.<type>` with `teamId`.** The plain type would land in the Me pages, which list and cache the account's own tasks. Readers are queried at every event, never cached, so an unshare, a removal or an archive stops them at once. They are the readers of the task's current workspace: an event for a task that has moved since goes to no team.
 - **A team workspace's skills write activity only for create, delete, give and opt changes**: each writes a management activity and a `team.skill.*` event; a file save writes neither, or an agent's edits flood both. See [Team skills](#team-skills).
 - **The team REST routes are the add-on's (`teamapi.Routes`), added on the signed-in `/api/v1` router after every core route, as an add-on's `Parts.Routes` are.** Core's handler has no team route: `TestServer_NoRouteOfTheServersTakesATeamRoute` (`server_api_test.go`) fails when a core route would answer a team route's method and path first. A team error is answered by `teamErrorBody` with the status and body core answered it with when the routes were its own (`teamapi/errors_test.go` pins them); core's error mapping no longer knows team errors.
@@ -116,6 +116,11 @@ account skills are in [AgentRQ's notes on skills](https://github.com/agentrq/age
   So `people` come last, and no list may have another's name.
 - **An export's notes are sent in one header**, of which a proxy may take 4 KB:
   few, and with names cut short.
+- **A server's admin can keep teams or projects out of every file**
+  (`addon.ExportWithout`): AgentRQ refuses the file and leaves out the sections
+  of what is off, but cannot see what one add-on writes of another. Without
+  projects, a team's file has none of Projects' lists and says so, and a later
+  file that has them brings them in.
 - **The team's activity says who exported it before anybody has the file**: an
   export that cannot be recorded fails. The audit line (`team.export`) comes
   from AgentRQ's `Exported`, with ids and counts, and a code for an error, whose

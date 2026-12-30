@@ -271,11 +271,16 @@ const notedTeams = 3
 
 // FromAccountDataToExportNotes says of the teams of an account that is about to
 // be exported that each has a file of its own, and where, and
-// in which order they are imported.
-func FromAccountDataToExportNotes(d teamentity.AccountData) []addon.DataNote {
+// in which order they are imported. without are the add-ons whose data is in no
+// file of this server (addon.ExportWithout).
+func FromAccountDataToExportNotes(d teamentity.AccountData, without []string) []addon.DataNote {
 	var out []addon.DataNote
+	what := "The team %.40q and its projects are not in this file. A team has an export of its own."
+	if slices.Contains(without, "projects") {
+		what = "The team %.40q is not in this file. A team has an export of its own, without its projects."
+	}
 	for _, t := range d.Teams[:min(len(d.Teams), notedTeams)] {
-		out = append(out, addon.DataNote{Text: fmt.Sprintf("The team %.40q and its projects are not in this file. A team has an export of its own.", t.Name),
+		out = append(out, addon.DataNote{Text: fmt.Sprintf(what, t.Name),
 			Link: "/teams/" + accountdata.FormatID(t.ID) + "/settings?tab=data", LinkText: "Export the team"})
 	}
 	if more := len(d.Teams) - len(out); more > 0 {

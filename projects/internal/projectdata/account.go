@@ -7,6 +7,7 @@ package projectdata
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/agentrq/agentrq/backend/addon"
 
@@ -20,13 +21,21 @@ type AccountRepository interface {
 	ImportedProjects(ctx context.Context, accountID int64, fileIDs []int64) (map[int64]projectmodel.Project, error)
 }
 
-// ExportAccount is what the account's file has of its teams' projects.
+// ExportAccount is what the account's file has of its teams' projects. What
+// they are called is their team's: while the server's admin lets no team into a
+// file, it has their ids alone, by which a trigger still finds its project.
 func (c *Controller) ExportAccount(ctx context.Context, accountID int64) (projectentity.AccountData, error) {
 	rows, err := c.p.Reader.AccountProjects(ctx, accountID)
 	if err != nil {
 		return projectentity.AccountData{}, err
 	}
-	return projectmapper.FromProjectModelsToAccountData(rows), nil
+	d := projectmapper.FromProjectModelsToAccountData(rows)
+	if slices.Contains(addon.ExportWithout(ctx), "teams") {
+		for i := range d.Projects {
+			d.Projects[i].Name = ""
+		}
+	}
+	return d, nil
 }
 
 // ImportAccount says which project here each trigger of the file creates its
@@ -56,7 +65,11 @@ func (c *Controller) ImportAccount(ctx context.Context, r AccountRepository, in 
 			out.Triggers[t.ID] = addon.AccountDataTarget{ID: p.ID, Name: p.Name}
 			continue
 		}
-		out.Skipped = append(out.Skipped, fmt.Sprintf("the project %.60q of trigger %.60q is not here: import its team's file first, or make the trigger again once it is", names[t.ProjectID], t.Title))
+		project := "the project"
+		if name := names[t.ProjectID]; name != "" {
+			project = fmt.Sprintf("the project %.60q", name)
+		}
+		out.Skipped = append(out.Skipped, fmt.Sprintf("%s of trigger %.60q is not here: import its team's file first, or make the trigger again once it is", project, t.Title))
 	}
 	return out, nil
 }

@@ -129,6 +129,6 @@ func exportNotes(data *teamdata.Controller) func(ctx context.Context, accountID,
 		if err != nil {
 			return nil, err
 		}
-		return teammapper.FromAccountDataToExportNotes(d), nil
+		return teammapper.FromAccountDataToExportNotes(d, addon.ExportWithout(ctx)), nil
 	}
 }

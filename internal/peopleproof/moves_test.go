@@ -18,6 +18,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/agentrq/agentrq/backend/addon/servertest"
 )
 
 // download is a file p exports, unpacked.
@@ -161,6 +163,58 @@ func TestATeamMovesWithItsProjects(t *testing.T) {
 	status, shown, raw = s.check(own, imports, file, "")
 	if status != http.StatusOK || !shown.shows("Team", "a new team with you alone in it") || strings.Contains(raw, "ask to be invited") {
 		t.Errorf("Cem, on his own: %d %s", status, clip(raw))
+	}
+}
+
+// While the admin of the old server has switched project exports off, no file has
+// anything of a project, nor the trigger into one, and each says so. The team
+// comes in without them, and a file that has them brings them later.
+func TestATeamMovesWithoutItsProjects(t *testing.T) {
+	const imports = "/data/team/import"
+	old := serve(t)
+	ada := old.signIn("ada@acme.example")
+	m := &maker{s: old, p: ada, tag: "ada", of: things{}}
+	team := m.pick(m.call("POST", "/teams", `{"name":"Crew"}`), "id")
+	m.call("PUT", "/teams/"+team+"/issue-key", `{"issueKey":"CTX"}`)
+	project := m.pick(m.call("POST", "/teams/"+team+"/projects", `{"name":"Launch","description":"All of it"}`), "project.id")
+	m.call("POST", "/teams/"+team+"/issues", `{"projectId":"`+project+`","title":"Build it"}`)
+	event := m.pick(m.call("POST", "/events", `{"name":"deployed"}`), "event.id")
+	m.call("POST", "/events/"+event+"/triggers", `{"targetKind":"project","targetId":"`+project+`","title":"Check it","body":"after a deploy"}`)
+	full := old.download(ada, "/data/team/export?of="+team)
+	if !strings.Contains(full, "Launch") || !strings.Contains(full, "Build it") {
+		t.Fatalf("with them on, the team's file is %s", clip(full))
+	}
+	// The servers of one process share the switch, as the last one started has it.
+	// This one has no add-ons, so theirs stay on the old server's database, and
+	// are registered again once the subtest ends.
+	t.Run("switched off", func(t *testing.T) {
+		servertest.Start(t, servertest.Options{Config: map[string]string{"account": "projectExportsOff: true"}})
+	})
+	exported := func(path string) (file, notes string) {
+		got := plain(old.send(ada, request{method: http.MethodGet, path: "/api/v1" + path}))
+		if got.status != http.StatusOK {
+			t.Fatalf("%s: %d %s", path, got.status, clip(got.body))
+		}
+		return got.body, got.header.Get("X-Agentrq-Export-Notes")
+	}
+	file, said := exported("/data/team/export?of=" + team)
+	account, alsoSaid := exported("/account/export")
+	for name, text := range map[string]string{"the team's file": file, "the account's file": account} {
+		if found := held(text, nil, []string{"launch", "all of it", "build it", "check it", strings.ToLower(project)}); len(found) != 0 {
+			t.Errorf("%s has %v: %s", name, found, clip(text))
+		}
+	}
+	if !strings.Contains(said, "switched off exports of projects") || !strings.Contains(alsoSaid, "switched off exports of projects") || !strings.Contains(alsoSaid, "without its projects") || strings.Contains(alsoSaid, "and its projects") {
+		t.Errorf("the exports say %s, and %s", clip(said), clip(alsoSaid))
+	}
+
+	s := serve(t)
+	ada = s.signIn("ada@acme.example")
+	if a := s.bring(ada, imports, file); a.count("Teams") != 1 || a.count("Projects") != 0 || a.count("Issues") != 0 {
+		t.Errorf("without its projects: %+v", a)
+	}
+	if a := s.bring(ada, imports, full); a.count("Teams") != 0 || a.count("Projects") != 1 || a.count("Issues") != 1 {
+		t.Errorf("with them, later: %+v", a)
 	}
 }
 

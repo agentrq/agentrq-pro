@@ -155,6 +155,9 @@ here as well.
 - **Issues are read a page at a time, by their number** (`IssueRows`), and never
   with the projects: a team may have tens of thousands. One on a project made
   since the projects were read is left out with it.
+- **What a project is called is its team's**: while the server's admin lets no
+  team into a file, the account's section has the projects' ids alone, by which
+  a trigger still finds its project.
 - **An account's section has the names of its projects alone**, so that AgentRQ
   asks Projects where the file's triggers go. A trigger goes to what its project
   became in a team the account is in (`ImportedProjects`). It is AgentRQ's to

@@ -7,6 +7,7 @@ package projects
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sync/atomic"
 
 	"gorm.io/gorm"
@@ -56,9 +57,16 @@ var brings atomic.Pointer[bringer]
 // projectsOff is what whoever exports a team is told while Projects is off.
 const projectsOff = "Projects are turned off on this server, so none are in this file. If the team has any, have them turned on again first, and export the team once more."
 
+// projectsKept is what they are told while the server's admin lets no project
+// into a file.
+const projectsKept = "The admin of this server has switched off exports of projects, so the team's projects and issues are not in this file."
+
 // teamData writes Projects' part of a team's file: nothing while the add-on is
 // off, whose pages show nobody the projects either.
 func teamData(ctx context.Context, teamID int64, w addon.DataFileWriter) (teamentity.TeamDataPart, error) {
+	if slices.Contains(addon.ExportWithout(ctx), "projects") {
+		return teamentity.TeamDataPart{Missing: projectsKept}, nil
+	}
 	b := brings.Load()
 	if b == nil {
 		return teamentity.TeamDataPart{Missing: projectsOff}, nil
