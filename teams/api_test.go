@@ -5,6 +5,7 @@
 package teams
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -14,6 +15,8 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq-pro/internal/accountdata/accountdatatest"
+	"github.com/agentrq/agentrq-pro/teams/teamentity"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -178,6 +181,9 @@ func TestAddHooks(t *testing.T) {
 			},
 			PanoDocUnshared: func(tx *gorm.DB, teamID, docID int64) error { return call(tx, "PanoDocUnshared", teamID, docID) },
 			AccountIDReset:  func(tx *gorm.DB, oldID, newID int64) error { return call(tx, "AccountIDReset", oldID, newID) },
+			TeamData: func(_ context.Context, teamID int64, w addon.DataFileWriter) (teamentity.TeamDataPart, error) {
+				return teamentity.TeamDataPart{Issues: 1}, errors.Join(w.Set(name, teamID), call(&gorm.DB{}, "TeamData", teamID))
+			},
 		}
 	}
 	AddHooks(recording("a", false))
@@ -209,6 +215,12 @@ func TestAddHooks(t *testing.T) {
 		t.Errorf("calls %q, locked %d; want %q, 42", calls, locked, want)
 	}
 
+	// A team's file has each one's part, or there is none.
+	f := &accountdatatest.File{}
+	if _, err := teamDataParts(t.Context(), 1, f); !errors.Is(err, errRefused) || !slices.Equal(f.Names(), []string{"a", "b"}) {
+		t.Errorf("a part that fails: %v, written %v", err, f.Names())
+	}
+
 	// With none failing, every one runs.
 	added.mu.Lock()
 	added.all = added.all[:2]
@@ -216,5 +228,9 @@ func TestAddHooks(t *testing.T) {
 	calls = nil
 	if err := hookDeps(nil).PanoDocUnshared(tx, 2, 8); err != nil || !slices.Equal(calls, []string{"a PanoDocUnshared[2 8]"}) {
 		t.Errorf("PanoDocUnshared = %v, calls %q", err, calls)
+	}
+	f = &accountdatatest.File{}
+	if parts, err := teamDataParts(t.Context(), 5, f); err != nil || len(parts) != 1 || parts[0].Issues != 1 || f.Data() != `{"a":5}` {
+		t.Errorf("the parts are %+v, %v, written %s", parts, err, f.Data())
 	}
 }

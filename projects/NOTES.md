@@ -143,17 +143,27 @@ them, which a member's task works on.
   (`internal/accountid/emptied_test.go`). A team it was alone in ends, which
   is `TeamDeleting`.
 
-## An account's export and import (`projectdata`)
+## A team's file, and an account's (`projectdata`)
 
-It goes after Teams' part, which says what a team of the file is here
-(`AccountDataImport.NewID`); the projects of a team that stays out do too.
-[Teams' rules](../teams/NOTES.md#an-accounts-export-and-import-teamdata) hold
+Projects writes its lists into the team's file (`teams.Hooks.TeamData`), and
+[Teams' rules](../teams/NOTES.md#a-teams-file-and-an-accounts-teamdata) hold
 here as well.
 
-- **A section holds the projects of the account's teams, whole**: any member
-  reads them all. Others in it are a list of names, and never an account's id.
-  Of what is theirs, a workspace on a project or a task on an issue, there is
-  only how many; a line of history or a link that names their task names none.
+- **The file has the team's projects, whole**, with everybody's workspaces and
+  tasks on them by their ids, as each member sees them. People are ids too,
+  whom Teams' part names. While Projects is off the file has no projects.
+- **Issues are read a page at a time, by their number** (`IssueRows`), and never
+  with the projects: a team may have tens of thousands. One on a project made
+  since the projects were read is left out with it.
+- **An account's section has the names of its projects alone**, so that AgentRQ
+  asks Projects where the file's triggers go. A trigger goes to what its project
+  became in a team the account is in (`ImportedProjects`). It is AgentRQ's to
+  import: whoever approves it is shown the name the project has here. One whose
+  project is not here is named in the check.
+
+What follows is the import of a team's file, which is not wired yet: `Check`
+and `Import` have their tests, and no caller.
+
 - **What somebody else did stays theirs, by name** (`ImportedPerson`): the row
   names them by an id no account has, where it names an account otherwise.
   `WithImported` puts their names in, wherever `people.Users` does. The name is
@@ -181,12 +191,5 @@ here as well.
   along. The export says which links are its own (`own`), as this server cannot
   know the old one's address.
 - **The agents' names do not come along.**
-- **A trigger into a project is AgentRQ's to import**, from its own part of the
-  file: the section must not repeat them, or an edited file shows whoever
-  approves it one thing and brings in another. The section only answers which
-  project here each goes to (`aim`), an archived one too, as archiving keeps a
-  trigger. Milestones and issues share the file's ids and are no target. A
-  trigger from before the last file is never given, though a project left out
-  then may come in now: the check names such projects (`say`).
 - **2,000 issues with 3 MB of text, 40,000 lines of history and 6,000 links
   are 9 MB, 1.8 MB packed** (measured 2026-12-29); a section may have 64 MB.

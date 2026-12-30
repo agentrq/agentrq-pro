@@ -18,41 +18,105 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
-// An export reads the teams the account is in, and of what is shared with
-// them its own alone.
-func TestAccountTeams(t *testing.T) {
+// A member reads all of the team that its file holds, whoever's it is, and
+// nothing of another team's.
+func TestTeamRows(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
 		seedAccounts(t, db)
-		got, err := r.AccountTeams(t.Context(), tsAlice, teamT0)
+		if err := db.Model(&Workspace{}).Where("id = ?", 200).Update("archived_at", teamT0).Error; err != nil {
+			t.Fatal(err)
+		}
+		got, err := r.TeamRows(t.Context(), 1, tsAlice, teamT0)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(got.Teams) != 1 || got.Teams[0].ID != 1 || !maps.Equal(got.Members, map[int64]int{1: 2}) || !maps.Equal(got.Invitations, map[int64]int{1: 3}) {
-			t.Errorf("the teams are %+v of %v members and %v invitations", got.Teams, got.Members, got.Invitations)
+		var members, places, shares, docs, others []int64
+		for _, m := range got.Members {
+			members = append(members, m.UserID)
 		}
-		var places, shares, docs []int64
 		for _, w := range got.Workspaces {
 			places = append(places, w.ID)
 		}
 		for _, s := range got.Shares {
 			shares = append(shares, s.WorkspaceID)
+			if s.UserID != tsAlice {
+				others = append(others, s.WorkspaceID)
+			}
 		}
 		for _, d := range got.Docs {
 			docs = append(docs, d.DocID)
 		}
-		if !slices.Equal(places, []int64{tsBackend, tsDocs}) || !slices.Equal(shares, []int64{100, 104}) || !slices.Equal(docs, []int64{7}) || !slices.Equal(got.GitSyncs, []int64{tsBackend, tsDocs}) {
-			t.Errorf("team workspaces %v, shares %v, docs %v, Git Sync %v", places, shares, docs, got.GitSyncs)
+		if got.Team.ID != 1 || got.Invitations != 3 || !slices.Equal(members, []int64{tsAlice, tsBob}) || !slices.Equal(places, []int64{tsBackend, tsDocs}) ||
+			!slices.Contains(others, 200) || !slices.Contains(shares, 100) || !slices.Equal(docs, []int64{7, 8}) || !slices.Equal(got.GitSyncs, []int64{tsBackend, tsDocs}) {
+			t.Errorf("the team %d has %d invitations, members %v, team workspaces %v, shares %v, docs %v, Git Sync %v", got.Team.ID, got.Invitations, members, places, shares, docs, got.GitSyncs)
 		}
 		if len(got.Skills) != 3 || got.Skills[0].Name != "deploy" {
 			t.Errorf("skills %+v", got.Skills)
 		}
-		// Those long expired are no longer open.
-		if got, err := r.AccountTeams(t.Context(), tsAlice, teamT0.AddDate(1, 0, 0)); err != nil || len(got.Invitations) != 0 {
-			t.Errorf("a year on, %v are invited, %v", got.Invitations, err)
+		// The name of an archived one is its owner's to see.
+		if _, archived := got.Names[200]; archived || got.Names[100] == "" {
+			t.Errorf("the shared workspaces are called %v", got.Names)
 		}
-		failTeamStatement(t, db, "row", "addon_teams_members", 0)
-		if _, err := r.AccountTeams(t.Context(), tsAlice, teamT0); err == nil {
-			t.Error("a count that fails is no error")
+		// Those long expired are no longer open.
+		if got, err := r.TeamRows(t.Context(), 1, tsBob, teamT0.AddDate(1, 0, 0)); err != nil || got.Invitations != 0 {
+			t.Errorf("a year on, %d are invited, %v", got.Invitations, err)
+		}
+		for name, ask := range map[string][2]int64{"somebody not in it": {1, tsErin}, "of no team": {404, tsAlice}, "a member of a team that is gone": {99, tsCarol}} {
+			if got, err := r.TeamRows(t.Context(), ask[0], ask[1], teamT0); !errors.Is(err, addon.ErrNotFound) || got.Team.Name != "" || len(got.Members)+len(got.Shares) != 0 {
+				t.Errorf("%s reads %+v, %v", name, got, err)
+			}
+		}
+		failTeamStatement(t, db, "query", "addon_teams_skills", 0)
+		if _, err := r.TeamRows(t.Context(), 1, tsAlice, teamT0); !errors.Is(err, errTeamDB) {
+			t.Errorf("skills that cannot be read: %v", err)
+		}
+	})
+}
+
+// The record of an export is a member's: whoever left meanwhile gets no file.
+func TestRecordExport(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
+		seedAccounts(t, db)
+		act := teammodel.TeamManagementActivity{ID: 900, TeamID: 1, ActorUserID: tsBob, Action: teammodel.TeamActivityTeamExported, CreatedAt: teamT0}
+		if err := r.RecordExport(t.Context(), act); err != nil {
+			t.Fatal(err)
+		}
+		act.ID, act.ActorUserID = 901, tsErin
+		if err := r.RecordExport(t.Context(), act); !errors.Is(err, addon.ErrNotFound) {
+			t.Errorf("somebody not in it: %v", err)
+		}
+		var ids []int64
+		if err := db.Model(&act).Where("action = ?", teammodel.TeamActivityTeamExported).Pluck("id", &ids).Error; err != nil || !slices.Equal(ids, []int64{900}) {
+			t.Errorf("recorded %v, %v", ids, err)
+		}
+	})
+}
+
+func TestAccountTeams(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
+		seedAccounts(t, db)
+		if got, err := r.AccountTeams(t.Context(), tsErin); err != nil || len(got) != 1 || got[0].ID != 3 || got[0].Name != "solo" {
+			t.Errorf("Erin is in %+v, %v", got, err)
+		}
+	})
+}
+
+// What an account's workspaces were called is kept as its last file has it, an
+// account's own.
+func TestKeepImportedWorkspaces(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
+		keep := func(rows ...teammodel.ImportedWorkspace) {
+			t.Helper()
+			if err := r.KeepImportedWorkspaces(t.Context(), rows); err != nil {
+				t.Fatal(err)
+			}
+		}
+		keep()
+		keep(teammodel.ImportedWorkspace{UserID: tsErin, FileWorkspaceID: 10, WorkspaceID: 500}, teammodel.ImportedWorkspace{UserID: tsErin, FileWorkspaceID: 11, WorkspaceID: 501})
+		keep(teammodel.ImportedWorkspace{UserID: tsErin, FileWorkspaceID: 10, WorkspaceID: 502}, teammodel.ImportedWorkspace{UserID: tsBob, FileWorkspaceID: 10, WorkspaceID: 200})
+		var rows []teammodel.ImportedWorkspace
+		if err := db.Order("workspace_id").Find(&rows).Error; err != nil || !slices.Equal(rows, []teammodel.ImportedWorkspace{{UserID: tsBob, FileWorkspaceID: 10, WorkspaceID: 200}, {UserID: tsErin, FileWorkspaceID: 11, WorkspaceID: 501}, {UserID: tsErin, FileWorkspaceID: 10, WorkspaceID: 502}}) {
+			t.Errorf("kept %+v, %v", rows, err)
 		}
 	})
 }

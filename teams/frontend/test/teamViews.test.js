@@ -18,6 +18,7 @@ vi.mock('../../../agentrq/frontend/src/api', async (importOriginal) => ({
   ...(await importOriginal()),
   fetchUser: vi.fn(),
   fetchWorkspaces: vi.fn(),
+  exportDataFile: vi.fn(),
 }))
 vi.mock('../api', async (importOriginal) => ({
   ...(await importOriginal()),
@@ -266,7 +267,7 @@ describe('the team settings page', () => {
     const page = d$('[data-test=team-settings]');
     expect(text(page.querySelector('h1'))).toBe('Core');
     expect(text(page.querySelector('h1 + p'))).toBe('Team settings · 3 members');
-    expect(d$$('[role=tab]').map(text)).toEqual(['Members', 'Invitations 2', 'Activity', 'Your workspaces', 'Danger Zone']);
+    expect(d$$('[role=tab]').map(text)).toEqual(['Members', 'Invitations 2', 'Activity', 'Your workspaces', 'Export', 'Danger Zone']);
     expect(d$('[data-test=settings-tab-members]').getAttribute('aria-selected')).toBe('true');
     expect(d$$('[data-test=member-row]').map(text)).toEqual([
       'M Me (you) me@acme.com',
@@ -312,6 +313,19 @@ describe('the team settings page', () => {
     expect(here()).toBe('/teams/tm1/settings?tab=danger');
     expect(d$('[data-test=leave]')).not.toBe(null);
     expect(d$('[data-test=delete]')).not.toBe(null);
+  });
+
+  it('exports the team on its own tab, saying who is told and what is in the file', async () => {
+    api.exportDataFile.mockResolvedValue({ blob: new Blob(['x']), filename: 'team.json.gz', notes: [{ text: 'Skills that are not in the file: "ship".' }] });
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} }));
+    await mount('/teams/tm1/settings?tab=data', asTeam());
+    const part = $('[data-test="team-data"]');
+    expect(text(part)).toContain('names and email addresses of its members');
+    expect(text(part)).toContain('Your teammates see in the activity that you did.');
+    button('Export the team', part).click();
+    await flush();
+    expect(api.exportDataFile).toHaveBeenCalledWith('team', 'tm1');
+    expect(text($('[data-test="export-notes"]'))).toBe('Skills that are not in the file: "ship".');
   });
 
   it('lists the team workspaces, each to its settings, reading them again after a share', async () => {

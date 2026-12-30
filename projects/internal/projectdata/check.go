@@ -47,17 +47,12 @@ func (c *checker) err(label string, err error) {
 	}
 }
 
-func (c *checker) team(t projectentity.AccountTeam, seen map[int64]bool) {
-	label := "a team"
-	if t.Key != "" {
-		label = fmt.Sprintf("the team of the issue key %.8q", t.Key)
-	}
-	c.id(seen, t.ID, label)
+func (c *checker) team(t projectentity.TeamData) {
 	switch {
 	case t.Key == "" && len(t.Projects) > 0, t.Key != "" && !issueKey.MatchString(t.Key):
-		c.problems.Add("%s: an issue key is 3 capital letters", label)
+		c.problems.Add("an issue key is 3 capital letters")
 	case t.LastNumber < 0 || t.LastNumber > maxNumber:
-		c.problems.Add("%s has no number for its next issue", label)
+		c.problems.Add("the team has no number for its next issue")
 	}
 	numbers := map[int64]bool{}
 	for _, p := range t.Projects {
@@ -71,7 +66,7 @@ func (c *checker) team(t projectentity.AccountTeam, seen map[int64]bool) {
 	}
 }
 
-func (c *checker) project(p projectentity.AccountProject) {
+func (c *checker) project(p projectentity.DataProject) {
 	label := fmt.Sprintf("project %.60q", p.Name)
 	c.id(c.ids, p.ID, label)
 	c.err(label, project.Check(projectentity.ProjectFields{Name: &p.Name, Summary: &p.Summary, Description: &p.Description, Icon: &p.Icon,
@@ -106,7 +101,7 @@ func (c *checker) project(p projectentity.AccountProject) {
 	}
 }
 
-func (c *checker) link(of string, l projectentity.AccountLink) {
+func (c *checker) link(of string, l projectentity.DataLink) {
 	c.id(c.links, l.ID, "a link on "+of)
 	if l.DocID < 0 || l.DocID == 0 && (!linkclass.Valid(l.URL) || accountdata.HasNUL(l.URL)) || l.DocID > 0 && l.URL != "" {
 		c.problems.Add("%s: a link is a Pano doc or an http or https URL of at most %d characters", of, linkclass.MaxURL)
@@ -114,11 +109,8 @@ func (c *checker) link(of string, l projectentity.AccountLink) {
 }
 
 // check is the refusal of a file no export wrote.
-func check(d projectentity.AccountData) error {
+func check(d projectentity.TeamData) error {
 	c := checker{ids: map[int64]bool{}, links: map[int64]bool{}, tasks: map[int64]bool{}}
-	teams := map[int64]bool{}
-	for _, t := range d.Teams {
-		c.team(t, teams)
-	}
+	c.team(d)
 	return c.problems.Err()
 }

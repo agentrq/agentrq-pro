@@ -21,18 +21,31 @@ type ImportedTeam struct {
 
 func (ImportedTeam) TableName() string { return "addon_teams_imported_teams" }
 
-// AccountTeams are the teams an account is in, and of what is in them what
-// its data export holds: the shares are its own alone. Never stored.
-type AccountTeams struct {
-	Teams []Team
-	// Members and Invitations are how many each team has, the account and the
-	// pending ones counted, by the team's id.
-	Members     map[int64]int
-	Invitations map[int64]int
+// ImportedWorkspace is the workspace here that a workspace of a file an account
+// imported became, so that a team's file, which names it by its old id, finds
+// it, whichever of the two comes first. It is the account's own, and gives
+// nobody else anything; it goes with the workspace or the account.
+type ImportedWorkspace struct {
+	UserID int64 `gorm:"primaryKey;autoIncrement:false"`
+	// FileWorkspaceID is its id in the file, which is another server's.
+	FileWorkspaceID int64 `gorm:"primaryKey;autoIncrement:false"`
+	WorkspaceID     int64 `gorm:"not null;index:idx_addon_teams_imported_workspaces_workspace_id"`
+}
+
+func (ImportedWorkspace) TableName() string { return "addon_teams_imported_workspaces" }
+
+// TeamRows are a team with what is in it that its file holds. Never stored.
+type TeamRows struct {
+	Team    Team
+	Members []TeamMember
+	// Invitations is how many are open.
+	Invitations int
 	Workspaces  []TeamWorkspace
 	Shares      []WorkspaceShare
-	Docs        []PanoDocShare
-	Skills      []TeamSkill
+	// Names are those of the shared workspaces that are not archived, by id.
+	Names  map[int64]string
+	Docs   []PanoDocShare
+	Skills []TeamSkill
 	// GitSyncs are the team workspaces that have one.
 	GitSyncs []int64
 }

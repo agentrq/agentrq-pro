@@ -29,9 +29,9 @@ type ImportedPerson struct {
 func (ImportedRow) TableName() string    { return "addon_projects_imported_rows" }
 func (ImportedPerson) TableName() string { return "addon_projects_imported_people" }
 
-// AccountRows are the projects of an account's teams with all in them: what
-// its data export holds, and what an import stores. Never stored itself.
-type AccountRows struct {
+// TeamRows are a team's projects with all in them, which an import stores, or a
+// part of them, as an export reads them. Never stored itself.
+type TeamRows struct {
 	Keys       []TeamKey
 	Projects   []Project
 	Milestones []ProjectMilestone
@@ -41,19 +41,15 @@ type AccountRows struct {
 	IssueLinks []IssueLink
 	Blockers   []IssueBlocker
 	Activities []IssueActivity
-	// Own are the account's own workspaces, and OwnTasks those of its tasks
-	// that the history and the links name, as an export reads them.
-	Own      []int64
-	OwnTasks []int64
 	// Tasks are read by an export, IssueTasks stored by an import.
-	Tasks      []AccountIssueTask
+	Tasks      []DataTask
 	IssueTasks []IssueTask
 	Imported   []ImportedRow
 	People     []ImportedPerson
 }
 
-// AccountIssueTask is a task working on an issue, and whose. Never stored.
-type AccountIssueTask struct {
+// DataTask is a task working on an issue, and whose. Never stored.
+type DataTask struct {
 	TaskID      int64
 	IssueID     int64
 	UserID      int64
@@ -66,9 +62,9 @@ type AccountIssueTask struct {
 // Never stored.
 type TeamPlace struct{ TeamID, ID int64 }
 
-// AccountState is what the teams an import adds to have, and the account has
+// ImportState is what the teams an import adds to have, and the account has
 // for them. Never stored.
-type AccountState struct {
+type ImportState struct {
 	// Teams are the names of those that are there: a new one is not, until
 	// Teams' part of the import is written. Peopled are those with somebody
 	// else in them, or invited, who sees what comes in.
