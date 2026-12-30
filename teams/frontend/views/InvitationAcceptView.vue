@@ -31,6 +31,7 @@
           {{ preview.invitedByName || 'Someone' }} invited you to {{ preview.teamName }}
         </h1>
         <p class="text-sm text-gray-500 dark:text-zinc-400">You will see what its members share with it, read-only, and choose what of yours to share.</p>
+        <p v-if="preview.imported" data-test="accept-imported" class="text-sm text-gray-500 dark:text-zinc-400">{{ importedText(preview.imported) }}</p>
         <p v-if="limits" data-test="accept-limits" class="text-sm text-gray-500 dark:text-zinc-400">{{ limits }}</p>
         <div data-test="accept-actions" :class="BUTTON_ROW">
           <router-link to="/" data-test="accept-not-now" :class="CANCEL_BUTTON">Not now</router-link>
@@ -90,7 +91,7 @@ import { fetchUser } from '../../../agentrq/frontend/src/api';
 import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait';
 import { acceptInvitation, previewInvitation } from '../api';
 import { useTeamStore, rememberTeam } from '../teamStore';
-import { invitationState, joinedHome } from '../useTeamMode';
+import { importedText, invitationState, joinedHome } from '../useTeamMode';
 import { PRO_LINK_LABEL, proLimitsMailto } from '../proLimits';
 
 const route = useRoute();

@@ -52,7 +52,7 @@ type store struct {
 	out    projectmodel.TeamRows
 	issues []projectmodel.Issue
 	here   map[int64]projectmodel.Project
-	names  map[int64]string
+	people []projectmodel.ImportedPerson
 	tasks  map[int64]projectmodel.TaskOnIssue
 	short  int
 	fails  string
@@ -87,9 +87,9 @@ func (s *store) ImportedProjects(_ context.Context, _ int64, ids []int64) (map[i
 	s.asked = append(s.asked, ids...)
 	return s.here, s.step("here")
 }
-func (s *store) ImportedPeople(_ context.Context, ids []int64) (map[int64]string, error) {
+func (s *store) ImportedPeople(_ context.Context, ids []int64) ([]projectmodel.ImportedPerson, error) {
 	s.asked = append(s.asked, ids...)
-	return s.names, s.step("people")
+	return s.people, s.step("people")
 }
 func (s *store) LockImportTeam(context.Context, int64) error { return s.step("lock") }
 func (s *store) ImportState(context.Context, int64, int64) (projectmodel.ImportState, error) {
@@ -125,7 +125,7 @@ func having() *store {
 
 func controller(s *store, caps projectconfig.ProjectCapSettings) *Controller {
 	id := int64(1000)
-	return New(Params{Reader: s, Users: WithImported(nil, s), NextID: func() int64 { id++; return id }, Origin: here + "/", Caps: caps, Now: func() time.Time { return now }})
+	return New(Params{Reader: s, Users: WithImported(nil, s, ""), NextID: func() int64 { id++; return id }, Origin: here + "/", Caps: caps, Now: func() time.Time { return now }})
 }
 
 func made(by int64) projectentity.DataMade {
@@ -203,27 +203,119 @@ func says(t *testing.T, r addon.DataFileResult, want ...string) {
 }
 
 func TestWithImported(t *testing.T) {
-	s := &store{names: map[int64]string{9: "Bob"}}
+	s := &store{people: []projectmodel.ImportedPerson{{ID: 9, Name: "Bob"}}}
 	users := func(_ context.Context, ids []int64) (map[int64]addon.User, error) {
 		if ids[0] == 404 {
 			return nil, errDown
 		}
 		return map[int64]addon.User{1: {ID: 1, Name: "Alice"}}, nil
 	}
-	got, err := WithImported(users, s)(t.Context(), []int64{1, 9})
+	got, err := WithImported(users, s, "")(t.Context(), []int64{1, 9})
 	if err != nil || got[1].Name != "Alice" || got[9].Name != "Bob" || got[9].Email != "" || !slices.Equal(s.asked, []int64{9}) {
 		t.Errorf("named %v asking for %v, %v", got, s.asked, err)
 	}
 	s.asked = nil
-	if got, err := WithImported(users, s)(t.Context(), []int64{1}); err != nil || len(got) != 1 || len(s.asked) != 0 {
+	if got, err := WithImported(users, s, "")(t.Context(), []int64{1}); err != nil || len(got) != 1 || len(s.asked) != 0 {
 		t.Errorf("accounts alone: %v asking for %v, %v", got, s.asked, err)
 	}
-	if _, err := WithImported(users, s)(t.Context(), []int64{404}); !errors.Is(err, errDown) {
+	if _, err := WithImported(users, s, "")(t.Context(), []int64{404}); !errors.Is(err, errDown) {
 		t.Errorf("accounts that cannot be read: %v", err)
 	}
 	s.fails = "people"
-	if _, err := WithImported(nil, s)(t.Context(), []int64{9}); !errors.Is(err, errDown) {
+	if _, err := WithImported(nil, s, "")(t.Context(), []int64{9}); !errors.Is(err, errDown) {
 		t.Errorf("people that cannot be read: %v", err)
+	}
+}
+
+// Exported again, what somebody did who came with a file and joined since is
+// under the id the team's members have, once with the rest of theirs.
+func TestExportNamesWhoJoinedAsTheirAccount(t *testing.T) {
+	s := &store{people: []projectmodel.ImportedPerson{{ID: 9, Name: "Bob"}, {ID: 10, UserID: me}, {ID: 11, UserID: 404}}, out: projectmodel.TeamRows{
+		Projects: []projectmodel.Project{{ID: 2, TeamID: core, Name: "p", LeadUserID: me, CreatedByUserID: 10}},
+	}}
+	for n, by := range []int64{9, 10, 11, me} {
+		s.issues = append(s.issues, projectmodel.Issue{ID: int64(1000 + n), ProjectID: 2, Number: int64(n + 1), CreatorUserID: by})
+	}
+	users := func(_ context.Context, ids []int64) (map[int64]addon.User, error) {
+		found := map[int64]addon.User{}
+		if slices.Contains(ids, me) {
+			found[me] = addon.User{ID: me, Name: "Alice"}
+		}
+		return found, nil
+	}
+	f := &accountdatatest.File{}
+	wrote, err := New(Params{Reader: s, Users: WithImported(users, s, ""), Origin: here}).Export(t.Context(), core, f)
+	if err != nil || !maps.Equal(wrote.People, map[int64]string{me: "Alice", 9: "Bob"}) {
+		t.Fatalf("wrote %+v, %v", wrote, err)
+	}
+	d, err := projectmapper.ReadTeamData([]byte(f.Data()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var by []int64
+	for _, i := range d.Projects[0].Issues {
+		by = append(by, i.Made.By)
+	}
+	if p := d.Projects[0]; p.Lead != me || p.Made.By != me || !slices.Equal(by, []int64{9, me, 0, me}) {
+		t.Errorf("led by %d, made by %d, and the issues by %v", p.Lead, p.Made.By, by)
+	}
+}
+
+// Who joined with the address of somebody a file names is shown as the account
+// they are, marked as what came with a file, and by no name once it is gone.
+func TestWithImportedNamesWhoJoined(t *testing.T) {
+	s := &store{people: []projectmodel.ImportedPerson{{ID: 9, Name: "Bob"}, {ID: 10, UserID: 1}, {ID: 11, UserID: 2}}}
+	var down error
+	users := func(_ context.Context, ids []int64) (map[int64]addon.User, error) {
+		if slices.Contains(ids, 1) {
+			return map[int64]addon.User{1: {ID: 1, Name: "Alice"}}, down
+		}
+		return map[int64]addon.User{}, nil
+	}
+	got, err := WithImported(users, s, " (imported)")(t.Context(), []int64{9, 10, 11})
+	if _, gone := got[11]; err != nil || got[9].Name != "Bob (imported)" || got[10] != (addon.User{ID: 1, Name: "Alice (imported)"}) || gone {
+		t.Errorf("named %v, %v", got, err)
+	}
+	down = errDown
+	if _, err := WithImported(users, s, "")(t.Context(), []int64{10}); !errors.Is(err, errDown) {
+		t.Errorf("accounts that cannot be read: %v", err)
+	}
+}
+
+// What a member of the file led, was to do and did is noted for whoever joins
+// with their address. One who has joined has it at once, and leads or has an
+// issue only while in the team.
+func TestImportForWhoJoins(t *testing.T) {
+	i, j := anIssue(20, 1), anIssue(21, 2)
+	i.Made.By, i.Assignee = aBob, aBob
+	i.History = []projectentity.DataActivity{{Action: projectentity.IssueActionCreated, Made: made(aBob)}, {Action: projectentity.IssueActionCreated, Made: made(aMe)}}
+	j.Made.By, j.Assignee = aBob, aMe
+	p := aProject(2, "Launch", i, j)
+	p.Lead = aBob
+	s, in := having(), file(p)
+	got, did, err := controller(s, projectconfig.ProjectCapSettings{}).Import(t.Context(), s, in, true)
+	if err != nil || !maps.Equal(did.Work, map[int64]projectentity.ImportedWork{aBob: {Issues: 2, Entries: 1, Chosen: 2}}) {
+		t.Errorf("it counts %+v, %v", did.Work, err)
+	}
+	pr := s.wrote.Projects[0]
+	if want := []projectmodel.ImportedChoice{{RowID: pr.ID, TeamID: core, FileID: aBob}, {RowID: s.wrote.Issues[0].ID, TeamID: core, FileID: aBob}}; !slices.Equal(s.wrote.Choices, want) || pr.LeadUserID != 0 || s.wrote.Issues[0].AssigneeUserID != 0 {
+		t.Errorf("waiting for Bob are %+v, want %+v", s.wrote.Choices, want)
+	}
+	if len(s.wrote.People) != 1 || s.wrote.People[0].UserID != 0 || !slices.Contains(shown(got, "Names that come in, of whoever made something"), "Bob") {
+		t.Errorf("Bob is %+v", s.wrote.People)
+	}
+
+	const label = "Joined before with their address, so what is new of theirs is theirs here"
+	for in1, leads := range map[bool]int64{true: 8, false: 0} {
+		s = having()
+		in.Linked, s.state.Members = map[int64]int64{aBob: 8, aBuilder: 9}, map[int64]bool{8: in1}
+		got, did, err := controller(s, projectconfig.ProjectCapSettings{}).Import(t.Context(), s, in, true)
+		if err != nil || len(did.Work) != 0 || !slices.Equal(shown(got, label), []string{`"Bob": 2 issues, 1 line of history, 2 projects to lead or issues to do`}) || shown(got, "Names that come in, of whoever made something") != nil {
+			t.Errorf("for one who joined it says %+v and %+v, %v", got.Shown, did.Work, err)
+		}
+		if w := s.wrote; w.People[0].UserID != 8 || w.Projects[0].LeadUserID != leads || w.Issues[0].AssigneeUserID != leads || (len(w.Choices) == 0) != in1 {
+			t.Errorf("in the team %v, they are %+v, lead %d, are to do %d, and wait for %+v", in1, w.People, w.Projects[0].LeadUserID, w.Issues[0].AssigneeUserID, w.Choices)
+		}
 	}
 }
 
@@ -231,7 +323,7 @@ func TestWithImported(t *testing.T) {
 // own pages, holds a page of issues at a time, asks for nobody twice, and fails
 // with the database or the file.
 func TestExport(t *testing.T) {
-	s := &store{names: map[int64]string{me: "Alice", 8: "Bob"}, out: projectmodel.TeamRows{
+	s := &store{people: []projectmodel.ImportedPerson{{ID: me, Name: "Alice"}, {ID: 8, Name: "Bob"}}, out: projectmodel.TeamRows{
 		Keys:     []projectmodel.TeamKey{{TeamID: core, IssueKey: "CTX", LastNumber: 1}},
 		Projects: []projectmodel.Project{{ID: 2, TeamID: core, Name: "p", LeadUserID: 8, CreatedByUserID: me, CreatedByWorkspaceID: 100}},
 		Links: []projectmodel.ProjectLink{
@@ -278,13 +370,13 @@ func TestExport(t *testing.T) {
 		}
 	}
 	// Somebody new on an issue who cannot be named.
-	s.issues[0].AssigneeUserID, s.names[77] = 77, "Dave"
+	s.issues[0].AssigneeUserID, s.people = 77, append(s.people, projectmodel.ImportedPerson{ID: 77, Name: "Dave"})
 	c := controller(s, projectconfig.ProjectCapSettings{})
 	c.p.Users = func(ctx context.Context, ids []int64) (map[int64]addon.User, error) {
 		if slices.Contains(ids, 77) {
 			return nil, errDown
 		}
-		return WithImported(nil, s)(ctx, ids)
+		return WithImported(nil, s, "")(ctx, ids)
 	}
 	if _, err := c.Export(t.Context(), core, &accountdatatest.File{}); !errors.Is(err, errDown) {
 		t.Errorf("a name that cannot be read: %v", err)

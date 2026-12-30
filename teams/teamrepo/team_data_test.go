@@ -199,7 +199,7 @@ func TestAnImportedTeam(t *testing.T) {
 			t.Fatal(err)
 		}
 		state, err := r.ImportState(t.Context(), tsErin, 50, teamT0)
-		if err != nil || state.Teams != 2 || state.Members != 1 || len(state.TeamWorkspaces) != 1 || state.TeamWorkspaces[0].NameKey != "site" || len(state.Skills) != 1 || state.Skills[0].Name != "ship" || state.Skills[0].ID != 870 || !maps.Equal(state.Rows, map[int64]int64{1: 860}) ||
+		if err != nil || state.Teams != 2 || !slices.Equal(state.MemberIDs, []int64{tsErin}) || !slices.Equal(state.Colleagues, []int64{tsErin}) || len(state.TeamWorkspaces) != 1 || state.TeamWorkspaces[0].NameKey != "site" || len(state.Skills) != 1 || state.Skills[0].Name != "ship" || state.Skills[0].ID != 870 || !maps.Equal(state.Rows, map[int64]int64{1: 860}) ||
 			len(state.Shares) != 1 || state.Shares[0].WorkspaceID != 500 || len(state.DocShares) != 1 || state.DocShares[0].DocID != 70 ||
 			len(state.Workspaces) != 2 || state.Workspaces[501].Name != "site-2" || state.Workspaces[501].ForkOfID != 500 || !maps.Equal(state.Docs, map[int64]string{70: "Plan"}) || !maps.Equal(state.Files, map[int64]int64{10: 500}) {
 			t.Errorf("the account has %+v, %v", state, err)

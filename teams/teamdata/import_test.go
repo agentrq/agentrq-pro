@@ -46,6 +46,7 @@ type target struct {
 	docs   []teammodel.PanoDocShare
 	acts   []teammodel.TeamManagementActivity
 	rows   []teammodel.ImportedRow
+	kept   []teammodel.ImportedMember
 }
 
 func (s *target) step(name string) error {
@@ -101,6 +102,10 @@ func (s *target) AddDocShare(_ context.Context, d teammodel.PanoDocShare, _ team
 	s.docs = append(s.docs, d)
 	return s.step("doc")
 }
+func (s *target) SaveImportedMembers(_ context.Context, rows []teammodel.ImportedMember) error {
+	s.kept = rows
+	return s.step("people")
+}
 func (s *target) RecordImport(_ context.Context, act teammodel.TeamManagementActivity) error {
 	s.acts = append(s.acts, act)
 	return s.step("record")
@@ -145,6 +150,7 @@ type importer struct {
 	users   error
 	most    int
 	skills  int
+	work    map[int64]teamentity.ImportedWork
 	store   error
 	dropped []string
 }
@@ -179,7 +185,7 @@ func importing() *importer {
 	})
 	i.Controller = i.With(func(_ context.Context, in teamentity.TeamDataPartImport, write bool) ([]teamentity.TeamDataPartImported, error) {
 		i.asked, i.written = in, write
-		return []teamentity.TeamDataPartImported{{Projects: 2, Issues: 5, Result: addon.DataFileResult{
+		return []teamentity.TeamDataPartImported{{Projects: 2, Issues: 5, Work: i.work, Result: addon.DataFileResult{
 			Counts: []addon.AccountDataCount{{Label: "Projects", N: 2}}, Unchanged: 1, Skipped: []string{"a project"}, Shown: []addon.DataList{{Label: "Projects that come in"}}, Texts: []addon.DataText{{Label: "x"}}, Notes: []addon.DataNote{{Text: "y"}},
 		}}}, i.part
 	})
@@ -232,7 +238,7 @@ func TestImportANewTeam(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, checked) {
 		t.Fatalf("imported\n%+v, %v, and the check said\n%+v", got, err, checked)
 	}
-	if want := []string{"lock", "find", "state", "place", "new", "workspaces", "rows", "skill", "share", "doc", "record"}; !slices.Equal(s.wrote, want) {
+	if want := []string{"lock", "find", "state", "place", "new", "workspaces", "rows", "skill", "share", "doc", "people", "record"}; !slices.Equal(s.wrote, want) {
 		t.Errorf("an import runs %v, want %v", s.wrote, want)
 	}
 	if did != (teamentity.TeamDataImported{TeamID: s.team.ID, New: true, Projects: 2, Issues: 5}) || s.team.Name != "core" || !s.team.CreatedAt.Equal(now.AddDate(-1, 0, 0)) || s.from != (teammodel.OrganizationTeam{OrganizationID: acme, FileTeamID: fileTeam, TeamID: s.team.ID, CreatedAt: now}) {
@@ -253,7 +259,7 @@ func TestImportANewTeam(t *testing.T) {
 		}
 	}
 	if want := []string{
-		"1 other member: nobody comes in with a file, so invite them to the team", "2 open invitations: the file does not say to whom", `Git Sync of the team workspace "Backend": set it up again`,
+		"1 other member: nobody comes in with a file, so invite them to the team: its members page lists them for 30 days", "2 open invitations: the file does not say to whom", `Git Sync of the team workspace "Backend": set it up again`,
 		`the skill "bad" of "Backend": it has no SKILL.md`, "1 shared workspace of others: each of them connects theirs by importing this file again, once they are in the team and their account's data is here",
 		"1 shared Pano doc that you do not have here: whoever has one can share it, or import this file again", "a project",
 	}; !slices.Equal(got.Skipped, want) {
@@ -318,7 +324,7 @@ func TestImportATeamFirst(t *testing.T) {
 func TestImportIntoTheTeamItBecame(t *testing.T) {
 	c, s, in := importing(), arriving(), aTeam()
 	s.was = teammodel.TeamOfFile{OrganizationID: acme, TeamID: core, Name: "Core, here", Member: true, Colleagues: []int64{bob}}
-	s.state.Members = 2
+	s.state.MemberIDs = []int64{alice, bob}
 	s.state.TeamWorkspaces = []teammodel.TeamWorkspace{{ID: 860, NameKey: "backend"}}
 	s.state.Skills = []teammodel.TeamSkill{{ID: 870, TeamWorkspaceID: 860, Name: "ship"}}
 	s.state.Shares = []teammodel.WorkspaceShare{{WorkspaceID: 100, UserID: alice}, {WorkspaceID: 101, UserID: alice, HideTasks: true}, {WorkspaceID: 200, UserID: bob}}
@@ -328,7 +334,7 @@ func TestImportIntoTheTeamItBecame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"lock", "find", "hold", "state", "add", "workspaces", "rows", "skill", "record"}; !slices.Equal(s.wrote, want) {
+	if want := []string{"lock", "find", "hold", "state", "add", "workspaces", "rows", "skill", "people", "record"}; !slices.Equal(s.wrote, want) {
 		t.Errorf("it runs %v, want %v", s.wrote, want)
 	}
 	if did.New || did.TeamID != core || counted(got) != "Team workspaces: 1, Team skills: 1, Projects: 2" || got.Unchanged != 4 || !slices.Equal(shown(got, "Team"), []string{`"Core, here", which is here already with 2 members: they see at once what comes in`}) {
@@ -429,6 +435,7 @@ func TestImportRefusesWhatNoExportWrote(t *testing.T) {
 	for want, set := range map[string]func(d *teamentity.TeamData){
 		"the team has no id AgentRQ made":                func(d *teamentity.TeamData) { d.ID = -1 },
 		"the team: ":                                     func(d *teamentity.TeamData) { d.Name = "" },
+		`two members of the team have one id`:            func(d *teamentity.TeamData) { d.Members = append(d.Members, d.Members[0]) },
 		`the team workspace "Docs" has no id of its own`: func(d *teamentity.TeamData) { d.Workspaces[1].ID = 1 },
 		"the name of a team workspace is 1 to 128":       func(d *teamentity.TeamData) { d.Workspaces[1].Name = long },
 		`the team workspace "Docs" holds a NUL`:          func(d *teamentity.TeamData) { d.Workspaces[1].Mission = "a\x00" },
@@ -455,7 +462,7 @@ func TestImportRefusesWhatNoExportWrote(t *testing.T) {
 
 func TestImportFailsWithTheDatabase(t *testing.T) {
 	stored := StoredSkills{50: nil}
-	for _, step := range []string{"lock", "find", "state", "place", "new", "workspaces", "rows", "skill", "share", "doc", "record"} {
+	for _, step := range []string{"lock", "find", "state", "place", "new", "workspaces", "rows", "skill", "share", "doc", "people", "record"} {
 		c, s := importing(), arriving()
 		s.fails = step
 		if _, _, err := c.ImportTeam(t.Context(), s, aTeam(), stored); !errors.Is(err, errDown) {

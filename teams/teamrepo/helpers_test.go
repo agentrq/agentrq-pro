@@ -218,6 +218,7 @@ var noTeamHooks = Deps{
 	MemberLeaving:     func(*gorm.DB, int64, int64, int64, time.Time) error { return nil },
 	WorkspaceUnshared: func(*gorm.DB, int64, int64, int64, time.Time) error { return nil },
 	PanoDocUnshared:   func(*gorm.DB, int64, int64) error { return nil },
+	MemberLinked:      func(*gorm.DB, teammodel.ImportedMember, int64, time.Time) error { return nil },
 }
 
 // storeOver is the team rows' store over db, given deps.

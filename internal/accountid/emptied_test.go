@@ -100,6 +100,8 @@ func inTeam(w whose, team, task, first int64) []placed {
 		row("addon_teams_workspace_shares", goes, 0, map[string]any{"workspace_id": w.workspace, "team_workspace_id": at(backend)}),
 		{table: "addon_teams_organization_teams", id: "file_team_id", set: map[string]any{"organization_id": w.account, "file_team_id": at(0), "team_id": team}},
 		{table: "addon_teams_imported_workspaces", id: "file_workspace_id", set: map[string]any{"user_id": w.account, "file_workspace_id": at(0), "workspace_id": w.workspace}, fate: goes},
+		// Who they are in a file: they are still in the team.
+		row("addon_teams_imported_members", stays, 0, map[string]any{"file_id": at(0), "user_id": w.account}),
 		row("addon_teams_pano_doc_shares", goes, 0, map[string]any{"doc_id": w.doc}),
 		noTeam(row("addon_teams_skill_choices", goes, 0, map[string]any{"skill_id": at(skill), "workspace_id": w.workspace})),
 		row("addon_teams_workspace_git_syncs", goes, 0, map[string]any{"team_workspace_id": at(backend)}),
@@ -130,6 +132,7 @@ func ofTeam(team int64) []placed {
 		{table: "addon_projects_team_keys", id: "team_id", set: map[string]any{"team_id": team}},
 		{table: "addon_teams_imported_rows", id: "file_id", set: map[string]any{"team_id": team, "file_id": team}},
 		{table: "addon_projects_imported_rows", id: "file_id", set: map[string]any{"team_id": team, "file_id": team}},
+		{table: "addon_projects_imported_choices", id: "row_id", set: map[string]any{"team_id": team, "row_id": team}},
 		{table: "addon_projects_imported_people", id: "id", set: map[string]any{"team_id": team, "id": team}},
 	}
 }

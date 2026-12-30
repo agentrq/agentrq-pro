@@ -112,6 +112,7 @@ func Hooks(slot *HookSlot) addon.Hooks {
 		// added before that is deleted here, and none can be after.
 		WorkspaceDeleted: deleteWorkspaceProjects,
 		WorkspaceIDReset: resetWorkspaceID,
+		AccountDeleted:   forgetImportedNames,
 		AccountIDReset:   MoveAccountID,
 		// After the doc's row, whose lock a link's add waits on: its links in
 		// every team go, Teams on or off. Its owner's teams are told from its
@@ -140,6 +141,9 @@ func TeamHooks(slot *HookSlot) teams.Hooks {
 		PanoDocUnshared: func(tx *gorm.DB, teamID, docID int64) error {
 			return h.dropping(tx, teamID, func(tx *gorm.DB) error { return dropPanoDocLinks(tx, teamID, docID) })
 		},
+		MemberLinked: func(tx *gorm.DB, teamID, fileID, userID int64, at time.Time) error {
+			return h.dropping(tx, teamID, func(tx *gorm.DB) error { return linkMember(tx, teamID, fileID, userID, at) })
+		},
 		AccountIDReset: MoveAccountID,
 	}
 }
@@ -165,7 +169,7 @@ func (h hooks) touching(fn func(tx *gorm.DB, t addon.Task) error) func(tx *gorm.
 }
 
 // dropping is touch for a change that may take parts off the team's
-// projects, which the team's open project pages are told of too.
+// projects, or say anew who leads one, which the team's open project pages are told of too.
 func (h hooks) dropping(tx *gorm.DB, teamID int64, fn func(tx *gorm.DB) error) error {
 	if err := h.touch(tx, fn); err != nil {
 		return err

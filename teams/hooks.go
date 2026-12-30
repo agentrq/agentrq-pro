@@ -16,6 +16,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/teams/internal/upkeep"
 	"github.com/agentrq/agentrq-pro/teams/teamentity"
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq-pro/teams/teamrepo"
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -39,6 +40,10 @@ type Hooks struct {
 	// account is deleted leaves too, their workspaces, docs and tasks gone
 	// already.
 	MemberLeaving func(tx *gorm.DB, teamID, callerID, userID int64, at time.Time) error
+	// MemberLinked runs once userID is in the team, having joined with the
+	// address that an imported file has of the member fileID, whose work there
+	// becomes theirs.
+	MemberLinked func(tx *gorm.DB, teamID, fileID, userID int64, at time.Time) error
 	// WorkspaceUnshared runs when a workspace stops being shared with a
 	// team, or its tasks, shared until then, are held back from the team:
 	// before the share's row changes, so its tasks are held before that.
@@ -117,6 +122,13 @@ func hookDeps(lockUser func(tx *gorm.DB, userID int64) error) teamrepo.Deps {
 			return runHooks(func(h Hooks) func(*gorm.DB, int64, int64, int64, time.Time) error { return h.MemberLeaving },
 				func(f func(*gorm.DB, int64, int64, int64, time.Time) error) error {
 					return f(tx, teamID, callerID, userID, at)
+				})
+		},
+		MemberLinked: func(tx *gorm.DB, from teammodel.ImportedMember, userID int64, at time.Time) error {
+			addon.AfterCommit(tx, func(ctx context.Context) { auditLinked(ctx, from, userID) })
+			return runHooks(func(h Hooks) func(*gorm.DB, int64, int64, int64, time.Time) error { return h.MemberLinked },
+				func(f func(*gorm.DB, int64, int64, int64, time.Time) error) error {
+					return f(tx, from.TeamID, from.FileID, userID, at)
 				})
 		},
 		WorkspaceUnshared: func(tx *gorm.DB, teamID, workspaceID, userID int64, at time.Time) error {

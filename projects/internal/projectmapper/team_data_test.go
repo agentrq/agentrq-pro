@@ -63,7 +63,9 @@ func TestTeamDataSurvivesTheFile(t *testing.T) {
 	if ids := TeamPeople(rows); !slices.Contains(ids, gone) || !slices.Contains(ids, bob) || slices.Contains(ids, task) || slices.Contains(ids, int64(projectmodel.IssueStatusCompleted)) {
 		t.Errorf("the people are %v", ids)
 	}
-	names := &TeamNames{Names: map[int64]string{me: "Me", bob: ""}, OwnPage: func(u string) bool { return u == "own" }, Named: map[int64]string{}}
+	const imported = 77 // Bob's id before he joined
+	rows.Projects[0].LeadUserID = imported
+	names := &TeamNames{Names: map[int64]string{me: "Me", bob: "", imported: ""}, Accounts: map[int64]int64{me: me, imported: bob}, OwnPage: func(u string) bool { return u == "own" }, Named: map[int64]string{}}
 	d := FromTeamRowsModelToEntity(rows, names)
 	issues := FromIssueRowsModelToEntity(rows, names)
 	if want := map[int64]string{me: "Me", bob: ""}; !maps.Equal(names.Named, want) {
@@ -156,5 +158,12 @@ func TestFromTeamDataPartImportToEntity(t *testing.T) {
 	in.File = []byte(`[]`)
 	if _, err := FromTeamDataPartImportToEntity(in); !errors.As(err, new(*addon.Refusal)) {
 		t.Errorf("what is no part: %v", err)
+	}
+}
+
+func TestWhatAnImportDidForTeams(t *testing.T) {
+	got := FromTeamDataImportedToPart(addon.DataFileResult{Unchanged: 1}, projectentity.TeamDataImported{Projects: 1, Issues: 2, Work: map[int64]projectentity.ImportedWork{7: {Issues: 1, Entries: 2, Chosen: 3}}})
+	if got.Result.Unchanged != 1 || got.Projects != 1 || got.Issues != 2 || len(got.Work) != 1 || got.Work[7] != (teamentity.ImportedWork{Issues: 1, Entries: 2, Chosen: 3}) {
+		t.Errorf("Teams reads %+v", got)
 	}
 }

@@ -27,10 +27,23 @@ type ImportedPerson struct {
 	// FileID is their id in the file, which is another server's.
 	FileID int64  `gorm:"not null;default:0"`
 	Name   string `gorm:"type:varchar(255);not null"`
+	// UserID is the account that joined the team with their address, and is whom
+	// they are shown as from then on; 0 for nobody yet.
+	UserID int64 `gorm:"not null;default:0;index:idx_addon_projects_imported_people_user_id"`
+}
+
+// ImportedChoice is a project somebody of a file led, or an issue they were to
+// do: only a member may, so it waits until they are one. FileID is their id in
+// the file, and RowID the project's or the issue's here.
+type ImportedChoice struct {
+	RowID  int64 `gorm:"primaryKey;autoIncrement:false"`
+	TeamID int64 `gorm:"not null;index:idx_addon_projects_imported_choices_team_id"`
+	FileID int64 `gorm:"not null"`
 }
 
 func (ImportedRow) TableName() string    { return "addon_projects_imported_rows" }
 func (ImportedPerson) TableName() string { return "addon_projects_imported_people" }
+func (ImportedChoice) TableName() string { return "addon_projects_imported_choices" }
 
 // TeamRows are a team's projects with all in them, which an import stores, or a
 // part of them, as an export reads them. Never stored itself.
@@ -49,6 +62,7 @@ type TeamRows struct {
 	IssueTasks []IssueTask
 	Imported   []ImportedRow
 	People     []ImportedPerson
+	Choices    []ImportedChoice
 	// Connected are the issues that were here and get some of IssueTasks, with
 	// how many of these were counted as completed ones that are gone.
 	Connected map[int64]int64
@@ -80,6 +94,8 @@ type ImportState struct {
 	People     []ImportedPerson
 	// IssueLinks are what its issues link to: the issue and the key.
 	IssueLinks []IssueLink
+	// Members are who is in the team.
+	Members map[int64]bool
 	// Parents are what each of the account's workspaces is, itself or for a
 	// fork its parent, and Names what they are called.
 	Parents map[int64]int64

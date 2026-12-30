@@ -75,14 +75,14 @@ func TestAnImportedTeamsProjects(t *testing.T) {
 			t.Fatal(err)
 		}
 		if s.Key.IssueKey != "ENG" || s.Key.LastNumber != 40 || !maps.Equal(s.Rows, map[int64]int64{1: 901}) || len(s.Projects) != 2 || len(s.Issues) != 2 || len(s.Links) != 1 || len(s.Workspaces) != 2 || len(s.Milestones) != 1 || s.Milestones[0].ID != 902 || s.Milestones[0].ProjectID != 901 || s.Names[pjBackend] == "" ||
-			len(s.People) != 1 || s.People[0].Name != "Bob, before" || s.People[0].FileID != 3 || !maps.Equal(s.Worked, map[int64]bool{908: true}) {
+			len(s.People) != 1 || s.People[0].Name != "Bob, before" || s.People[0].FileID != 3 || !maps.Equal(s.Worked, map[int64]bool{908: true}) || !s.Members[pjAlice] || s.Members[404] {
 			t.Errorf("the team has %+v", s)
 		}
 		if !maps.Equal(s.Parents, map[int64]int64{pjBackend: pjBackend, pjFork: pjBackend, pjPrivate: pjPrivate, pjHidden: pjHidden, pjArchived: pjArchived}) {
 			t.Errorf("the account has %v", s.Parents)
 		}
-		if names, err := r.ImportedPeople(ctx, []int64{900, 951, 1}); err != nil || !maps.Equal(names, map[int64]string{900: "Bob, before", 951: "Carol, before"}) {
-			t.Errorf("the people are %v, %v", names, err)
+		if names, err := r.ImportedPeople(ctx, []int64{900, 951, 1}); err != nil || len(names) != 2 || names[0].Name != "Bob, before" || names[1].Name != "Carol, before" {
+			t.Errorf("the people are %+v, %v", names, err)
 		}
 		// Only the account's own tasks, however many are asked for.
 		ids := make([]int64, taskBatch)

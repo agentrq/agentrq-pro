@@ -8,12 +8,12 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/agentrq/agentrq-pro/internal/people"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -29,14 +29,18 @@ var ownThings = []string{
 // invitations to it until then go, with the count of its emails, and the team
 // log no longer names it. A later one is to whoever has the address now.
 func eraseAddress(tx *gorm.DB, email string, until time.Time) error {
-	email = strings.ToLower(email)
-	if err := tx.Model(&teammodel.TeamManagementActivity{}).Where("target_email = ? AND created_at <= ?", email, until).UpdateColumn("target_email", nil).Error; err != nil {
+	// Kept folded, and before that in lower case.
+	emails := []string{people.FoldEmail(email), people.LowerEmail(email)}
+	if err := tx.Model(&teammodel.TeamManagementActivity{}).Where("target_email IN ? AND created_at <= ?", emails, until).UpdateColumn("target_email", nil).Error; err != nil {
 		return err
 	}
-	if err := tx.Where("email_hash = ? AND since <= ?", hashEmail(email), until).Delete(&teammodel.InvitationEmails{}).Error; err != nil {
+	if err := tx.Where("email_hash IN ? AND since <= ?", []string{hashEmail(emails[0]), hashEmail(emails[1])}, until).Delete(&teammodel.InvitationEmails{}).Error; err != nil {
 		return err
 	}
-	return tx.Where("email = ? AND created_at <= ?", email, until).Delete(&teammodel.TeamInvitation{}).Error
+	if err := tx.Model(&teammodel.ImportedMember{}).Where("email IN ? AND created_at <= ?", emails, until).Updates(forgotten()).Error; err != nil {
+		return err
+	}
+	return tx.Where("email IN ? AND created_at <= ?", emails, until).Delete(&teammodel.TeamInvitation{}).Error
 }
 
 // lockDeleted holds the rows of a deleted account's tasks, then of its
@@ -277,6 +281,12 @@ func deleteAccountRows(tx *gorm.DB, userID int64) error {
 		if err := tx.Where(d.where, userID).Delete(d.of).Error; err != nil {
 			return err
 		}
+	}
+	if err := tx.Model(&teammodel.ImportedMember{}).Where("user_id = ?", userID).Updates(forgotten()).Error; err != nil {
+		return err
+	}
+	if err := tx.Model(&teammodel.ImportedMember{}).Where("matched_user_id = ?", userID).UpdateColumn("matched_user_id", 0).Error; err != nil {
+		return err
 	}
 	return deleteOwnThings(tx, userID)
 }

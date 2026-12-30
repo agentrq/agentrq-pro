@@ -57,6 +57,7 @@ func fromTeamInvitationEntity(e teamentity.TeamInvitation) TeamInvitation {
 	return TeamInvitation{
 		ID: id62(e.ID), TeamID: id62(e.TeamID), TeamName: e.TeamName, Email: e.Email,
 		InvitedBy: id62(e.InvitedBy), InvitedByName: e.InvitedByName, CreatedAt: e.CreatedAt, ExpiresAt: e.ExpiresAt,
+		Imported: fromImportedMemberEntity(e.Imported),
 	}
 }
 
@@ -72,7 +73,10 @@ func FromTeamInvitationEntitiesToHTTPResponse(es []teamentity.TeamInvitation) []
 
 // FromTeamInvitationsEntityToHTTPResponse renders a team's invitations.
 func FromTeamInvitationsEntityToHTTPResponse(e teamentity.TeamInvitations) []byte {
-	out := TeamInvitationsResponse{Invitations: make([]TeamInvitation, len(e.Invitations)), Version: e.Version}
+	out := TeamInvitationsResponse{Invitations: make([]TeamInvitation, len(e.Invitations)), Imported: make([]ImportedMember, len(e.Imported)), Version: e.Version}
+	for i, m := range e.Imported {
+		out.Imported[i] = *fromImportedMemberEntity(m)
+	}
 	for i, inv := range e.Invitations {
 		out.Invitations[i] = fromTeamInvitationEntity(inv)
 	}
@@ -86,6 +90,14 @@ func FromCreateTeamInvitationEntityToHTTPResponse(e teamentity.CreateTeamInvitat
 		Invitation: fromTeamInvitationEntity(e.Invitation), EmailSent: e.EmailSent, Link: e.Link, Version: e.Version,
 	})
 	return b
+}
+
+// fromImportedMemberEntity is nil for nobody.
+func fromImportedMemberEntity(m teamentity.ImportedMember) *ImportedMember {
+	if m.ID == 0 {
+		return nil
+	}
+	return &ImportedMember{ID: id62(m.ID), Name: m.Name, Email: m.Email, Work: m.Work.String()}
 }
 
 // FromTeamVersionToHTTPResponse renders the team's version after a change.
@@ -130,7 +142,7 @@ func FromTeamActivitiesEntityToHTTPResponse(e teamentity.TeamActivities) []byte 
 func FromTeamInvitationPreviewEntityToHTTPResponse(e teamentity.TeamInvitationPreview) []byte {
 	b, _ := json.Marshal(TeamInvitationPreview{
 		TeamID: id62(e.TeamID), TeamName: e.TeamName, InvitedByName: e.InvitedByName,
-		Email: e.Email, EmailMatches: e.EmailMatches, ExpiresAt: e.ExpiresAt,
+		Email: e.Email, EmailMatches: e.EmailMatches, ExpiresAt: e.ExpiresAt, Imported: fromImportedMemberEntity(e.Imported),
 	})
 	return b
 }

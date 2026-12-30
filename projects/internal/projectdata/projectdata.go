@@ -44,9 +44,9 @@ type (
 		PeopleReader
 	}
 
-	// PeopleReader reads the names of people who came with an import.
+	// PeopleReader reads the people who came with an import.
 	PeopleReader interface {
-		ImportedPeople(ctx context.Context, ids []int64) (map[int64]string, error)
+		ImportedPeople(ctx context.Context, ids []int64) ([]projectmodel.ImportedPerson, error)
 	}
 
 	// Repository is what an import reads and writes, in the import's
@@ -87,8 +87,12 @@ func New(p Params) *Controller {
 }
 
 // WithImported is users, with the people who came with an import: where a row
-// names no account, it may be one of them.
-func WithImported(users people.Users, repo PeopleReader) people.Users {
+// names no account, it may be one of them. Who joined since with their address is
+// shown as the account they are, and by no name once that is gone.
+//
+// What came with a file stays marked as that for good, by mark after the name: a
+// file can be edited, and says who did what in it.
+func WithImported(users people.Users, repo PeopleReader, mark string) people.Users {
 	return func(ctx context.Context, ids []int64) (map[int64]addon.User, error) {
 		found := map[int64]addon.User{}
 		if users != nil {
@@ -107,9 +111,27 @@ func WithImported(users people.Users, repo PeopleReader) people.Users {
 		if len(others) == 0 {
 			return found, nil
 		}
-		names, err := repo.ImportedPeople(ctx, others)
-		for id, name := range names {
-			found[id] = addon.User{ID: id, Name: name}
+		imported, err := repo.ImportedPeople(ctx, others)
+		if err != nil {
+			return nil, err
+		}
+		var joined []int64
+		for _, p := range imported {
+			if p.UserID != 0 {
+				joined = append(joined, p.UserID)
+			} else {
+				found[p.ID] = addon.User{ID: p.ID, Name: p.Name + mark}
+			}
+		}
+		if len(joined) == 0 || users == nil {
+			return found, nil
+		}
+		accounts, err := users(ctx, joined)
+		for _, p := range imported {
+			if a, is := accounts[p.UserID]; is {
+				a.Name += mark
+				found[p.ID] = a
+			}
 		}
 		return found, err
 	}
@@ -122,13 +144,13 @@ const issuePage = 200
 // caller made sure of. One made while it writes is not in it, nor its issues.
 func (c *Controller) Export(ctx context.Context, teamID int64, w addon.DataFileWriter) (projectentity.TeamDataExported, error) {
 	out := projectentity.TeamDataExported{People: map[int64]string{}}
-	names := &projectmapper.TeamNames{Names: map[int64]string{}, OwnPage: c.ownPage, Named: out.People}
+	names := &projectmapper.TeamNames{Names: map[int64]string{}, Accounts: map[int64]int64{}, OwnPage: c.ownPage, Named: out.People}
 	asked := map[int64]bool{0: true}
 	rows, err := c.p.Reader.TeamRows(ctx, teamID)
 	if err != nil {
 		return out, err
 	}
-	if err := c.name(ctx, rows, names.Names, asked); err != nil {
+	if err := c.name(ctx, rows, names, asked); err != nil {
 		return out, err
 	}
 	d := projectmapper.FromTeamRowsModelToEntity(rows, names)
@@ -148,7 +170,7 @@ func (c *Controller) Export(ctx context.Context, teamID int64, w addon.DataFileW
 		if more = len(rows.Issues) > 0; more {
 			after = rows.Issues[len(rows.Issues)-1].Number
 		}
-		if err := c.name(ctx, rows, names.Names, asked); err != nil {
+		if err := c.name(ctx, rows, names, asked); err != nil {
 			return out, err
 		}
 		issues := slices.DeleteFunc(projectmapper.FromIssueRowsModelToEntity(rows, names), func(i projectentity.DataIssue) bool { return !there[i.ProjectID] })
@@ -163,13 +185,13 @@ func (c *Controller) Export(ctx context.Context, teamID int64, w addon.DataFileW
 
 // name adds to names those of the people rows name who were not asked for
 // before. One who is gone has none.
-func (c *Controller) name(ctx context.Context, rows projectmodel.TeamRows, names map[int64]string, asked map[int64]bool) error {
+func (c *Controller) name(ctx context.Context, rows projectmodel.TeamRows, names *projectmapper.TeamNames, asked map[int64]bool) error {
 	var everyone []people.Person
 	found := map[int64]*addon.User{}
 	for _, id := range projectmapper.TeamPeople(rows) {
 		if !asked[id] {
 			asked[id], found[id] = true, &addon.User{}
-			everyone = append(everyone, people.Person{ID: id, Name: &found[id].Name, Email: &found[id].Email})
+			everyone = append(everyone, people.Person{ID: id, Name: &found[id].Name, Email: &found[id].Email, Account: &found[id].ID})
 		}
 	}
 	if len(everyone) == 0 {
@@ -181,7 +203,7 @@ func (c *Controller) name(ctx context.Context, rows projectmodel.TeamRows, names
 	for id, u := range found {
 		// Somebody whose name is unknown has an address, and is still there.
 		if u.Name != "" || u.Email != "" {
-			names[id] = u.Name
+			names.Names[id], names.Accounts[id] = u.Name, u.ID
 		}
 	}
 	return nil
@@ -214,5 +236,11 @@ func (c *Controller) Import(ctx context.Context, r Repository, in projectentity.
 	} else {
 		err = r.AddImport(ctx, in.AccountID, in.TeamID, p.now, p.rows)
 	}
-	return p.result, projectentity.TeamDataImported{Projects: len(p.rows.Projects), Issues: len(p.rows.Issues)}, err
+	work := map[int64]projectentity.ImportedWork{}
+	for id, did := range p.theirs {
+		if in.Linked[id] == 0 {
+			work[id] = projectentity.ImportedWork(did)
+		}
+	}
+	return p.result, projectentity.TeamDataImported{Projects: len(p.rows.Projects), Issues: len(p.rows.Issues), Work: work}, err
 }

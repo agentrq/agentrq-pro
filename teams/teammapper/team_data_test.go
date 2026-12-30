@@ -177,3 +177,14 @@ func TestToTeamImportedActivityModel(t *testing.T) {
 		t.Errorf("recorded %+v", got)
 	}
 }
+
+func TestAnImportedMemberIsKeptAndRead(t *testing.T) {
+	at, work := time.Unix(1, 0), teamentity.ImportedWork{Issues: 1, Entries: 2, Chosen: 3}
+	row := ToImportedMemberModel(9, at, idCore, teamentity.TeamDataImport{AccountID: idAlice, JobID: 5}, teamentity.TeamDataMember{TeamDataPerson: teamentity.TeamDataPerson{ID: 70, Name: "Bob"}, Email: "BOB@x.io"}, "bob@x.io", 8, work)
+	if row != (teammodel.ImportedMember{ID: 9, TeamID: idCore, FileID: 70, Name: "Bob", Email: "bob@x.io", MatchedUserID: 8, ImportedBy: idAlice, JobID: 5, Issues: 1, Entries: 2, Chosen: 3, CreatedAt: at}) {
+		t.Errorf("kept as %+v", row)
+	}
+	if got := FromImportedMemberModelToEntity(row); got != (teamentity.ImportedMember{ID: 9, Name: "Bob", Email: "bob@x.io", Work: work, JobID: 5, MatchedUserID: 8}) {
+		t.Errorf("read as %+v", got)
+	}
+}

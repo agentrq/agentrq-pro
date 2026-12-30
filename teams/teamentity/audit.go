@@ -21,7 +21,10 @@ const (
 	// for one of them.
 	AuditTeamExport audit.Action = "team.export"
 	// AuditTeamImport is a team's file brought into a team, or not.
-	AuditTeamImport            audit.Action = "team.import"
+	AuditTeamImport audit.Action = "team.import"
+	// AuditTeamImportLink is what an import says somebody did becoming that of
+	// the account that joined with their address.
+	AuditTeamImportLink        audit.Action = "team.import.link"
 	AuditTeamMemberRemove      audit.Action = "team.member.remove"
 	AuditTeamLeave             audit.Action = "team.leave"
 	AuditTeamInvitationCreate  audit.Action = "team.invitation.create"

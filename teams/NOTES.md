@@ -144,6 +144,20 @@ account skills are in [AgentRQ's notes on skills](https://github.com/agentrq/age
 - **`addon_teams_imported_rows` says what each team workspace and skill of a file
   became**, as Projects' table does, so one renamed here is found again and one
   deleted here stays deleted.
+- **`addon_teams_imported_members` keeps who a file names, with their address,
+  for 30 days**, or 37 while an invitation sent by then is open, so that the
+  team can invite them from its members page. It invites nobody and gives nobody
+  access. After that the row has ids and counts only: Projects keeps what came
+  under the id of the file, and a later import has to say how much would be
+  theirs. Whoever accepts an invitation to that
+  address is linked in the same transaction (`linkImported`, the hook
+  `MemberLinked`), and the row then has their account and no name or address.
+- **Only colleagues of whoever imports are said to be here.** Of any other
+  address the check and the page show what the file says, the same with an
+  account and without one. The account that matched is in the audit log alone.
+- **Who joined before is linked by a later file at once** (`Linked`), and what
+  waits for a member has it when they join again, by their account; who is in
+  the team by another way stays a name, as nobody asked them.
 - **The check runs again inside the write, and must say the same**: AgentRQ
   compares both. So it reads the file and the database alone, in a fixed order,
   and says nothing with a clock or a new id in it. What went in between is

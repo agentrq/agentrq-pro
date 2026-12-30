@@ -176,6 +176,9 @@ func TestAddHooks(t *testing.T) {
 			MemberLeaving: func(tx *gorm.DB, teamID, callerID, userID int64, at time.Time) error {
 				return call(tx, "MemberLeaving", teamID, callerID, userID, at.Equal(apiT0))
 			},
+			MemberLinked: func(tx *gorm.DB, teamID, fileID, userID int64, at time.Time) error {
+				return call(tx, "MemberLinked", teamID, fileID, userID, at.Equal(apiT0))
+			},
 			WorkspaceUnshared: func(tx *gorm.DB, teamID, workspaceID, userID int64, at time.Time) error {
 				return call(tx, "WorkspaceUnshared", teamID, workspaceID, userID, at.Equal(apiT0))
 			},
@@ -201,6 +204,7 @@ func TestAddHooks(t *testing.T) {
 		deps.LockUser(tx, 42),
 		deps.TeamDeleting(tx, 1),
 		deps.MemberLeaving(tx, 1, 10, 11, apiT0),
+		deps.MemberLinked(&gorm.DB{Statement: &gorm.Statement{Context: t.Context()}}, teammodel.ImportedMember{TeamID: 1, FileID: 70}, 11, apiT0),
 		deps.WorkspaceUnshared(tx, 1, 100, 10, apiT0),
 		deps.PanoDocUnshared(tx, 1, 7),
 	}[1:] {
@@ -211,6 +215,7 @@ func TestAddHooks(t *testing.T) {
 	want := []string{
 		"a TeamDeleting[1]", "b TeamDeleting[1]",
 		"a MemberLeaving[1 10 11 true]", "b MemberLeaving[1 10 11 true]",
+		"a MemberLinked[1 70 11 true]", "b MemberLinked[1 70 11 true]",
 		"a WorkspaceUnshared[1 100 10 true]", "b WorkspaceUnshared[1 100 10 true]",
 		"a PanoDocUnshared[1 7]", "b PanoDocUnshared[1 7]",
 	}

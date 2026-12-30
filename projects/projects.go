@@ -113,8 +113,8 @@ func build(h addon.Host) (addon.Parts, error) {
 	}
 	repo := projectrepo.New(h.DB, h.Caller)
 	account := projectrepo.NewDataStore(h.DB)
-	users := projectdata.WithImported(h.Users, account)
-	data := projectdata.New(projectdata.Params{Reader: account, Users: users, NextID: h.NextID, Origin: h.Origin, Origins: h.Origins,
+	users := projectdata.WithImported(h.Users, account, " (imported)")
+	data := projectdata.New(projectdata.Params{Reader: account, Users: projectdata.WithImported(h.Users, account, ""), NextID: h.NextID, Origin: h.Origin, Origins: h.Origins,
 		Caps: projectconfig.ProjectCaps(cfg), Now: time.Now})
 	retries := again.NewGroup(nil)
 	live := projectlive.New(repo, projectlive.Host{Count: h.Count, Live: h.Live, Listening: h.Listening,

@@ -39,6 +39,9 @@ type TeamInvitation struct {
 	InvitedByName string
 	CreatedAt     time.Time
 	ExpiresAt     time.Time
+	// Imported is who an imported file of the team says the address is, for
+	// whoever is invited; the zero one for nobody.
+	Imported ImportedMember
 }
 
 // CreateTeamInvitationResponse is a new invitation and the team's version
@@ -49,6 +52,8 @@ type CreateTeamInvitationResponse struct {
 	EmailSent  bool
 	Link       string
 	Version    int64
+	// Imported is who an imported file says the address is, for the audit log.
+	Imported ImportedMember
 }
 
 // TeamInvitationPreview is what an invitation link's page shows before it is
@@ -60,6 +65,9 @@ type TeamInvitationPreview struct {
 	Email         string
 	EmailMatches  bool
 	ExpiresAt     time.Time
+	// Imported is who an imported file of the team says the address is, for its
+	// owner alone.
+	Imported ImportedMember
 }
 
 // SharedParts is what a share lets the team read of the workspace.
@@ -191,6 +199,9 @@ type TeamMembers struct {
 type TeamInvitations struct {
 	Invitations []TeamInvitation
 	Version     int64
+	// Imported are those a file of the team names with an address, who have not
+	// joined.
+	Imported []ImportedMember
 }
 
 // TeamChange is a change to a team from the version its maker loaded.

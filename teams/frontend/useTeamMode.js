@@ -378,6 +378,12 @@ export function inTeamFilter(task, { workspace = '', member = '' } = {}) {
 /** A team answer that means you can no longer see it: removed, or it is gone. */
 export const lostTeam = (err) => err?.status === 404 || err?.status === 403;
 
+// What joining makes the invited person's, when a file that was imported into
+// the team has their address: { name, work }.
+export function importedText(m) {
+  return `A file imported into this team says you are ${m.name || 'one of its members'} there. What it says you did becomes yours when you join: ${m.work}. Decline if that is not you.`;
+}
+
 /** One of the accept page's states, from what the preview or accept answered. */
 export function invitationState(preview, err) {
   if (isTeamLimit(err)) return 'teamLimit';

@@ -26,6 +26,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
 	teamctrl "github.com/agentrq/agentrq-pro/teams/team"
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq-pro/teams/teamrepo"
 	"github.com/agentrq/agentrq-pro/teams/teamtest"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -171,6 +172,7 @@ func teamStore(db *gorm.DB) *teamrepo.Repo {
 		MemberLeaving:     func(*gorm.DB, int64, int64, int64, time.Time) error { return nil },
 		WorkspaceUnshared: func(*gorm.DB, int64, int64, int64, time.Time) error { return nil },
 		PanoDocUnshared:   func(*gorm.DB, int64, int64) error { return nil },
+		MemberLinked:      func(*gorm.DB, teammodel.ImportedMember, int64, time.Time) error { return nil },
 	})
 }
 

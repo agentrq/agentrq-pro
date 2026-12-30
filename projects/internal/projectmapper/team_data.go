@@ -300,7 +300,7 @@ func FromTeamDataPartImportToEntity(in teamentity.TeamDataPartImport) (projecten
 	}
 	d.People = in.People
 	return projectentity.TeamDataImport{
-		AccountID: in.AccountID, TeamID: in.TeamID, FileTeamID: in.FileTeamID, Me: in.Me, Data: d,
+		AccountID: in.AccountID, TeamID: in.TeamID, FileTeamID: in.FileTeamID, Me: in.Me, Linked: in.Linked, Data: d,
 		Workspaces: in.Workspaces, SharedWorkspaces: in.SharedWorkspaces, SharedDocs: in.SharedDocs,
 	}, nil
 }
@@ -353,8 +353,11 @@ func FromIssueActionEntityToModel(a projectentity.IssueAction) projectmodel.Issu
 // TeamNames are the Names, by id, of the accounts and people a file names, ""
 // for one without, and whether a URL is a page of this server.
 type TeamNames struct {
-	Names   map[int64]string
-	OwnPage func(url string) bool
+	Names map[int64]string
+	// Accounts are those who came with an import and joined since, by the id
+	// rows have for them: a file has one id for a person.
+	Accounts map[int64]int64
+	OwnPage  func(url string) bool
 	// Named gets the names of those that were named.
 	Named map[int64]string
 }
@@ -365,6 +368,9 @@ func (n *TeamNames) who(id int64) int64 {
 	name, there := n.Names[id]
 	if !there {
 		return 0
+	}
+	if account := n.Accounts[id]; account != 0 {
+		id = account
 	}
 	n.Named[id] = name
 	return id
@@ -500,4 +506,14 @@ func (n *TeamNames) projects(rows projectmodel.TeamRows) []projectentity.DataPro
 			Milestones: milestones[p.ID], Links: links[p.ID], Workspaces: workspaces[p.ID],
 		}
 	})
+}
+
+// FromTeamDataImportedToPart is what an import of a team's projects did, as
+// Teams reads it.
+func FromTeamDataImportedToPart(result addon.DataFileResult, did projectentity.TeamDataImported) teamentity.TeamDataPartImported {
+	out := teamentity.TeamDataPartImported{Result: result, Projects: did.Projects, Issues: did.Issues, Work: make(map[int64]teamentity.ImportedWork, len(did.Work))}
+	for id, w := range did.Work {
+		out.Work[id] = teamentity.ImportedWork(w)
+	}
+	return out
 }

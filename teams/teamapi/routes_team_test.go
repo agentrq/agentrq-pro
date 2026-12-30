@@ -9,11 +9,16 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/mustafaturan/monoflake"
 
 	teamctrl "github.com/agentrq/agentrq-pro/teams/team"
 	"github.com/agentrq/agentrq-pro/teams/teamentity"
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
 )
 
 func TestTeamRoutes(t *testing.T) {
@@ -295,5 +300,36 @@ func TestThePerUserInvitationCapAnswers429(t *testing.T) {
 	expectStatus(t, "Alice's 2nd, to another team, with a cap of 1", status, http.StatusTooManyRequests, body)
 	if msg := errorMessage(body); msg != "you have reached your limit of 1 invitations per day across all your teams" {
 		t.Errorf("the cap's message is %q", msg)
+	}
+}
+
+// Whom an imported file names is in the team's invitations, in the account's own
+// and on the invitation, and nowhere once nobody is named.
+func TestInvitationsNameWhoAFileHas(t *testing.T) {
+	app, db := teamServer(t, 5)
+	_, body := call(t, app, aliceID, http.MethodPost, "/teams", `{"name":"core"}`)
+	team, _ := body["id"].(string)
+	status, body := call(t, app, aliceID, http.MethodGet, "/teams/"+team+"/invitations", "")
+	if imported, is := body["imported"].([]any); status != http.StatusOK || !is || len(imported) != 0 {
+		t.Errorf("without an import, %d %v", status, body)
+	}
+	seed(t, db, &teammodel.ImportedMember{ID: 900, TeamID: monoflake.IDFromBase62(team).Int64(), FileID: 70, Name: "Bob, there", Email: "bob@example.com", MatchedUserID: 8, JobID: 77, Issues: 2, CreatedAt: time.Now()})
+	want := map[string]any{"id": monoflake.ID(900).String(), "name": "Bob, there", "email": "bob@example.com", "work": "2 issues"}
+	_, body = call(t, app, aliceID, http.MethodGet, "/teams/"+team+"/invitations", "")
+	if imported, _ := body["imported"].([]any); len(imported) != 1 || !reflect.DeepEqual(imported[0], want) {
+		t.Errorf("the team's say %v, want %v", body, want)
+	}
+	status, body = call(t, app, aliceID, http.MethodPost, "/teams/"+team+"/invitations", `{"email":"bob@example.com","version":1}`)
+	link, _ := body["link"].(string)
+	_, token, _ := strings.Cut(link, "#")
+	if status != http.StatusCreated || body["imported"] != nil {
+		t.Errorf("inviting him answers %d %v", status, body)
+	}
+	_, body = call(t, app, bobID, http.MethodGet, "/invitations", "")
+	if mine, _ := body["invitations"].([]any); len(mine) != 1 || !reflect.DeepEqual(mine[0].(map[string]any)["imported"], want) {
+		t.Errorf("his own are %v", body)
+	}
+	if _, body = call(t, app, bobID, http.MethodPost, "/invitations/preview", `{"token":"`+token+`"}`); !reflect.DeepEqual(body["imported"], want) {
+		t.Errorf("his invitation is %v", body)
 	}
 }

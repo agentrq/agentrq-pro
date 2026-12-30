@@ -171,7 +171,7 @@ func (r *Repo) TeamOfFile(ctx context.Context, accountID, fileTeamID int64) (tea
 func (r *Repo) ImportState(ctx context.Context, accountID, teamID int64, now time.Time) (teammodel.ImportState, error) {
 	out := teammodel.ImportState{Workspaces: map[int64]teammodel.OwnWorkspace{}, Files: map[int64]int64{}, Docs: map[int64]string{}, Rows: map[int64]int64{}}
 	db := func() *gorm.DB { return r.conn(ctx) }
-	var teams, members int64
+	var teams int64
 	var workspaces []teammodel.OwnWorkspace
 	var from []teammodel.ImportedWorkspace
 	var docs []PanoDoc
@@ -189,7 +189,18 @@ func (r *Repo) ImportState(ctx context.Context, accountID, teamID int64, now tim
 			return db().Select("id, title").Where("user_id = ? AND expires_at > ?", accountID, now).Find(&docs).Error
 		},
 		func() error {
-			return db().Model(&teammodel.TeamMember{}).Where("team_id = ?", teamID).Count(&members).Error
+			return db().Model(&teammodel.TeamMember{}).Where("team_id = ?", teamID).Order("user_id").Pluck("user_id", &out.MemberIDs).Error
+		},
+		func() error { return db().Where("team_id = ?", teamID).Order("id").Find(&out.Imported).Error },
+		func() error {
+			return waiting(db().Model(&teammodel.ImportedMember{}), now).Where("team_id = ?", teamID).Pluck("id", &out.Waiting).Error
+		},
+		func() error {
+			of, err := organization.Of(db(), accountID)
+			if err == nil {
+				out.Colleagues, err = organization.Accounts(db(), of)
+			}
+			return err
 		},
 		func() error {
 			return db().Select("id, team_id, name_key").Where("team_id = ?", teamID).Find(&out.TeamWorkspaces).Error
@@ -204,7 +215,7 @@ func (r *Repo) ImportState(ctx context.Context, accountID, teamID int64, now tim
 			return db().Select("doc_id, user_id").Where("team_id = ?", teamID).Find(&out.DocShares).Error
 		},
 	)
-	out.Teams, out.Members = int(teams), int(members)
+	out.Teams = int(teams)
 	for _, row := range rows {
 		out.Rows[row.FileID] = row.RowID
 	}

@@ -242,7 +242,20 @@ func FromDataFileImportToEntity(in addon.DataFileImport) (teamentity.TeamDataImp
 	for _, p := range f.People {
 		d.People = append(d.People, teamentity.TeamDataPerson{ID: fromDataPerson(p.ID), Name: p.Name})
 	}
-	return teamentity.TeamDataImport{AccountID: in.AccountID, Data: d, File: in.Data}, nil
+	return teamentity.TeamDataImport{AccountID: in.AccountID, JobID: in.JobID, Data: d, File: in.Data}, nil
+}
+
+// ToImportedMemberModel is a member of a file, whose folded address is email, as
+// the import in keeps them under id, with what came in of theirs.
+func ToImportedMemberModel(id int64, at time.Time, teamID int64, in teamentity.TeamDataImport, m teamentity.TeamDataMember, email string, matched int64, w teamentity.ImportedWork) teammodel.ImportedMember {
+	return teammodel.ImportedMember{ID: id, TeamID: teamID, FileID: m.ID, Name: m.Name, Email: email, MatchedUserID: matched, ImportedBy: in.AccountID, JobID: in.JobID,
+		Issues: w.Issues, Entries: w.Entries, Chosen: w.Chosen, CreatedAt: at}
+}
+
+// FromImportedMemberModelToEntity is an imported member as the team reads them.
+func FromImportedMemberModelToEntity(m teammodel.ImportedMember) teamentity.ImportedMember {
+	return teamentity.ImportedMember{ID: m.ID, Name: m.Name, Email: m.Email, JobID: m.JobID, MatchedUserID: m.MatchedUserID,
+		Work: teamentity.ImportedWork{Issues: m.Issues, Entries: m.Entries, Chosen: m.Chosen}}
 }
 
 // ToTeamImportedActivityModel is the record, under id, of a team's file brought

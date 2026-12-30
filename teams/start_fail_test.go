@@ -19,6 +19,7 @@ import (
 // failingStart is a start store each of whose steps fails when its error is
 // set, and which records whether a start was marked.
 type failingStart struct {
+	addresses error
 	liveStore
 	last, move, owners, mark error
 	started                  bool
@@ -41,6 +42,8 @@ func (s *failingStart) FileDeleted(_ context.Context, f string) error {
 func (s *failingStart) LastStart(context.Context) (time.Time, bool, error) {
 	return time.Time{}, s.started, s.last
 }
+
+func (s *failingStart) ForgetImportedMembers(context.Context, time.Time) error { return s.addresses }
 
 func (s *failingStart) MarkStart(context.Context, time.Time) error {
 	if s.mark != nil {
@@ -151,7 +154,7 @@ func TestPurgeDeletesTheFilesOfTeamsGone(t *testing.T) {
 	ctx, down := context.Background(), errors.New("disk down")
 	files := &purgedFiles{errs: map[string]error{"b": down, "c": fs.ErrNotExist}}
 	store := &failingStart{files: []string{"a", "b", "c", "d"}}
-	w := &worker{h: addon.Host{Files: files}, store: store}
+	w := &worker{h: addon.Host{Files: files}, store: store, now: time.Now}
 	if err := w.purge(ctx); !errors.Is(err, down) || !slices.Equal(store.files, []string{"b"}) || !slices.Equal(files.gone, []string{"a", "d"}) {
 		t.Errorf("purge = %v, left %v, deleted %v", err, store.files, files.gone)
 	}
@@ -166,5 +169,9 @@ func TestPurgeDeletesTheFilesOfTeamsGone(t *testing.T) {
 	store.list = errors.New("database unavailable")
 	if err := w.purge(ctx); !errors.Is(err, store.list) {
 		t.Errorf("with no list = %v", err)
+	}
+	store.addresses = errors.New("no addresses")
+	if err := w.purge(ctx); !errors.Is(err, store.addresses) {
+		t.Errorf("with addresses it could not forget = %v", err)
 	}
 }

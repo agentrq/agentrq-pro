@@ -187,6 +187,10 @@ paths:
                   invitations:
                     type: array
                     items: { $ref: '#/components/schemas/TeamInvitation' }
+                  imported:
+                    type: array
+                    description: Those an imported file of the team names who have not joined, for 30 days. It does not say whether an address has an account.
+                    items: { $ref: '#/components/schemas/TeamImportedMember' }
                   version: { type: integer, format: int64, description: The team's version. }
         '404': { $ref: '#/components/responses/NotFound' }
     post:
@@ -1466,6 +1470,16 @@ components:
         invitedByName: { type: string }
         createdAt: { type: string, format: date-time }
         expiresAt: { type: string, format: date-time }
+        imported:
+          description: Who an imported file of the team says the account is; in its own list alone.
+          allOf: [{ $ref: '#/components/schemas/TeamImportedMember' }]
+    TeamImportedMember:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string, description: The name the file has. }
+        email: { type: string }
+        work: { type: string, description: 'How much of what came in is theirs once they join with the address, in words.' }
     CreateTeamInvitationRequest:
       type: object
       required: [email, version]
@@ -1495,6 +1509,9 @@ components:
         email: { type: string, description: 'The invited address, masked: b***@acme.com.' }
         emailMatches: { type: boolean, description: Whether it is the signed-in account's email. }
         expiresAt: { type: string, format: date-time }
+        imported:
+          description: Who an imported file of the team says it is, for the owner of the address alone.
+          allOf: [{ $ref: '#/components/schemas/TeamImportedMember' }]
     PanoDocShare:
       type: object
       properties:
