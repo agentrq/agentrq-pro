@@ -74,6 +74,15 @@ type Controller interface {
 	DeliveryPageLimit(asked *int) (limit int, ok bool)
 	// ListDeliveries returns a page of a webhook's log, newest first.
 	ListDeliveries(ctx context.Context, userID, workspaceID, id, beforeID int64, limit int) ([]entity.WebhookDelivery, error)
+	// ExportAccountData are the webhooks of the account's workspaces, without
+	// their secrets.
+	ExportAccountData(ctx context.Context, accountID int64) ([]entity.AccountWebhook, error)
+	// CheckAccountData is what ImportAccountData would bring in, and writes
+	// nothing.
+	CheckAccountData(ctx context.Context, r Repository, in entity.AccountDataImport) (addon.AccountDataResult, error)
+	// ImportAccountData brings the webhooks of a file in through r, each off
+	// and with a secret of its own.
+	ImportAccountData(ctx context.Context, r Repository, in entity.AccountDataImport) (addon.AccountDataResult, error)
 	// Start subscribes to the events and runs the delivery workers until
 	// ctx ends.
 	Start(ctx context.Context) error

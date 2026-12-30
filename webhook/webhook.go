@@ -186,6 +186,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		// its events go.
 		SupervisorTools:        []addon.Tool{webhookmcp.Tool(ctrl)},
 		SupervisorInstructions: webhookmcp.Instructions,
+		AccountData:            accountData(ctrl),
 		Start:                  ctrl.Start,
 		Stop: func(ctx context.Context) error {
 			return stop(ctx, ctrl, queue)

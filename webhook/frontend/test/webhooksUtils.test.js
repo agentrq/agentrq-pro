@@ -133,6 +133,7 @@ describe('the labels', () => {
     expect(webhookState({ enabled: true })).toBe('on')
     expect(webhookState({ enabled: true, failingSince: '2026-12-09T00:00:00Z' })).toBe('failing')
     expect(webhookState({ enabled: false, disabledReason: 'failing' })).toBe('disabled')
+    expect(webhookState({ enabled: false, disabledReason: 'imported' })).toBe('imported')
     expect(webhookState({ enabled: false })).toBe('off')
   })
 
