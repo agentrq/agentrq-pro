@@ -117,6 +117,14 @@ describe('a webhook\'s page', () => {
     expect(text(q(unknown, 'webhook-failing-banner'))).toContain('Every delivery failed, so AgentRQ')
   })
 
+  it('says what to do with one that came with an account\'s data', async () => {
+    api.getWebhook.mockResolvedValue({ webhook: hook({ enabled: false, disabledReason: 'imported' }) })
+    const { el } = await mountDetail()
+    expect(text(q(el, 'webhook-state'))).toBe('Off: new secret')
+    expect(text(q(el, 'webhook-imported-banner'))).toContain('Give it to your endpoint, then turn the webhook on')
+    expect(q(el, 'webhook-failing-banner')).toBeNull()
+  })
+
   it('turns it off, then on again after its endpoint passes the check', async () => {
     api.getWebhook.mockResolvedValue({ webhook: hook() })
     const { el, on } = await mountDetail()

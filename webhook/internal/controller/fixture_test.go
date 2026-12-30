@@ -239,6 +239,20 @@ func (r *repo) DeleteWorkspaceWebhooks(ctx context.Context, id int64) error {
 	return r.Repository.DeleteWorkspaceWebhooks(ctx, id)
 }
 
+func (r *repo) AccountWebhooks(ctx context.Context, accountID int64) ([]model.Webhook, error) {
+	if err := r.err("AccountWebhooks"); err != nil {
+		return nil, err
+	}
+	return r.Repository.AccountWebhooks(ctx, accountID)
+}
+
+func (r *repo) OwnWorkspaces(ctx context.Context, accountID int64) ([]model.OwnWorkspace, error) {
+	if err := r.err("OwnWorkspaces"); err != nil {
+		return nil, err
+	}
+	return r.Repository.OwnWorkspaces(ctx, accountID)
+}
+
 // email is one the host was asked to send.
 type email struct {
 	userID        int64
