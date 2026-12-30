@@ -358,6 +358,30 @@ describe('the team settings page', () => {
     expect(text($('[data-test="export-notes"]'))).toBe('Skills that are not in the file: "ship".');
   });
 
+  it('says what an export leaves out, or that there is none, while the admin has it switched off', async () => {
+    let seen = asTeam();
+    api.fetchUser.mockResolvedValue({ ...ME, exportsOff: ['project'] });
+    await mount('/teams/tm1/settings?tab=data', seen);
+    expect(text($('[data-test="team-data"]'))).toContain('to bring it to another server: its team workspaces');
+    expect(text($('[data-test="export-without-projects"]'))).toContain('switched off exports of projects');
+    expect(button('Export the team', $('[data-test="team-data"]'))).toBeTruthy();
+
+    seen = asTeam();
+    api.fetchUser.mockResolvedValue({ ...ME, exportsOff: ['team', 'project'] });
+    await mount('/teams/tm1/settings?tab=data', seen);
+    expect($('[data-test="export-data"]')).toBe(null);
+    expect(text($('[data-test="export-off"]'))).toContain('switched this export off');
+    expect(text($('[data-test="team-data"]'))).not.toContain('Download the team');
+  });
+
+  it('says all that is in the file while it cannot read what is switched off', async () => {
+    const seen = asTeam();
+    api.fetchUser.mockRejectedValue(fail(500));
+    await mount('/teams/tm1/settings?tab=data', seen);
+    expect(text($('[data-test="team-data"]'))).toContain('its projects with all their issues, its team workspaces');
+    expect($('[data-test="export-without-projects"]')).toBe(null);
+  });
+
   it('lists the team workspaces, each to its settings, reading them again after a share', async () => {
     api.fetchWorkspaces.mockResolvedValue({ workspaces: [{ id: 'w1', name: 'api' }] });
     teamApi.shareWorkspace.mockResolvedValue({ teamId: 'tm1', workspaceId: 'w1', version: 4 });

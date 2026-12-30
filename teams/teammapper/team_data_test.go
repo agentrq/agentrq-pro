@@ -100,16 +100,19 @@ func TestExportNotes(t *testing.T) {
 	if notes := FromTeamDataExportedToNotes(teamentity.TeamDataExported{Missing: []string{"No projects."}, SkillsLost: []string{"lint"}}); len(notes) != 2 || notes[0].Text != "No projects." {
 		t.Errorf("without the projects it says %+v", notes)
 	}
-	notes := FromAccountDataToExportNotes(teamentity.AccountData{Teams: []teamentity.AccountTeam{{ID: idCore, Name: "core"}, {ID: 2, Name: "ops"}}})
+	notes := FromAccountDataToExportNotes(teamentity.AccountData{Teams: []teamentity.AccountTeam{{ID: idCore, Name: "core"}, {ID: 2, Name: "ops"}}}, nil)
 	if len(notes) != 3 || notes[2].Text != teamentity.ImportOrder || !strings.Contains(notes[0].Text, `"core" and its projects are not in this file`) || notes[0].Link != "/teams/"+accountdata.FormatID(idCore)+"/settings?tab=data" || notes[0].LinkText == "" {
 		t.Errorf("before an account's export it says %+v", notes)
+	}
+	if notes := FromAccountDataToExportNotes(teamentity.AccountData{Teams: []teamentity.AccountTeam{{ID: 2, Name: "ops"}}}, []string{"projects"}); notes[0].Text != `The team "ops" is not in this file. A team has an export of its own, without its projects.` {
+		t.Errorf("while projects are in no file it says %+v", notes[0])
 	}
 	// However many and long: they are sent in one header.
 	many := make([]teamentity.AccountTeam, 500)
 	for i := range many {
 		many[i] = teamentity.AccountTeam{ID: int64(i + 1), Name: strings.Repeat("🐙", 128)}
 	}
-	notes = FromAccountDataToExportNotes(teamentity.AccountData{Teams: many})
+	notes = FromAccountDataToExportNotes(teamentity.AccountData{Teams: many}, []string{"projects"})
 	size := 0
 	for _, r := range fmt.Sprintf("%+v", notes) {
 		if size++; r > 127 {

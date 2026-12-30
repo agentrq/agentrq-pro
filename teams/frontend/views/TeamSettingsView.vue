@@ -133,8 +133,11 @@
             <!-- The team's own file: any member exports it. -->
             <section v-else-if="tab === 'data'" class="space-y-3" data-test="team-data">
               <h4 class="text-sm font-bold text-gray-900 dark:text-zinc-100">Export the team</h4>
-              <p :class="HELP" class="max-w-prose">Download the team as one file, to bring it to another server: its projects with all their issues, its team workspaces with their skills, and the names and email addresses of its members. Your teammates see in the activity that you did.</p>
-              <p :class="HELP" class="max-w-prose">Workspaces, tasks and Pano docs are in the export of whoever owns them. The file only says which of them the team works with, so export your account too.</p>
+              <template v-if="!exportsOff.includes('team')">
+                <p :class="HELP" class="max-w-prose">Download the team as one file, to bring it to another server: {{ exportsOff.includes('project') ? '' : 'its projects with all their issues, ' }}its team workspaces with their skills, and the names and email addresses of its members. Your teammates see in the activity that you did.</p>
+                <p v-if="exportsOff.includes('project')" :class="HELP" class="max-w-prose" data-test="export-without-projects">The admin of this server has switched off exports of projects, so the team's projects and issues are not in the file.</p>
+                <p :class="HELP" class="max-w-prose">Workspaces, tasks and Pano docs are in the export of whoever owns them. The file only says which of them the team works with, so export your account too.</p>
+              </template>
               <ExportData :key="teamId" kind="team" :of="teamId" label="Export the team" />
             </section>
 
@@ -176,7 +179,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { DANGER_BUTTON, FIELD, HELP, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
 import { SERVER_AWAY, useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait';
@@ -188,6 +191,7 @@ import {
 } from '../useTeamMode';
 import { teamWorkspacesOf } from '../useTeamTexts';
 import DeleteModal from '../../../agentrq/frontend/src/components/DeleteModal.vue';
+import { fetchUser } from '../../../agentrq/frontend/src/api';
 import ExportData from '../../../agentrq/frontend/src/components/ExportData.vue';
 import InviteLinkModal from '../components/InviteLinkModal.vue';
 import OwnerAvatar from '../../../agentrq/frontend/src/components/OwnerAvatar.vue';
@@ -248,6 +252,13 @@ const inviting = ref(false);
 const inviteErr = ref('');
 const inviteLink = ref({ link: '', email: '', emailSent: false });
 const emailRef = ref(null);
+// The kinds of file that the server's admin lets nobody export.
+const exportsOff = ref([]);
+onMounted(async () => {
+  try {
+    exportsOff.value = (await fetchUser())?.exportsOff ?? [];
+  } catch { /* the server refuses what is off */ }
+});
 
 const select = (id) => router.replace(teamSettings(teamId.value, id));
 

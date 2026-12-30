@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"reflect"
 	"os"
 	"slices"
 	"strings"
@@ -211,6 +212,9 @@ func TestServer_ATeamsFileHasItsProjects(t *testing.T) {
 		t.Errorf("while Projects is off it writes %v and says %q, %v", f.Names(), part.Missing, err)
 	}
 	s, was := moving(t)
+	if part, err := teamData(addon.WithExportWithout(t.Context(), []string{"projects"}), accountdata.ParseID(was.team), f); err != nil || !reflect.DeepEqual(part, teamentity.TeamDataPart{Missing: projectsKept}) || len(f.Names()) != 0 {
+		t.Errorf("while the admin keeps projects here it writes %v and says %+v, %v", f.Names(), part, err)
+	}
 	part, err := teamData(t.Context(), accountdata.ParseID(was.team), f)
 	if err != nil || part.Projects != 1 || part.Issues != 3 || part.Missing != "" || !maps.Equal(part.People, map[int64]string{alice: "Alice Archer", bob: "Bob Builder"}) {
 		t.Fatalf("wrote %+v, %v", part, err)

@@ -116,6 +116,11 @@ account skills are in [AgentRQ's notes on skills](https://github.com/agentrq/age
   So `people` come last, and no list may have another's name.
 - **An export's notes are sent in one header**, of which a proxy may take 4 KB:
   few, and with names cut short.
+- **A server's admin can keep teams or projects out of every file**
+  (`addon.ExportWithout`): AgentRQ refuses the file and leaves out the sections
+  of what is off, but cannot see what one add-on writes of another. Without
+  projects, a team's file has none of Projects' lists and says so, and a later
+  file that has them brings them in.
 - **The team's activity says who exported it before anybody has the file**: an
   export that cannot be recorded fails. The audit line (`team.export`) comes
   from AgentRQ's `Exported`, with ids and counts, and a code for an error, whose
