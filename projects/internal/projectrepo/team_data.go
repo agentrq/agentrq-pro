@@ -6,6 +6,8 @@ package projectrepo
 
 import (
 	"context"
+	"errors"
+	"maps"
 	"slices"
 	"time"
 
@@ -16,7 +18,6 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/coremodel"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq-pro/teams"
-	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -131,13 +132,13 @@ func (r *DataStore) ImportedPeople(ctx context.Context, ids []int64) (map[int64]
 	return out, nil
 }
 
-// LockImportTeams holds the teams an import adds to, their projects and issue
-// numbers, in the order every change takes them, until the transaction ends.
-// Teams' own part of the import, which goes first, holds the teams already.
-func (r *DataStore) LockImportTeams(ctx context.Context, teamIDs []int64) error {
+// LockImportTeam holds the projects and issue numbers of the team an import
+// adds to, in the order every change takes them, until the transaction ends.
+// Teams' own part of the import, which goes first, holds the team already.
+func (r *DataStore) LockImportTeam(ctx context.Context, teamID int64) error {
 	hold := func(m any, key string) error {
 		var ids []int64
-		return r.conn(ctx).Model(m).Clauses(clause.Locking{Strength: "UPDATE"}).Where("team_id IN ?", teamIDs).Order(key).Pluck(key, &ids).Error
+		return r.conn(ctx).Model(m).Clauses(clause.Locking{Strength: "UPDATE"}).Where("team_id = ?", teamID).Order(key).Pluck(key, &ids).Error
 	}
 	return steps(
 		func() error { return hold(&projectmodel.Project{}, "id") },
@@ -145,29 +146,19 @@ func (r *DataStore) LockImportTeams(ctx context.Context, teamIDs []int64) error 
 	)
 }
 
-// ImportState is what the teams have that an import adds to, and what the
-// account has for them at now.
-func (r *DataStore) ImportState(ctx context.Context, accountID int64, teamIDs []int64, now time.Time) (projectmodel.ImportState, error) {
-	out := projectmodel.ImportState{
-		Keys: map[int64]projectmodel.TeamKey{}, Rows: map[projectmodel.TeamPlace]int64{}, Parents: map[int64]int64{},
-		Teams: map[int64]string{}, Peopled: map[int64]bool{}, Names: map[int64]string{},
-		Docs: map[int64]bool{}, Worked: map[int64]bool{}, SharedWorkspaces: map[projectmodel.TeamPlace]bool{}, SharedDocs: map[projectmodel.TeamPlace]bool{},
-	}
-	in := func() *gorm.DB { return r.conn(ctx).Where("team_id IN ?", teamIDs) }
+// ImportState is what the team has that an import adds to, and what the account
+// has for it.
+func (r *DataStore) ImportState(ctx context.Context, accountID, teamID int64) (projectmodel.ImportState, error) {
+	out := projectmodel.ImportState{Rows: map[int64]int64{}, Parents: map[int64]int64{}, Names: map[int64]string{}, Worked: map[int64]bool{}}
+	in := func() *gorm.DB { return r.conn(ctx).Where("team_id = ?", teamID) }
 	var keys []projectmodel.TeamKey
 	var rows []projectmodel.ImportedRow
 	var workspaces []coremodel.Workspace
-	var docs, worked []int64
-	var here, peopled []teammodel.Team
-	var places, shown []projectmodel.TeamPlace
+	var worked []int64
 	err := steps(
-		func() error { return teams.Teams(r.conn(ctx)).Where("id IN ?", teamIDs).Scan(&here).Error },
 		func() error { return in().Find(&keys).Error },
 		func() error { return in().Find(&rows).Error },
 		func() error { return in().Select("id, team_id, name, status").Find(&out.Projects).Error },
-		func() error {
-			return teams.TeamsWithOthers(r.conn(ctx), accountID, now).Where("id IN ?", teamIDs).Scan(&peopled).Error
-		},
 		func() error {
 			return in().Select("id, team_id, number, project_id, parent_id").Find(&out.Issues).Error
 		},
@@ -175,35 +166,20 @@ func (r *DataStore) ImportState(ctx context.Context, accountID int64, teamIDs []
 		func() error { return in().Select("project_id, workspace_id").Find(&out.Workspaces).Error },
 		func() error { return in().Select("id, project_id").Find(&out.Milestones).Error },
 		func() error { return in().Order("id").Find(&out.People).Error },
+		func() error { return in().Select("issue_id, key_hash").Find(&out.IssueLinks).Error },
 		func() error {
 			return r.conn(ctx).Select("id, name, fork_of_id").Where("user_id = ?", accountID).Find(&workspaces).Error
-		},
-		func() error {
-			return r.conn(ctx).Model(&coremodel.PanoDoc{}).Where("user_id = ? AND expires_at > ?", accountID, now).Pluck("id", &docs).Error
 		},
 		func() error {
 			db := r.conn(ctx)
 			return db.Model(&projectmodel.IssueTask{}).Where("task_id IN (?)", db.Model(&coremodel.Task{}).Select("id").Where("user_id = ?", accountID)).Pluck("task_id", &worked).Error
 		},
-		func() error {
-			return teams.WorkspaceShares(r.conn(ctx)).Select("team_id, workspace_id AS id").
-				Where("team_id IN ? AND user_id = ? AND hide_tasks = ?", teamIDs, accountID, false).Scan(&places).Error
-		},
-		func() error {
-			return teams.PanoDocShares(r.conn(ctx)).Select("team_id, doc_id AS id").Where("team_id IN ?", teamIDs).Scan(&shown).Error
-		},
 	)
-	for _, k := range keys {
-		out.Keys[k.TeamID] = k
+	for _, k := range keys { // one, the team's
+		out.Key = k
 	}
 	for _, row := range rows {
-		out.Rows[projectmodel.TeamPlace{TeamID: row.TeamID, ID: row.FileID}] = row.RowID
-	}
-	for _, t := range here {
-		out.Teams[t.ID] = t.Name
-	}
-	for _, t := range peopled {
-		out.Peopled[t.ID] = true
+		out.Rows[row.FileID] = row.RowID
 	}
 	for _, w := range workspaces {
 		out.Names[w.ID] = w.Name
@@ -212,17 +188,8 @@ func (r *DataStore) ImportState(ctx context.Context, accountID int64, teamIDs []
 			out.Parents[w.ID] = w.ForkOfID
 		}
 	}
-	for _, id := range docs {
-		out.Docs[id] = true
-	}
 	for _, id := range worked {
 		out.Worked[id] = true
-	}
-	for _, p := range places {
-		out.SharedWorkspaces[p] = true
-	}
-	for _, p := range shown {
-		out.SharedDocs[p] = true
 	}
 	return out, err
 }
@@ -232,15 +199,25 @@ func (r *DataStore) ImportState(ctx context.Context, accountID int64, teamIDs []
 const taskBatch = 10_000
 
 // OwnTasks are the account's own tasks among ids; one that is not the
-// account's is left out.
-func (r *DataStore) OwnTasks(ctx context.Context, accountID int64, ids []int64) (map[int64]projectmodel.TaskOnIssue, error) {
+// account's is left out. With hold they stay as they are until the transaction
+// ends. A task's row is taken before its team's, which the import has by now, so
+// one that somebody is changing is not waited for: that is limit.ErrMeanwhile,
+// and the import runs again.
+func (r *DataStore) OwnTasks(ctx context.Context, accountID int64, ids []int64, hold bool) (map[int64]projectmodel.TaskOnIssue, error) {
 	out := make(map[int64]projectmodel.TaskOnIssue, len(ids))
 	for len(ids) > 0 {
 		some := ids[:min(len(ids), taskBatch)]
 		ids = ids[len(some):]
 		var rows []projectmodel.TaskOnIssue
-		if err := r.conn(ctx).Model(&coremodel.Task{}).Select("id, user_id, workspace_id, "+taskStatus+" AS status, updated_at").
-			Where("user_id = ? AND id IN ?", accountID, some).Scan(&rows).Error; err != nil {
+		q := r.conn(ctx)
+		if hold {
+			q = q.Clauses(clause.Locking{Strength: "UPDATE", Options: "NOWAIT"})
+		}
+		var busy interface{ SQLState() string }
+		if err := q.Model(&coremodel.Task{}).Select("id, user_id, workspace_id, "+taskStatus+" AS status, updated_at").
+			Where("user_id = ? AND id IN ?", accountID, some).Order("id").Find(&rows).Error; errors.As(err, &busy) && busy.SQLState() == "55P03" {
+			return nil, limit.ErrMeanwhile
+		} else if err != nil {
 			return nil, err
 		}
 		for _, t := range rows {
@@ -250,21 +227,21 @@ func (r *DataStore) OwnTasks(ctx context.Context, accountID int64, ids []int64) 
 	return out, nil
 }
 
-// ProjectsWithoutPlace is how many of more projects of the teams the account's
+// ProjectsWithoutPlace is how many of more projects of the team the account's
 // organization has no place for, and why.
-func (r *DataStore) ProjectsWithoutPlace(ctx context.Context, accountID int64, teamIDs []int64, more int) (int, string, error) {
-	short, no, err := r.places(ctx, accountID, teamIDs, more)
+func (r *DataStore) ProjectsWithoutPlace(ctx context.Context, accountID, teamID int64, more int) (int, string, error) {
+	short, no, err := r.places(ctx, accountID, teamID, more)
 	if err != nil || no == nil {
 		return 0, "", err
 	}
 	return int(short), no.Message, nil
 }
 
-// places asks for more places for projects of the teams, holding everybody in
-// them, as takePlace does.
-func (r *DataStore) places(ctx context.Context, accountID int64, teamIDs []int64, more int) (int64, *addon.Refusal, error) {
+// places asks for more places for projects of the team, holding everybody in
+// it, as takePlace does.
+func (r *DataStore) places(ctx context.Context, accountID, teamID int64, more int) (int64, *addon.Refusal, error) {
 	var members []int64
-	if err := teams.Members(r.conn(ctx)).Select("user_id").Where("team_id IN ?", teamIDs).Pluck("user_id", &members).Error; err != nil {
+	if err := teams.Members(r.conn(ctx)).Select("user_id").Where("team_id = ?", teamID).Pluck("user_id", &members).Error; err != nil {
 		return 0, nil, err
 	}
 	return limit.Short(r.conn(ctx), accountID, Projects, int64(more), members...)
@@ -280,11 +257,12 @@ func store[T any](db *gorm.DB, rows []T) error {
 	return db.CreateInBatches(rows, importBatch).Error
 }
 
-// AddImport stores what an import brings into the teams, and takes their
+// AddImport stores what an import brings into the team at at, has the issues
+// that were here follow the tasks they get, and takes the
 // projects' places in the account's organization: an *addon.Refusal when there
 // are not enough, and limit.ErrMeanwhile, which running the import again
 // answers, when somebody took one at the same moment.
-func (r *DataStore) AddImport(ctx context.Context, accountID int64, teamIDs []int64, rows projectmodel.TeamRows) error {
+func (r *DataStore) AddImport(ctx context.Context, accountID, teamID int64, at time.Time, rows projectmodel.TeamRows) error {
 	db := r.conn(ctx)
 	return steps(
 		func() error { return store(db, rows.People) },
@@ -297,6 +275,7 @@ func (r *DataStore) AddImport(ctx context.Context, accountID int64, teamIDs []in
 		func() error { return store(db, rows.Blockers) },
 		func() error { return store(db, rows.Activities) },
 		func() error { return store(db, rows.IssueTasks) },
+		func() error { return connect(db, issueActor{UserID: accountID, At: at}, rows.Connected) },
 		func() error { return store(db, rows.Imported) },
 		func() error {
 			if len(rows.Keys) == 0 {
@@ -309,11 +288,38 @@ func (r *DataStore) AddImport(ctx context.Context, accountID int64, teamIDs []in
 			if !slices.ContainsFunc(rows.Projects, func(p projectmodel.Project) bool { return p.Status != projectmodel.ProjectStatusArchived }) {
 				return nil
 			}
-			_, no, err := r.places(ctx, accountID, teamIDs, 0)
+			_, no, err := r.places(ctx, accountID, teamID, 0)
 			if err == nil && no != nil {
 				return no
 			}
 			return err
 		},
 	)
+}
+
+// connect has each issue follow the tasks it was just given, of which as many as
+// it says were counted as completed ones that are gone. The status it has stays,
+// as one set by hand does, until its tasks' own is another.
+func connect(tx *gorm.DB, who issueActor, issues map[int64]int64) error {
+	for _, id := range slices.Sorted(maps.Keys(issues)) {
+		iss, err := lockIssue(tx, id)
+		if err != nil {
+			return err
+		}
+		iss.ExpiredTasks = max(iss.ExpiredTasks-issues[id], 0)
+		tasks, err := issueTasks(tx, id)
+		if err != nil {
+			return err
+		}
+		if own := iss.StatusOfTasks(tasks); own != iss.Status {
+			iss.HeldOverStatus = own
+		}
+		if err := tx.Model(&projectmodel.Issue{}).Where("id = ?", id).UpdateColumns(map[string]any{"expired_tasks": iss.ExpiredTasks, "held_over_status": iss.HeldOverStatus}).Error; err != nil {
+			return err
+		}
+		if err := followTasks(tx, iss, who, 0); err != nil {
+			return err
+		}
+	}
+	return nil
 }

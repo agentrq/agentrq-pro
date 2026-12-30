@@ -22,6 +22,7 @@ import (
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
 	"github.com/agentrq/agentrq-pro/authn/internal/repository"
 	"github.com/agentrq/agentrq-pro/internal/limit"
+	colleagues "github.com/agentrq/agentrq-pro/internal/organization"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -58,6 +59,7 @@ func build(h addon.Host) (addon.Parts, error) {
 	OnNewOrganization(nil)
 	OnOrganizationDeleted(nil)
 	forgetClosed()
+	colleagues.Have(nil)
 	if restoring(os.Getenv(restoreEnv)) {
 		return addon.Parts{}, giveBack(h)
 	}
@@ -117,6 +119,7 @@ func build(h addon.Host) (addon.Parts, error) {
 	})
 	inviting.Store(cfg.InvitePeople)
 	built.Store(true)
+	colleagues.Have(organizations)
 	return addon.Parts{
 		Authn: &addon.Authn{
 			Routes:       handler.Routes(handler.Params{Controller: ctrl, Invitees: members, SignIn: h.SignIn, Request: h.Request}),

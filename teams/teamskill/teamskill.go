@@ -24,6 +24,7 @@ import (
 	"gorm.io/gorm"
 
 	entity "github.com/agentrq/agentrq-pro/teams/teamentity"
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq-pro/teams/teamrepo"
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -66,6 +67,16 @@ type Controller interface {
 	// GitFiles are a team skill's files as a Git Sync push writes them:
 	// those whose paths a skill may hold, with their content.
 	GitFiles(ctx context.Context, skillID int64) ([]addon.SkillFile, error)
+
+	// CheckTeamSkill holds a skill of an imported file to the rules one saved by
+	// hand is: its name as it is kept, and its description, or why not.
+	CheckTeamSkill(name string, files map[string]string) (canonical, description string, err error)
+	// StoreTeamSkill puts such a skill's files into the store, for rows that are
+	// written later. It answers those that are there, however it ends:
+	// PurgeTeamSkillBlobs deletes them.
+	StoreTeamSkill(ctx context.Context, files map[string]string) ([]teammodel.TeamSkillFile, error)
+	// MaxSkills is how many skills a team workspace may have, 0 for any.
+	MaxSkills() int
 }
 
 // DefaultSkillsPerWorkspace is teams.maxSkillsPerWorkspace when it is not
@@ -135,8 +146,8 @@ func New(p Params) Controller {
 	}
 }
 
-// maxSkills is the most skills one team workspace may hold.
-func (c *controller) maxSkills() int {
+// MaxSkills is the most skills one team workspace may hold.
+func (c *controller) MaxSkills() int {
 	if c.maxSkillsOf == nil {
 		return DefaultSkillsPerWorkspace
 	}

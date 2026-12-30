@@ -34,6 +34,12 @@ type Answer struct {
 				Label string
 				Count int
 			}
+			// Shown and AgentTexts are what an add-on's file has the person see.
+			Shown []struct {
+				Label string
+				Items []string
+			}
+			AgentTexts []struct{ Kind, Title, Text string }
 		}
 		Reasons []string
 		// AddOnNotes are what the add-ons have to say of it.
@@ -49,6 +55,16 @@ func (a Answer) Counts() map[string]int {
 		out[c.Label] = c.Count
 	}
 	return out
+}
+
+// Shown is what the add-ons have the person see under label.
+func (a Answer) Shown(label string) []string {
+	for _, l := range a.Import.Counts.Shown {
+		if l.Label == label {
+			return l.Items
+		}
+	}
+	return nil
 }
 
 // Export is the file of user's data export, unpacked, or with a status other
@@ -85,22 +101,35 @@ func WithSection(file, name, data string) string {
 	return strings.Replace(file, Section(file, name), data, 1)
 }
 
+// accounts is where an account's file goes.
+const accounts = "/account/import"
+
 // Upload sends file as an import of user's: to be checked, or approved, once a
 // check has shown what is approved.
 func Upload(s *servertest.Server, user int64, file string, approve bool) (int, Answer) {
-	if !approve {
-		return upload(s, user, file, "")
-	}
-	_, shown := upload(s, user, file, "")
-	return upload(s, user, file, "?confirm=true&approval="+url.QueryEscape(shown.Import.Approval))
+	return uploadTo(s, user, accounts, file, approve)
 }
 
-func upload(s *servertest.Server, user int64, file, query string) (int, Answer) {
+// UploadKind sends a file of an add-on's own kind, that makes a new thing, as
+// Upload.
+func UploadKind(s *servertest.Server, user int64, kind, file string, approve bool) (int, Answer) {
+	return uploadTo(s, user, "/data/"+kind+"/import", file, approve)
+}
+
+func uploadTo(s *servertest.Server, user int64, path, file string, approve bool) (int, Answer) {
+	if !approve {
+		return upload(s, user, path, file)
+	}
+	_, shown := upload(s, user, path, file)
+	return upload(s, user, path+"?confirm=true&approval="+url.QueryEscape(shown.Import.Approval), file)
+}
+
+func upload(s *servertest.Server, user int64, path, file string) (int, Answer) {
 	var body bytes.Buffer
 	zw := gzip.NewWriter(&body)
 	_, _ = zw.Write([]byte(file))
 	_ = zw.Close()
-	r := httptest.NewRequest(http.MethodPost, servertest.Origin+"/api/v1/account/import"+query, &body)
+	r := httptest.NewRequest(http.MethodPost, servertest.Origin+"/api/v1"+path, &body)
 	s.SignIn(r, user)
 	w := httptest.NewRecorder()
 	s.ServeHTTP(w, r)
@@ -115,9 +144,18 @@ func answer(raw string) (a Answer) {
 // Import approves file and waits up to a minute for the import to end. A file
 // that is refused at once has no Import.Status.
 func Import(s *servertest.Server, user int64, file string) Answer {
-	status, a := Upload(s, user, file, true)
+	return importTo(s, user, accounts, file)
+}
+
+// ImportKind is Import of a file of an add-on's own kind.
+func ImportKind(s *servertest.Server, user int64, kind, file string) Answer {
+	return importTo(s, user, "/data/"+kind+"/import", file)
+}
+
+func importTo(s *servertest.Server, user int64, path, file string) Answer {
+	status, a := uploadTo(s, user, path, file, true)
 	for end := time.Now().Add(time.Minute); status == http.StatusAccepted && (a.Import.Status == "queued" || a.Import.Status == "running") && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
-		_, raw := s.Call(user, http.MethodGet, "/account/import", "")
+		_, raw := s.Call(user, http.MethodGet, path, "")
 		a = answer(raw)
 	}
 	return a

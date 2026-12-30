@@ -6,7 +6,6 @@ package teamrepo
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"time"
 
@@ -14,8 +13,8 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/agentrq/agentrq-pro/internal/limit"
+	"github.com/agentrq/agentrq-pro/internal/organization"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
-	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // In is the store in tx, a transaction of the server's, with its context: for
@@ -112,75 +111,113 @@ func (r *Repo) LockAccount(ctx context.Context, accountID int64) error {
 	return r.deps.LockUser(r.conn(ctx), accountID)
 }
 
-// LockImportedTeams holds the teams that came in with the account's earlier
-// imports until the transaction ends. An organization's row is held after
-// every team's, so it goes before TeamsWithoutPlace.
-func (r *Repo) LockImportedTeams(ctx context.Context, accountID int64) error {
-	from := r.conn(ctx).Model(&teammodel.ImportedTeam{}).Select("team_id").Where("user_id = ?", accountID)
-	var ids []int64
-	if err := r.conn(ctx).Model(&teammodel.Team{}).Where("id IN (?)", from).Order("id").Pluck("id", &ids).Error; err != nil {
-		return err
-	}
-	for _, id := range ids {
-		// One deleted meanwhile is there for nobody.
-		if err := LockTeam(r.conn(ctx), id); err != nil && !errors.Is(err, addon.ErrNotFound) {
-			return err
-		}
-	}
-	return nil
+// HoldTeam holds the team until the transaction ends. An organization's row is
+// held after every team's, so it goes before TeamsWithoutPlace.
+func (r *Repo) HoldTeam(ctx context.Context, teamID int64) error {
+	return LockTeam(r.conn(ctx), teamID)
 }
 
-// AccountState is what the account has that an import goes by.
-func (r *Repo) AccountState(ctx context.Context, accountID int64, now time.Time) (teammodel.AccountState, error) {
-	out := teammodel.AccountState{Imported: map[int64]int64{}, Left: map[int64]bool{}, Workspaces: map[int64]teammodel.OwnWorkspace{}, Docs: map[int64]string{}, Names: map[int64]string{}}
-	db := func() *gorm.DB { return r.conn(ctx) }
-	mine := func() *gorm.DB {
-		return db().Model(&teammodel.TeamMember{}).Select("team_id").Where("user_id = ?", accountID)
-	}
-	imported := func() *gorm.DB {
-		return db().Model(&teammodel.ImportedTeam{}).Select("team_id").Where("user_id = ? AND team_id IN (?)", accountID, mine())
-	}
-	var teams []int64
-	var from []teammodel.ImportedTeam
-	var workspaces []teammodel.OwnWorkspace
-	var docs []PanoDoc
-	var named []teammodel.Team
+// TeamOfFile is what the team of a file is for the account's organization. One
+// that another organization made of it is told of only to whoever is in it.
+func (r *Repo) TeamOfFile(ctx context.Context, accountID, fileTeamID int64) (teammodel.TeamOfFile, error) {
+	var out teammodel.TeamOfFile
+	db := r.conn(ctx)
+	var found []teammodel.Team
+	var members, colleagues []int64
 	err := all(
-		func() error { return mine().Scan(&teams).Error },
+		func() (err error) {
+			out.OrganizationID, err = organization.Of(db, accountID)
+			return err
+		},
+		func() error {
+			of := func() *gorm.DB {
+				return db.Model(&teammodel.OrganizationTeam{}).Select("team_id").Where("file_team_id = ?", fileTeamID)
+			}
+			mine := func() *gorm.DB {
+				return db.Model(&teammodel.TeamMember{}).Select("team_id").Where("user_id = ?", accountID)
+			}
+			// Those they are in, their organization's first, before one of it they
+			// are not in.
+			return db.Select("id, name").Where("id IN (?) OR (id IN (?) AND id IN (?))", of().Where("organization_id = ?", out.OrganizationID), of(), mine()).
+				Order(clause.Expr{SQL: "CASE WHEN id IN (?) THEN 0 ELSE 1 END, CASE WHEN id IN (?) THEN 0 ELSE 1 END, id", Vars: []any{mine(), of().Where("organization_id = ?", out.OrganizationID)}}).
+				Limit(1).Find(&found).Error
+		},
+	)
+	if err != nil || len(found) == 0 {
+		return out, err
+	}
+	out.TeamID, out.Name = found[0].ID, found[0].Name
+	err = all(
+		func() error {
+			return db.Model(&teammodel.TeamMember{}).Where("team_id = ?", out.TeamID).Order("id").Pluck("user_id", &members).Error
+		},
+		func() (err error) {
+			colleagues, err = organization.Accounts(db, out.OrganizationID)
+			return err
+		},
+	)
+	for _, id := range members {
+		switch {
+		case id == accountID:
+			out.Member = true
+		case slices.Contains(colleagues, id):
+			out.Colleagues = append(out.Colleagues, id)
+		}
+	}
+	return out, err
+}
+
+// ImportState is what the account, and the team, have that an import goes by.
+func (r *Repo) ImportState(ctx context.Context, accountID, teamID int64, now time.Time) (teammodel.ImportState, error) {
+	out := teammodel.ImportState{Workspaces: map[int64]teammodel.OwnWorkspace{}, Files: map[int64]int64{}, Docs: map[int64]string{}, Rows: map[int64]int64{}}
+	db := func() *gorm.DB { return r.conn(ctx) }
+	var teams, members int64
+	var workspaces []teammodel.OwnWorkspace
+	var from []teammodel.ImportedWorkspace
+	var docs []PanoDoc
+	var rows []teammodel.ImportedRow
+	err := all(
+		func() error { return db().Where("team_id = ?", teamID).Find(&rows).Error },
+		func() error {
+			return db().Model(&teammodel.TeamMember{}).Where("user_id = ?", accountID).Count(&teams).Error
+		},
+		func() error {
+			return db().Model(&Workspace{}).Select("id, name, fork_of_id").Where("user_id = ?", accountID).Scan(&workspaces).Error
+		},
 		func() error { return db().Where("user_id = ?", accountID).Find(&from).Error },
-		func() error {
-			return db().Select("id, team_id, name_key").Where("team_id IN (?)", imported()).Find(&out.TeamWorkspaces).Error
-		},
-		func() error {
-			return db().Select("team_id, workspace_id, hide_tasks, hide_memory").Where("team_id IN (?)", imported()).Find(&out.Shares).Error
-		},
-		func() error {
-			return db().Select("team_id, doc_id").Where("team_id IN (?)", imported()).Find(&out.DocShares).Error
-		},
-		func() error {
-			return db().Model(&Workspace{}).Select("id, name, fork_of_id, created_at").Where("user_id = ?", accountID).Scan(&workspaces).Error
-		},
 		func() error {
 			return db().Select("id, title").Where("user_id = ? AND expires_at > ?", accountID, now).Find(&docs).Error
 		},
-		func() error { return db().Select("id, name").Where("id IN (?)", imported()).Find(&named).Error },
+		func() error {
+			return db().Model(&teammodel.TeamMember{}).Where("team_id = ?", teamID).Count(&members).Error
+		},
+		func() error {
+			return db().Select("id, team_id, name_key").Where("team_id = ?", teamID).Find(&out.TeamWorkspaces).Error
+		},
+		func() error {
+			return db().Select("id, team_workspace_id, name").Where("team_workspace_id IN (?)", db().Model(&teammodel.TeamWorkspace{}).Select("id").Where("team_id = ?", teamID)).Find(&out.Skills).Error
+		},
+		func() error {
+			return db().Select("workspace_id, user_id, hide_tasks").Where("team_id = ?", teamID).Find(&out.Shares).Error
+		},
+		func() error {
+			return db().Select("doc_id, user_id").Where("team_id = ?", teamID).Find(&out.DocShares).Error
+		},
 	)
-	out.Teams = len(teams)
-	for _, t := range from {
-		if slices.Contains(teams, t.TeamID) {
-			out.Imported[t.FileTeamID] = t.TeamID
-		} else {
-			out.Left[t.FileTeamID] = true
-		}
+	out.Teams, out.Members = int(teams), int(members)
+	for _, row := range rows {
+		out.Rows[row.FileID] = row.RowID
 	}
 	for _, w := range workspaces {
 		out.Workspaces[w.ID] = w
 	}
+	for _, w := range from {
+		if _, there := out.Workspaces[w.WorkspaceID]; there {
+			out.Files[w.FileWorkspaceID] = w.WorkspaceID
+		}
+	}
 	for _, d := range docs {
 		out.Docs[d.ID] = d.Title
-	}
-	for _, t := range named {
-		out.Names[t.ID] = t.Name
 	}
 	return out, err
 }
@@ -195,19 +232,38 @@ func (r *Repo) TeamsWithoutPlace(ctx context.Context, accountID int64, more int)
 	return int(short), no.Message, nil
 }
 
-// AddImportedTeam stores a team at version 1 that an account's import makes,
-// with the account as its only member, and which team of the file it is. It is
-// an *addon.Refusal when the organization has no place for one more, and
-// limit.ErrMeanwhile, which running the import again answers, when somebody
-// took one at the same moment.
-func (r *Repo) AddImportedTeam(ctx context.Context, team teammodel.Team, first teammodel.TeamMember, from teammodel.ImportedTeam, act teammodel.TeamManagementActivity) error {
+// AddImportedTeam stores a team at version 1 that an import makes, with the
+// account as its only member, and that it is the file's for the organization,
+// instead of one its colleagues are in no more. It is an *addon.Refusal when the
+// organization has no place for one more, and another error, which running the
+// import again answers, when somebody took one, or imported the same file, at
+// the same moment.
+func (r *Repo) AddImportedTeam(ctx context.Context, team teammodel.Team, first teammodel.TeamMember, from teammodel.OrganizationTeam, act teammodel.TeamManagementActivity) error {
 	tx := r.conn(ctx)
 	team.Version = 1
 	act.TeamID, act.ActorUserID, act.Action = team.ID, first.UserID, teammodel.TeamActivityTeamCreated
 	return all(
 		func() error { return tx.Create(&team).Error },
 		func() error { return tx.Create(&first).Error },
-		func() error { return tx.Create(&from).Error },
+		func() error {
+			was, err := r.TeamOfFile(ctx, first.UserID, from.FileTeamID)
+			switch {
+			case err != nil:
+				return err
+			case was.Member || len(was.Colleagues) > 0:
+				return limit.ErrMeanwhile
+			case was.TeamID == 0:
+				return tx.Create(&from).Error
+			}
+			// Only while it is still the team it was: a colleague may have made
+			// theirs the file's at the same moment.
+			res := tx.Model(&teammodel.OrganizationTeam{}).Where("organization_id = ? AND file_team_id = ? AND team_id = ?", from.OrganizationID, from.FileTeamID, was.TeamID).
+				Updates(map[string]any{"team_id": from.TeamID, "created_at": from.CreatedAt})
+			if res.Error == nil && res.RowsAffected == 0 {
+				return limit.ErrMeanwhile
+			}
+			return res.Error
+		},
 		func() error { return Record(tx, act) },
 		func() error {
 			_, no, err := limit.Short(tx, first.UserID, Teams, 0)
@@ -231,13 +287,37 @@ func (r *Repo) AddToTeam(ctx context.Context, teamID, accountID int64, at time.T
 	return err
 }
 
-// AddTeamWorkspace stores a new team workspace.
-func (r *Repo) AddTeamWorkspace(ctx context.Context, w teammodel.TeamWorkspace, act teammodel.TeamManagementActivity) error {
-	tx := r.conn(ctx)
-	if err := tx.Create(&w).Error; err != nil {
-		return err
+// AddTeamWorkspaces stores new team workspaces.
+func (r *Repo) AddTeamWorkspaces(ctx context.Context, all []teammodel.TeamWorkspace) error {
+	if len(all) == 0 {
+		return nil
 	}
-	return Record(tx, act)
+	return r.conn(ctx).CreateInBatches(all, importBatch).Error
+}
+
+// AddImportedRows stores what team workspaces and skills of a file became.
+func (r *Repo) AddImportedRows(ctx context.Context, rows []teammodel.ImportedRow) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	return r.conn(ctx).CreateInBatches(rows, importBatch).Error
+}
+
+// AddTeamSkill stores a new skill of a team workspace with its files, which are
+// in the store. The caller holds the team.
+func (r *Repo) AddTeamSkill(ctx context.Context, s teammodel.TeamSkill, files []teammodel.TeamSkillFile) error {
+	rows := make([]SkillFile, len(files))
+	for i, f := range files {
+		rows[i] = SkillFile(f)
+	}
+	row := Skill(s)
+	_, err := replaceSkill(r.conn(ctx), &row, rows)
+	return err
+}
+
+// RecordImport stores the record of an import.
+func (r *Repo) RecordImport(ctx context.Context, act teammodel.TeamManagementActivity) error {
+	return Record(r.conn(ctx), act)
 }
 
 // AddShare stores a new share of an account's own workspace, on the mission

@@ -139,19 +139,24 @@ type DataActivity struct {
 	From, To int64
 }
 
-// TeamDataImport is a team's file to bring into the team TeamID, by the account
-// AccountID, the session's.
+// TeamDataImport is Projects' part of a team's file, to bring into the team
+// TeamID by the account AccountID, the session's.
 type TeamDataImport struct {
 	AccountID int64
 	TeamID    int64
 	// FileTeamID is the team's id in the file.
 	FileTeamID int64
 	// Me is who the account is in the file, 0 for nobody.
-	Me     int64
-	Data   TeamData
-	Cutoff time.Time
-	// Workspaces are the account's by the ids the file gives them, and HasTask
-	// is whether the account has a task.
+	Me   int64
+	Data TeamData
+	// Workspaces are the account's by the ids the file gives them.
 	Workspaces map[int64]int64
-	HasTask    func(id int64) bool
+	// SharedWorkspaces are those of the account's whose tasks the team sees
+	// after the import, and SharedDocs its Pano docs, by their ids here.
+	SharedWorkspaces, SharedDocs map[int64]bool
+}
+
+// TeamDataImported is how much an import brought in.
+type TeamDataImported struct {
+	Projects, Issues int
 }

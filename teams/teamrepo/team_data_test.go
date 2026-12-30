@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq-pro/internal/limit"
+	"github.com/agentrq/agentrq-pro/internal/organization"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -121,13 +122,26 @@ func TestKeepImportedWorkspaces(t *testing.T) {
 	})
 }
 
+// importing adds the team id for Erin, out of the file of a team 9.
+func importing(db *gorm.DB, r *Repo, id, organization int64) error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		ctx, r := r.In(tx)
+		if err := r.LockAccount(ctx, tsErin); err != nil {
+			return err
+		}
+		return r.AddImportedTeam(ctx, teammodel.Team{ID: id, Name: "moved", CreatedAt: teamT0}, teammodel.TeamMember{ID: id + 1000, TeamID: id, UserID: tsErin},
+			teammodel.OrganizationTeam{OrganizationID: organization, FileTeamID: 9, TeamID: id, CreatedAt: teamT0}, teammodel.TeamManagementActivity{ID: id + 2000, CreatedAt: teamT0})
+	})
+}
+
 // What an import brings in is there after it, under the account's lock, and
 // the next one finds it.
 func TestAnImportedTeam(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
 		seedAccounts(t, db)
 		rows := []any{&userRow{ID: tsErin, Name: "Erin", Email: "erin@x.io"}, &PanoDoc{ID: 70, UserID: tsErin, Title: "Plan", ExpiresAt: teamT0.Add(time.Hour)}, &PanoDoc{ID: 71, UserID: tsErin, ExpiresAt: teamT0.Add(-time.Hour)},
-			&Workspace{ID: 500, UserID: tsErin, Name: "site"}, &Workspace{ID: 501, UserID: tsErin, Name: "site-2", ForkOfID: 500}}
+			&Workspace{ID: 500, UserID: tsErin, Name: "site"}, &Workspace{ID: 501, UserID: tsErin, Name: "site-2", ForkOfID: 500},
+			&teammodel.ImportedWorkspace{UserID: tsErin, FileWorkspaceID: 10, WorkspaceID: 500}, &teammodel.ImportedWorkspace{UserID: tsErin, FileWorkspaceID: 11, WorkspaceID: 404}}
 		for _, row := range rows {
 			if err := db.Create(row).Error; err != nil {
 				t.Fatal(err)
@@ -136,26 +150,46 @@ func TestAnImportedTeam(t *testing.T) {
 		act := func(id int64) teammodel.TeamManagementActivity {
 			return teammodel.TeamManagementActivity{ID: id, TeamID: 50, ActorUserID: tsErin, CreatedAt: teamT0, Action: teammodel.TeamActivityWorkspaceShared}
 		}
-		add := func(id int64) error {
-			return db.Transaction(func(tx *gorm.DB) error {
-				ctx, r := r.In(tx)
-				if err := r.LockAccount(ctx, tsErin); err != nil {
-					return err
-				}
-				return r.AddImportedTeam(ctx, teammodel.Team{ID: id, Name: "moved", CreatedAt: teamT0}, teammodel.TeamMember{ID: id + 1000, TeamID: id, UserID: tsErin},
-					teammodel.ImportedTeam{UserID: tsErin, FileTeamID: 9, TeamID: id}, teammodel.TeamManagementActivity{ID: id + 2000, CreatedAt: teamT0})
-			})
+		if was, err := r.TeamOfFile(t.Context(), tsErin, 9); err != nil || was.OrganizationID != tsErin || was.TeamID != 0 {
+			t.Errorf("before, the file's team is %+v, %v", was, err)
 		}
-		if err := add(50); err != nil {
+		if err := importing(db, r, 50, tsErin); err != nil {
+			t.Fatal(err)
+		}
+		if was, err := r.TeamOfFile(t.Context(), tsErin, 9); err != nil || was.TeamID != 50 || was.Name != "moved" || !was.Member || was.Colleagues != nil {
+			t.Errorf("the file's team is %+v, %v", was, err)
+		}
+		// Another organization is not told of it, but for whoever is in it: one
+		// their own made of the file comes first.
+		if was, err := r.TeamOfFile(t.Context(), tsBob, 9); err != nil || was.TeamID != 0 {
+			t.Errorf("for Bob the file's team is %+v, %v", was, err)
+		}
+		if err := db.Create(&teammodel.TeamMember{ID: 59, TeamID: 50, UserID: tsBob}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if was, err := r.TeamOfFile(t.Context(), tsBob, 9); err != nil || was.TeamID != 50 || !was.Member {
+			t.Errorf("once Bob joined, the file's team is %+v, %v", was, err)
+		}
+		own := teammodel.OrganizationTeam{OrganizationID: tsBob, FileTeamID: 9, TeamID: 1}
+		if err := db.Create(&own).Error; err != nil {
+			t.Fatal(err)
+		}
+		if was, err := r.TeamOfFile(t.Context(), tsBob, 9); err != nil || was.TeamID != 1 || !was.Member {
+			t.Errorf("with one of his own, the file's team is %+v, %v", was, err)
+		}
+		if err := errors.Join(db.Where("organization_id = ?", tsBob).Delete(&own).Error, db.Delete(&teammodel.TeamMember{ID: 59}).Error); err != nil {
 			t.Fatal(err)
 		}
 		into := func(user int64) error {
 			return db.Transaction(func(tx *gorm.DB) error {
 				ctx, r := r.In(tx)
-				return errors.Join(r.AddToTeam(ctx, 50, user, teamT0),
-					r.AddTeamWorkspace(ctx, teammodel.TeamWorkspace{ID: 860, TeamID: 50, Name: "Site", NameKey: "site", Version: 1}, act(861)),
+				return errors.Join(r.HoldTeam(ctx, 50), r.AddToTeam(ctx, 50, user, teamT0), r.AddTeamWorkspaces(ctx, nil), r.AddImportedRows(ctx, nil),
+					r.AddImportedRows(ctx, []teammodel.ImportedRow{{TeamID: 50, FileID: 1, RowID: 860}}),
+					r.AddTeamWorkspaces(ctx, []teammodel.TeamWorkspace{{ID: 860, TeamID: 50, Name: "Site", NameKey: "site", Version: 1}}),
+					r.AddTeamSkill(ctx, teammodel.TeamSkill{ID: 870, TeamWorkspaceID: 860, Name: "ship", Description: "Ships."}, []teammodel.TeamSkillFile{{ID: 871, Path: "SKILL.md", SizeBytes: 3, StorageID: "t-1/2/3", Version: 1}}),
 					r.AddShare(ctx, teammodel.WorkspaceShare{ID: 862, TeamID: 50, TeamWorkspaceID: 860, WorkspaceID: 500, UserID: user}, act(863)),
-					r.AddDocShare(ctx, teammodel.PanoDocShare{ID: 864, TeamID: 50, DocID: 70, UserID: user}, act(865)))
+					r.AddDocShare(ctx, teammodel.PanoDocShare{ID: 864, TeamID: 50, DocID: 70, UserID: user}, act(865)),
+					r.RecordImport(ctx, act(866)))
 			})
 		}
 		if err := into(tsBob); !errors.Is(err, addon.ErrNotFound) {
@@ -164,45 +198,99 @@ func TestAnImportedTeam(t *testing.T) {
 		if err := into(tsErin); err != nil {
 			t.Fatal(err)
 		}
-		state, err := r.AccountState(t.Context(), tsErin, teamT0)
-		if err != nil || state.Teams != 2 || !maps.Equal(state.Imported, map[int64]int64{9: 50}) || len(state.TeamWorkspaces) != 1 || state.TeamWorkspaces[0].NameKey != "site" ||
+		state, err := r.ImportState(t.Context(), tsErin, 50, teamT0)
+		if err != nil || state.Teams != 2 || state.Members != 1 || len(state.TeamWorkspaces) != 1 || state.TeamWorkspaces[0].NameKey != "site" || len(state.Skills) != 1 || state.Skills[0].Name != "ship" || state.Skills[0].ID != 870 || !maps.Equal(state.Rows, map[int64]int64{1: 860}) ||
 			len(state.Shares) != 1 || state.Shares[0].WorkspaceID != 500 || len(state.DocShares) != 1 || state.DocShares[0].DocID != 70 ||
-			len(state.Workspaces) != 2 || state.Workspaces[501].Name != "site-2" || state.Workspaces[501].ForkOfID != 500 || !maps.Equal(state.Docs, map[int64]string{70: "Plan"}) || !maps.Equal(state.Names, map[int64]string{50: "moved"}) {
+			len(state.Workspaces) != 2 || state.Workspaces[501].Name != "site-2" || state.Workspaces[501].ForkOfID != 500 || !maps.Equal(state.Docs, map[int64]string{70: "Plan"}) || !maps.Equal(state.Files, map[int64]int64{10: 500}) {
 			t.Errorf("the account has %+v, %v", state, err)
 		}
-		// Of a team it left, there is nothing to add to.
-		if err := db.Where("team_id = ? AND user_id = ?", 50, tsErin).Delete(&teammodel.TeamMember{}).Error; err != nil {
-			t.Fatal(err)
-		}
-		if state, err := r.AccountState(t.Context(), tsErin, teamT0); err != nil || !state.Left[9] || len(state.Imported)+len(state.Names)+len(state.TeamWorkspaces)+len(state.Shares)+len(state.DocShares) != 0 {
-			t.Errorf("after it left, %+v, %v", state, err)
+		var skill teammodel.TeamSkill
+		var files []teammodel.TeamSkillFile
+		if err := errors.Join(db.Take(&skill, 870).Error, db.Find(&files, "skill_id = ?", 870).Error); err != nil || skill.FileCount != 1 || skill.TotalBytes != 3 || skill.Description != "Ships." || len(files) != 1 || files[0].StorageID != "t-1/2/3" {
+			t.Errorf("the skill is %+v with %+v, %v", skill, files, err)
 		}
 	})
 }
 
-// The teams of earlier imports are held, and one that is gone stays known, so
-// that no later file brings it back.
-func TestLockImportedTeams(t *testing.T) {
+// A team is a file's for the whole organization: a colleague finds whom to ask,
+// two imports at once make one team, and once nobody of it is in the team, or
+// the team is gone, the file makes another.
+func TestAFilesTeamIsItsOrganizations(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
 		seedAccounts(t, db)
-		for _, row := range []any{&teammodel.ImportedTeam{UserID: tsErin, FileTeamID: 8, TeamID: 404}, &teammodel.ImportedTeam{UserID: tsErin, FileTeamID: 9, TeamID: 3}, &teammodel.ImportedTeam{UserID: tsBob, FileTeamID: 9, TeamID: 1}} {
-			if err := db.Create(row).Error; err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := r.LockImportedTeams(t.Context(), tsErin); err != nil {
+		if err := db.Create(&userRow{ID: tsErin, Name: "Erin", Email: "erin@x.io"}).Error; err != nil {
 			t.Fatal(err)
 		}
-		if state, err := r.AccountState(t.Context(), tsErin, teamT0); err != nil || !maps.Equal(state.Imported, map[int64]int64{9: 3}) || !maps.Equal(state.Left, map[int64]bool{8: true}) {
-			t.Errorf("Erin has %v and left %v, %v", state.Imported, state.Left, err)
+		const acme = int64(9000)
+		down := false
+		organization.Have(&organization.Reader{
+			Of: func(*gorm.DB, int64) (int64, error) { return acme, nil },
+			Accounts: func(*gorm.DB, int64) ([]int64, error) {
+				if down {
+					return nil, errTeamDB
+				}
+				return []int64{tsErin, tsAlice}, nil
+			},
+		})
+		t.Cleanup(func() { organization.Have(nil) })
+		if err := importing(db, r, 50, acme); err != nil {
+			t.Fatal(err)
 		}
-		failTeamStatement(t, db, "raw", "", 0)
-		if err := r.LockImportedTeams(t.Context(), tsErin); !errors.Is(err, errTeamDB) {
-			t.Errorf("one that cannot be held: %v", err)
+		if err := db.Create(&teammodel.TeamMember{ID: 51, TeamID: 50, UserID: tsBob}).Error; err != nil {
+			t.Fatal(err)
 		}
-		failTeamStatement(t, db, "query", "addon_teams_teams", 0)
-		if err := r.LockImportedTeams(t.Context(), tsErin); !errors.Is(err, errTeamDB) {
-			t.Errorf("teams that cannot be read: %v", err)
+		if was, err := r.TeamOfFile(t.Context(), tsAlice, 9); err != nil || was.TeamID != 50 || was.Member || !slices.Equal(was.Colleagues, []int64{tsErin}) {
+			t.Errorf("for a colleague the file's team is %+v, %v", was, err)
+		}
+		if err := importing(db, r, 60, acme); !errors.Is(err, limit.ErrMeanwhile) {
+			t.Errorf("a second one at the same time: %v", err)
+		}
+		down = true
+		if _, err := r.TeamOfFile(t.Context(), tsAlice, 9); !errors.Is(err, errTeamDB) {
+			t.Errorf("with no organizations read: %v", err)
+		}
+		if err := importing(db, r, 60, acme); !errors.Is(err, errTeamDB) {
+			t.Errorf("a second one with none read: %v", err)
+		}
+		down = false
+		// Only Bob, who is of no organization of hers, is left in it.
+		if err := db.Where("team_id = ? AND user_id = ?", 50, tsErin).Delete(&teammodel.TeamMember{}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if was, err := r.TeamOfFile(t.Context(), tsErin, 9); err != nil || was.Member || was.Colleagues != nil {
+			t.Errorf("once she left, the file's team is %+v, %v", was, err)
+		}
+		// A colleague makes the file's team theirs between the read and the
+		// write of this one.
+		name := "test:meanwhile"
+		if err := db.Callback().Update().Before("gorm:update").Register(name, func(tx *gorm.DB) {
+			if tx.Statement.Table == "addon_teams_organization_teams" {
+				tx.AddError(tx.Session(&gorm.Session{NewDB: true}).Exec("UPDATE addon_teams_organization_teams SET team_id = 1 WHERE file_team_id = 9").Error)
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		err := importing(db, r, 60, acme)
+		if err := db.Callback().Update().Remove(name); err != nil {
+			t.Fatal(err)
+		}
+		if !errors.Is(err, limit.ErrMeanwhile) {
+			t.Errorf("with a colleague's at the same moment: %v", err)
+		}
+		if err := importing(db, r, 60, acme); err != nil {
+			t.Errorf("another: %v", err)
+		}
+		if was, err := r.TeamOfFile(t.Context(), tsErin, 9); err != nil || was.TeamID != 60 || !was.Member {
+			t.Errorf("the file's team is then %+v, %v", was, err)
+		}
+		if err := db.Transaction(func(tx *gorm.DB) error {
+			_, err := r.deleteTeamRows(tx, 60, teammodel.TeamManagementActivity{ID: 61, TeamID: 60, CreatedAt: teamT0})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if was, err := r.TeamOfFile(t.Context(), tsErin, 9); err != nil || was.TeamID != 0 {
+			t.Errorf("once it is deleted, %+v, %v", was, err)
 		}
 	})
 }
@@ -211,22 +299,19 @@ func TestLockImportedTeams(t *testing.T) {
 // error, so that the import runs again.
 func TestAnImportedTeamTakesAPlace(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
+		seedAccounts(t, db)
+		if err := db.Create(&userRow{ID: tsErin, Name: "Erin", Email: "erin@x.io"}).Error; err != nil {
+			t.Fatal(err)
+		}
 		t.Cleanup(func() { limit.Keep(nil) })
 		var meanwhile error
 		limit.Keep(func(*gorm.DB, int64, []int64, limit.Kind) (int64, int64, error) { return 1, 1, meanwhile })
-		add := func() error {
-			return db.Transaction(func(tx *gorm.DB) error {
-				ctx, r := r.In(tx)
-				return r.AddImportedTeam(ctx, teammodel.Team{ID: 70, Name: "moved"}, teammodel.TeamMember{ID: 71, TeamID: 70, UserID: tsAlice},
-					teammodel.ImportedTeam{UserID: tsAlice, FileTeamID: 9, TeamID: 70}, teammodel.TeamManagementActivity{ID: 72, CreatedAt: teamT0})
-			})
-		}
 		var refused *addon.Refusal
-		if err := add(); !errors.As(err, &refused) {
+		if err := importing(db, r, 70, tsErin); !errors.As(err, &refused) {
 			t.Errorf("a full organization: %v", err)
 		}
 		meanwhile = limit.ErrMeanwhile
-		if err := add(); !errors.Is(err, limit.ErrMeanwhile) || errors.As(err, new(*addon.Refusal)) {
+		if err := importing(db, r, 70, tsErin); !errors.Is(err, limit.ErrMeanwhile) || errors.As(err, new(*addon.Refusal)) {
 			t.Errorf("a place taken meanwhile: %v", err)
 		}
 	})
@@ -265,7 +350,7 @@ func TestAnImportsWritesFail(t *testing.T) {
 	}{
 		"a team workspace": {"create", "addon_teams_workspaces", func(tx *gorm.DB, r *Repo) error {
 			ctx, r := r.In(tx)
-			return r.AddTeamWorkspace(ctx, teammodel.TeamWorkspace{ID: 90, TeamID: 3, Name: "x", NameKey: "x"}, teammodel.TeamManagementActivity{ID: 91})
+			return r.AddTeamWorkspaces(ctx, []teammodel.TeamWorkspace{{ID: 90, TeamID: 3, Name: "x", NameKey: "x"}})
 		}},
 		"whose texts it takes": {"row", "addon_teams_workspace_shares", func(tx *gorm.DB, r *Repo) error {
 			ctx, r := r.In(tx)

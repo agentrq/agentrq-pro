@@ -13,6 +13,7 @@ import (
 	"github.com/agentrq/agentrq-pro/internal/accountdata"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
+	"github.com/agentrq/agentrq-pro/teams/teamentity"
 )
 
 // maxTeamRecords is how many objects and list items the part may hold: most
@@ -288,6 +289,20 @@ func ReadTeamData(data json.RawMessage) (projectentity.TeamData, error) {
 		p.Issues = append(p.Issues, fromDataIssue(i))
 	}
 	return out, problems.Err()
+}
+
+// FromTeamDataPartImportToEntity is what Projects brings into a team, of a file
+// Teams reads: an *addon.Refusal when it is not one.
+func FromTeamDataPartImportToEntity(in teamentity.TeamDataPartImport) (projectentity.TeamDataImport, error) {
+	d, err := ReadTeamData(in.File)
+	if err != nil {
+		return projectentity.TeamDataImport{}, err
+	}
+	d.People = in.People
+	return projectentity.TeamDataImport{
+		AccountID: in.AccountID, TeamID: in.TeamID, FileTeamID: in.FileTeamID, Me: in.Me, Data: d,
+		Workspaces: in.Workspaces, SharedWorkspaces: in.SharedWorkspaces, SharedDocs: in.SharedDocs,
+	}, nil
 }
 
 func fromDataProject(p dataProject) projectentity.DataProject {

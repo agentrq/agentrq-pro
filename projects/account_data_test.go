@@ -24,6 +24,7 @@ import (
 	"github.com/agentrq/agentrq-pro/internal/accountid"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 	"github.com/agentrq/agentrq-pro/teams"
+	"github.com/agentrq/agentrq-pro/teams/teamentity"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addon/addontest"
@@ -205,7 +206,7 @@ func moving(t *testing.T) (*served, moved) {
 // another team's.
 func TestServer_ATeamsFileHasItsProjects(t *testing.T) {
 	f := &accountdatatest.File{}
-	exports.Store(nil)
+	brings.Store(nil)
 	if part, err := teamData(t.Context(), 1, f); err != nil || part.Projects != 0 || part.Missing != projectsOff || len(f.Names()) != 0 {
 		t.Errorf("while Projects is off it writes %v and says %q, %v", f.Names(), part.Missing, err)
 	}
@@ -229,6 +230,47 @@ func TestServer_ATeamsFileHasItsProjects(t *testing.T) {
 	defer s.FailDB(nil)
 	if _, err := teamData(context.Background(), accountdata.ParseID(was.team), &accountdatatest.File{}); !errors.Is(err, down) {
 		t.Errorf("with no database: %v", err)
+	}
+}
+
+// Projects' part of a team's file comes into the team Teams names, for whoever
+// it says; a check of it writes nothing; and while Projects is off, whoever
+// imports is told that nothing of it comes in.
+func TestServer_ATeamsProjectsComeIn(t *testing.T) {
+	_, was := moving(t)
+	f := &accountdatatest.File{}
+	if _, err := teamData(t.Context(), accountdata.ParseID(was.team), f); err != nil {
+		t.Fatal(err)
+	}
+	s := serve(t, "{enabled: true}")
+	s.AddUser(erin, "Alice, moved")
+	const team = int64(900)
+	s.rows(&teammodel.Team{ID: team, Name: "core", Version: 1}, &teammodel.TeamMember{ID: 1, TeamID: team, UserID: erin})
+	in := teamentity.TeamDataPartImport{AccountID: erin, TeamID: team, FileTeamID: accountdata.ParseID(was.team), Me: alice, People: map[int64]string{alice: "Alice Archer", bob: "Bob Builder"}, File: []byte(f.Data())}
+	bring := func(in teamentity.TeamDataPartImport, write bool) (got teamentity.TeamDataPartImported, err error) {
+		return got, s.DB().Transaction(func(tx *gorm.DB) (err error) {
+			got, err = importTeamData(tx, in, write)
+			return err
+		})
+	}
+	before := s.count()
+	if got, err := bring(in, false); err != nil || got.Projects != 1 || got.Issues != 3 || len(got.Result.Texts) != 2 || !maps.Equal(s.count(), before) {
+		t.Errorf("checked %+v, %v, and wrote %v", got, err, s.count())
+	}
+	if got, err := bring(in, true); err != nil || got.Projects != 1 || got.Issues != 3 {
+		t.Fatalf("imported %+v, %v", got, err)
+	}
+	issues := s.ok(erin, "GET", "/teams/"+b62(team)+"/issues", "")
+	if titles := each(issues, "title", "issues"); len(titles) != 3 || !slices.Contains(titles, "Draw it") {
+		t.Errorf("the issues are %v", issues)
+	}
+	in.File = []byte(`[]`)
+	if _, err := bring(in, true); !errors.As(err, new(*addon.Refusal)) {
+		t.Errorf("another shape: %v", err)
+	}
+	brings.Store(nil)
+	if got, err := bring(in, true); err != nil || got.Projects != 0 || len(got.Result.Notes) != 1 || got.Result.Notes[0].Text != projectsNotImported {
+		t.Errorf("while Projects is off: %+v, %v", got, err)
 	}
 }
 

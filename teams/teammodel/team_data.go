@@ -6,20 +6,32 @@ package teammodel
 
 import "time"
 
-// ImportedTeam is which team here a team of a file that an account imported
-// became, so that what a later file adds to it finds its place. It gives
-// nobody access: whoever adds to the team still has to be in it. It outlives
-// the team, or a later file would bring back one the account deleted; it goes
-// with the account.
-type ImportedTeam struct {
-	UserID int64 `gorm:"primaryKey;autoIncrement:false"`
+// OrganizationTeam is which team here a team's file became for an organization,
+// so that whoever of it imports the file again finds the team, and does not
+// make a second. It gives nobody access: whoever adds to the team has to be in
+// it. It goes with the team, which a file may then bring back.
+type OrganizationTeam struct {
+	OrganizationID int64 `gorm:"primaryKey;autoIncrement:false"`
 	// FileTeamID is the team's id in the file, which is another server's.
 	FileTeamID int64 `gorm:"primaryKey;autoIncrement:false"`
-	TeamID     int64 `gorm:"not null;index:idx_addon_teams_imported_teams_team_id"`
+	TeamID     int64 `gorm:"not null;index:idx_addon_teams_organization_teams_team_id"`
 	CreatedAt  time.Time
 }
 
-func (ImportedTeam) TableName() string { return "addon_teams_imported_teams" }
+func (OrganizationTeam) TableName() string { return "addon_teams_organization_teams" }
+
+// ImportedRow is what a team workspace or a skill of a file became in the team
+// it was imported into, so that the file finds it under another name, and does
+// not bring back what was deleted here. It outlives the row, and goes with the
+// team.
+type ImportedRow struct {
+	TeamID int64 `gorm:"primaryKey;autoIncrement:false"`
+	// FileID is its id in the file, which is another server's.
+	FileID int64 `gorm:"primaryKey;autoIncrement:false"`
+	RowID  int64 `gorm:"not null"`
+}
+
+func (ImportedRow) TableName() string { return "addon_teams_imported_rows" }
 
 // ImportedWorkspace is the workspace here that a workspace of a file an account
 // imported became, so that a team's file, which names it by its old id, finds
@@ -50,24 +62,38 @@ type TeamRows struct {
 	GitSyncs []int64
 }
 
-// AccountState is what an account has that an import goes by. Never stored.
-type AccountState struct {
-	// Teams is how many it is in.
+// TeamOfFile is what the team of a file is for the organization of whoever
+// imports it. Never stored.
+type TeamOfFile struct {
+	OrganizationID int64
+	// TeamID and Name are the team's here, 0 and "" when there is none.
+	TeamID int64
+	Name   string
+	// Member is whether whoever imports is in it, and Colleagues are the others
+	// of the organization who are.
+	Member     bool
+	Colleagues []int64
+}
+
+// ImportState is what an account, and the team it imports into, have that a
+// team's import goes by. Never stored.
+type ImportState struct {
+	// Teams is how many the account is in.
 	Teams int
-	// Imported are those of its earlier imports it is still in, by the id
-	// their file gave them. The next four are of these teams.
-	Imported map[int64]int64
-	// Names are theirs here, by their id here.
-	Names map[int64]string
-	// Left are those it is in no more, gone ones too.
-	Left           map[int64]bool
+	// Workspaces are its own, by id, Files what those of an account's file
+	// became, and Docs the titles of its Pano docs that have not expired.
+	Workspaces map[int64]OwnWorkspace
+	Files      map[int64]int64
+	Docs       map[int64]string
+	// The others are the team's; Skills are named, without the rest.
+	Members        int
 	TeamWorkspaces []TeamWorkspace
+	Skills         []TeamSkill
 	Shares         []WorkspaceShare
 	DocShares      []PanoDocShare
-	// Workspaces are its own, by id, and Docs the titles of those of its own
-	// that have not expired.
-	Workspaces map[int64]OwnWorkspace
-	Docs       map[int64]string
+	// Rows are what its team workspaces and skills are here, by their ids in
+	// files imported before.
+	Rows map[int64]int64
 }
 
 // OwnWorkspace is a workspace of the account's.
@@ -75,6 +101,4 @@ type OwnWorkspace struct {
 	ID       int64
 	Name     string
 	ForkOfID int64
-	// CreatedAt is the file's, for one that came in with an import.
-	CreatedAt time.Time
 }

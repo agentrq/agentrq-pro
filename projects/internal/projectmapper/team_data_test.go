@@ -20,6 +20,7 @@ import (
 	"github.com/agentrq/agentrq-pro/internal/accountdata/accountdatatest"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
+	"github.com/agentrq/agentrq-pro/teams/teamentity"
 )
 
 // What the rows say is what the importing server reads: whoever has a name by
@@ -136,5 +137,24 @@ func TestTeamDataSurvivesTheFile(t *testing.T) {
 		if m := FromIssueActionEntityToModel(a); m.String() != a.String() {
 			t.Errorf("the action %v is stored as %v", a, m)
 		}
+	}
+}
+
+// What Projects brings in is its own part of the file, and the rest as Teams
+// says.
+func TestFromTeamDataPartImportToEntity(t *testing.T) {
+	in := teamentity.TeamDataPartImport{
+		AccountID: 1, TeamID: 2, FileTeamID: 3, Me: 4, People: map[int64]string{4: "Alice"}, Workspaces: map[int64]int64{5: 6},
+		SharedWorkspaces: map[int64]bool{6: true}, SharedDocs: map[int64]bool{7: true}, File: []byte(`{"issueKey":"CTX","lastNumber":8,"team":{}}`),
+	}
+	got, err := FromTeamDataPartImportToEntity(in)
+	want := projectentity.TeamDataImport{AccountID: 1, TeamID: 2, FileTeamID: 3, Me: 4, Data: projectentity.TeamData{Key: "CTX", LastNumber: 8, People: in.People},
+		Workspaces: in.Workspaces, SharedWorkspaces: in.SharedWorkspaces, SharedDocs: in.SharedDocs}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("read %+v, %v, want %+v", got, err, want)
+	}
+	in.File = []byte(`[]`)
+	if _, err := FromTeamDataPartImportToEntity(in); !errors.As(err, new(*addon.Refusal)) {
+		t.Errorf("what is no part: %v", err)
 	}
 }

@@ -4,7 +4,12 @@
 
 package teamentity
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+
+	"github.com/agentrq/agentrq/backend/addon"
+)
 
 // TeamData is a team as its file has it, but for the skills' files and the
 // other add-ons' parts, which are written one at a time (TeamDataSkill,
@@ -21,6 +26,8 @@ type TeamData struct {
 	Docs        []TeamDataDoc
 	Skills      []TeamDataSkill
 	Members     []TeamDataMember
+	// People are whoever else the file names, once it is read.
+	People []TeamDataPerson
 }
 
 // TeamDataWorkspace is a team workspace. Of its Git Sync there is only whether
@@ -98,4 +105,45 @@ type TeamDataExported struct {
 	SkillsLost []string
 	// Missing says what other add-ons could not write.
 	Missing []string
+}
+
+// TeamDataImport is a team's file being imported by the account AccountID, the
+// session's. File is all of its data, for the other add-ons.
+type TeamDataImport struct {
+	AccountID int64
+	Data      TeamData
+	File      json.RawMessage
+}
+
+// TeamDataPartImport is what another add-on brings its part of a team's file
+// into the team TeamID by, once Teams' own is in.
+type TeamDataPartImport struct {
+	AccountID int64
+	TeamID    int64
+	// FileTeamID is the team's id in the file.
+	FileTeamID int64
+	// Me is who the account is in the file, 0 for nobody, and People the names
+	// of all in it.
+	Me     int64
+	People map[int64]string
+	// Workspaces are the account's own by the ids the file gives them.
+	Workspaces map[int64]int64
+	// SharedWorkspaces are those of the account's whose tasks the team sees
+	// after the import, and SharedDocs its Pano docs, by their ids here.
+	SharedWorkspaces, SharedDocs map[int64]bool
+	File                         json.RawMessage
+}
+
+// TeamDataPartImported is what another add-on brought in, or would.
+type TeamDataPartImported struct {
+	Result           addon.DataFileResult
+	Projects, Issues int
+}
+
+// TeamDataImported is what an import did: the team, whether it is new, and how
+// many projects and issues came into it.
+type TeamDataImported struct {
+	TeamID           int64
+	New              bool
+	Projects, Issues int
 }

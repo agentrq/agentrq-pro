@@ -92,3 +92,13 @@ func TestNameWithoutAnAnswer(t *testing.T) {
 		t.Errorf("no Users: %q, %v", r.name, err)
 	}
 }
+
+// Two addresses that are one mailbox's are equal, and a letter that only looks
+// like one in lower case, the Kelvin sign, stays another's.
+func TestFoldEmail(t *testing.T) {
+	for in, want := range map[string]string{" Alice@X.io ": "alice@x.io", "\u212aim@x.io": "\u212aim@x.io", "": ""} {
+		if got := FoldEmail(in); got != want {
+			t.Errorf("%q is %q, want %q", in, got, want)
+		}
+	}
+}

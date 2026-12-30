@@ -99,9 +99,10 @@ func TestEveryAccountColumnMoves(t *testing.T) {
 			"addon_projects_team_keys.last_number":                  "a count",
 			"addon_projects_imported_rows.team_id":                  "a team",
 			"addon_projects_imported_rows.file_id":                  "an id of another server's",
-			"addon_projects_imported_rows.row_id":                   "a project, a milestone or an issue",
+			"addon_projects_imported_rows.row_id":                   "a project, or a row of one",
 			"addon_projects_imported_people.id":                     "its own id, which no account has",
 			"addon_projects_imported_people.team_id":                "a team",
+			"addon_projects_imported_people.file_id":                "an id of another server's",
 			"addon_projects_imported_people.name":                   "a name",
 		},
 	}) {

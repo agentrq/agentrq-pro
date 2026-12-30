@@ -52,11 +52,11 @@ type (
 	// Repository is what an import reads and writes, in the import's
 	// transaction.
 	Repository interface {
-		LockImportTeams(ctx context.Context, teamIDs []int64) error
-		ImportState(ctx context.Context, accountID int64, teamIDs []int64, now time.Time) (projectmodel.ImportState, error)
-		OwnTasks(ctx context.Context, accountID int64, ids []int64) (map[int64]projectmodel.TaskOnIssue, error)
-		ProjectsWithoutPlace(ctx context.Context, accountID int64, teamIDs []int64, more int) (short int, why string, err error)
-		AddImport(ctx context.Context, accountID int64, teamIDs []int64, rows projectmodel.TeamRows) error
+		LockImportTeam(ctx context.Context, teamID int64) error
+		ImportState(ctx context.Context, accountID, teamID int64) (projectmodel.ImportState, error)
+		OwnTasks(ctx context.Context, accountID int64, ids []int64, hold bool) (map[int64]projectmodel.TaskOnIssue, error)
+		ProjectsWithoutPlace(ctx context.Context, accountID, teamID int64, more int) (short int, why string, err error)
+		AddImport(ctx context.Context, accountID, teamID int64, at time.Time, rows projectmodel.TeamRows) error
 	}
 
 	// Params are what a Controller is made of.
@@ -202,21 +202,17 @@ func originOf(u string) string {
 	return at.Scheme + "://" + at.Host
 }
 
-// Check is what Import would bring in. It writes nothing.
-func (c *Controller) Check(ctx context.Context, r Repository, in projectentity.TeamDataImport) (addon.AccountDataResult, error) {
-	p, err := c.plan(ctx, r, in, false)
+// Import brings the projects of a team's file into the team, on r, the import's
+// transaction; with write false it only says what it would, and writes nothing.
+func (c *Controller) Import(ctx context.Context, r Repository, in projectentity.TeamDataImport, write bool) (addon.DataFileResult, projectentity.TeamDataImported, error) {
+	p, err := c.plan(ctx, r, in, write)
 	if err != nil {
-		return addon.AccountDataResult{}, err
+		return addon.DataFileResult{}, projectentity.TeamDataImported{}, err
 	}
-	return p.result, nil
-}
-
-// Import brings the section into the account's teams, on r, the import's
-// transaction.
-func (c *Controller) Import(ctx context.Context, r Repository, in projectentity.TeamDataImport) (addon.AccountDataResult, error) {
-	p, err := c.plan(ctx, r, in, true)
-	if err != nil {
-		return addon.AccountDataResult{}, err
+	if !write {
+		p.result.Texts = p.texts()
+	} else {
+		err = r.AddImport(ctx, in.AccountID, in.TeamID, p.now, p.rows)
 	}
-	return p.result, r.AddImport(ctx, in.AccountID, slices.Clone(p.teamIDs), p.rows)
+	return p.result, projectentity.TeamDataImported{Projects: len(p.rows.Projects), Issues: len(p.rows.Issues)}, err
 }

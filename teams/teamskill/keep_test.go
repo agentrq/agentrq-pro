@@ -5,6 +5,7 @@
 package teamskill
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -216,6 +217,56 @@ func TestKeepTeamSkills_GitFilesAndPurges(t *testing.T) {
 	e.c.PurgeSkillBlobs([]string{"u-1/1"})
 	if !slices.Equal(e.acc.purged, []string{"u-1/1"}) {
 		t.Errorf("purged %v", e.acc.purged)
+	}
+}
+
+// A skill of a file is held to the rules one saved by hand is.
+func TestCheckTeamSkill(t *testing.T) {
+	e := newEnv(t)
+	e.maxFiles = 2
+	good := md("deploy", "About deploy.")
+	if name, about, err := e.c.CheckTeamSkill("deploy", map[string]string{skillMD: good, "a.md": "a"}); err != nil || name != "deploy" || about != "About deploy." {
+		t.Errorf("it is %q, %q, %v", name, about, err)
+	}
+	for name, c := range map[string]struct {
+		called string
+		files  map[string]string
+	}{
+		"a name no skill may have": {"..", map[string]string{skillMD: good}},
+		"too many files":           {"deploy", map[string]string{skillMD: good, "a.md": "a", "b.md": "b"}},
+		"a path out of it":         {"deploy", map[string]string{skillMD: good, "../a.md": "a"}},
+		"no text":                  {"deploy", map[string]string{skillMD: good, "a.md": "\x00"}},
+		"no SKILL.md":              {"deploy", map[string]string{"a.md": "a"}},
+		"no frontmatter":           {"deploy", map[string]string{skillMD: "words"}},
+		"another's SKILL.md":       {"deploy", map[string]string{skillMD: md("lint", "Lints.")}},
+	} {
+		if _, _, err := e.c.CheckTeamSkill(c.called, c.files); err == nil {
+			t.Errorf("%s: taken", name)
+		}
+	}
+}
+
+// Files of a skill that is not there yet are each under a key of their own,
+// every time, and what is stored is named even when the rest fails.
+func TestStoreTeamSkill(t *testing.T) {
+	e := newEnv(t)
+	files := map[string]string{skillMD: md("deploy", "About deploy."), "a.md": "a"}
+	first, err := e.c.StoreTeamSkill(e.ctx, files)
+	if err != nil || len(first) != 2 || first[1].Path != "a.md" || first[1].SizeBytes != 1 || first[1].SHA256 == "" || first[1].Version != 1 {
+		t.Fatalf("stored %+v, %v", first, err)
+	}
+	again, err := e.c.StoreTeamSkill(e.ctx, files)
+	if err != nil || again[0].StorageID == first[0].StorageID || again[0].ID == first[0].ID || len(e.teamBlobs()) != 4 {
+		t.Errorf("stored again %+v, %v, in %v", again, err, e.teamBlobs())
+	}
+	e.files.failSaveAt = e.files.saves + 2
+	if some, err := e.c.StoreTeamSkill(e.ctx, files); err == nil || len(some) != 1 {
+		t.Errorf("a store that fails: %+v, %v", some, err)
+	}
+	ended, cancel := context.WithCancel(e.ctx)
+	cancel()
+	if none, err := e.c.StoreTeamSkill(ended, files); !errors.Is(err, context.Canceled) || none != nil {
+		t.Errorf("once it is over: %+v, %v", none, err)
 	}
 }
 

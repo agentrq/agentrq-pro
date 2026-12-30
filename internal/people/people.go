@@ -11,6 +11,7 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -67,4 +68,16 @@ func set(to *string, v string) {
 	if to != nil {
 		*to = v
 	}
+}
+
+// FoldEmail is an address as two are compared by. Letters beyond ASCII stay:
+// some become an ASCII one in lower case, and another mailbox's address with
+// them.
+func FoldEmail(email string) string {
+	return strings.Map(func(r rune) rune {
+		if 'A' <= r && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, strings.TrimSpace(email))
 }

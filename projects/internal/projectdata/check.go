@@ -26,19 +26,19 @@ var issueKey = regexp.MustCompile(`^[A-Z]{3}$`)
 // file is written while its teams work on.
 type checker struct {
 	problems accountdata.Problems
-	// ids are of its projects, milestones and issues, links of its links and
-	// tasks of the tasks on its issues: each is there once.
-	ids, links, tasks map[int64]bool
+	// ids are of all in it, whatever each is of: what they became is kept by
+	// them.
+	ids map[int64]bool
 }
 
-func (c *checker) id(seen map[int64]bool, id int64, label string) {
+func (c *checker) id(id int64, label string) {
 	switch {
 	case id <= 0:
 		c.problems.Add("%s has no id AgentRQ made", label)
-	case seen[id]:
+	case c.ids[id]:
 		c.problems.Add("%s appears twice", label)
 	}
-	seen[id] = true
+	c.ids[id] = true
 }
 
 func (c *checker) err(label string, err error) {
@@ -68,20 +68,23 @@ func (c *checker) team(t projectentity.TeamData) {
 
 func (c *checker) project(p projectentity.DataProject) {
 	label := fmt.Sprintf("project %.60q", p.Name)
-	c.id(c.ids, p.ID, label)
+	c.id(p.ID, label)
 	c.err(label, project.Check(projectentity.ProjectFields{Name: &p.Name, Summary: &p.Summary, Description: &p.Description, Icon: &p.Icon,
 		Color: &p.Color, Status: &p.Status, Priority: &p.Priority, StartDate: &p.StartDate, TargetDate: &p.TargetDate}))
 	for _, m := range p.Milestones {
 		label := fmt.Sprintf("milestone %.60q", m.Name)
-		c.id(c.ids, m.ID, label)
+		c.id(m.ID, label)
 		c.err(label, project.CheckMilestone(projectentity.MilestoneFields{Name: &m.Name, Description: &m.Description, TargetDate: &m.TargetDate}))
 	}
 	for _, l := range p.Links {
 		c.link(label, l)
 	}
+	for _, w := range p.Workspaces {
+		c.id(w.ID, "a workspace on "+label)
+	}
 	for _, i := range p.Issues {
 		label := fmt.Sprintf("issue %.60q", i.Title)
-		c.id(c.ids, i.ID, label)
+		c.id(i.ID, label)
 		c.err(label, issue.Check(projectentity.IssueFields{Title: &i.Title, Description: &i.Description, Status: &i.Status, Priority: &i.Priority, DueDate: &i.DueDate}))
 		if accountdata.HasNUL(i.Description) {
 			c.problems.Add("%s holds a NUL character", label)
@@ -96,13 +99,13 @@ func (c *checker) project(p projectentity.DataProject) {
 			c.link(label, l)
 		}
 		for _, t := range i.Tasks {
-			c.id(c.tasks, t.ID, "a task on "+label)
+			c.id(t.ID, "a task on "+label)
 		}
 	}
 }
 
 func (c *checker) link(of string, l projectentity.DataLink) {
-	c.id(c.links, l.ID, "a link on "+of)
+	c.id(l.ID, "a link on "+of)
 	if l.DocID < 0 || l.DocID == 0 && (!linkclass.Valid(l.URL) || accountdata.HasNUL(l.URL)) || l.DocID > 0 && l.URL != "" {
 		c.problems.Add("%s: a link is a Pano doc or an http or https URL of at most %d characters", of, linkclass.MaxURL)
 	}
@@ -110,7 +113,7 @@ func (c *checker) link(of string, l projectentity.DataLink) {
 
 // check is the refusal of a file no export wrote.
 func check(d projectentity.TeamData) error {
-	c := checker{ids: map[int64]bool{}, links: map[int64]bool{}, tasks: map[int64]bool{}}
+	c := checker{ids: map[int64]bool{}}
 	c.team(d)
 	return c.problems.Err()
 }

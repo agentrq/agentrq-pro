@@ -44,8 +44,14 @@ func accountData(store *projectrepo.DataStore, data *projectdata.Controller) *ad
 	}
 }
 
-// exports is what writes Projects' part of a team's file, once Build has run.
-var exports atomic.Pointer[projectdata.Controller]
+// bringer is what writes Projects' part of a team's file, and brings it in.
+type bringer struct {
+	data  *projectdata.Controller
+	store *projectrepo.DataStore
+}
+
+// brings is the bringer, once Build has run.
+var brings atomic.Pointer[bringer]
 
 // projectsOff is what whoever exports a team is told while Projects is off.
 const projectsOff = "Projects are turned off on this server, so none are in this file. If the team has any, have them turned on again first, and export the team once more."
@@ -53,10 +59,30 @@ const projectsOff = "Projects are turned off on this server, so none are in this
 // teamData writes Projects' part of a team's file: nothing while the add-on is
 // off, whose pages show nobody the projects either.
 func teamData(ctx context.Context, teamID int64, w addon.DataFileWriter) (teamentity.TeamDataPart, error) {
-	data := exports.Load()
-	if data == nil {
+	b := brings.Load()
+	if b == nil {
 		return teamentity.TeamDataPart{Missing: projectsOff}, nil
 	}
-	wrote, err := data.Export(ctx, teamID, w)
+	wrote, err := b.data.Export(ctx, teamID, w)
 	return teamentity.TeamDataPart{Projects: wrote.Projects, Issues: wrote.Issues, People: wrote.People}, err
+}
+
+// projectsNotImported is what whoever imports a team is told while Projects is
+// off.
+const projectsNotImported = "Projects are turned off on this server, so none of the file come in. Have them turned on, and import the file again: what is missing comes in then."
+
+// importTeamData brings Projects' part of a team's file in, or says what of it
+// would come in.
+func importTeamData(tx *gorm.DB, in teamentity.TeamDataPartImport, write bool) (teamentity.TeamDataPartImported, error) {
+	b := brings.Load()
+	if b == nil {
+		return teamentity.TeamDataPartImported{Result: addon.DataFileResult{Notes: []addon.DataNote{{Text: projectsNotImported}}}}, nil
+	}
+	rq, err := projectmapper.FromTeamDataPartImportToEntity(in)
+	if err != nil {
+		return teamentity.TeamDataPartImported{}, err
+	}
+	ctx, r := b.store.In(tx)
+	result, did, err := b.data.Import(ctx, r, rq, write)
+	return teamentity.TeamDataPartImported{Result: result, Projects: did.Projects, Issues: did.Issues}, err
 }

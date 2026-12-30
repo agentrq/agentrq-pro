@@ -137,3 +137,43 @@ func TestToTeamExportedActivityModel(t *testing.T) {
 		t.Errorf("recorded %+v", got)
 	}
 }
+
+// What was written reads as it was, and a record that names nobody, or has no
+// id, is told apart from one that does.
+func TestATeamsFileReadsAsItWasWritten(t *testing.T) {
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	want := teamentity.TeamData{
+		ID: idCore, Name: "core", CreatedAt: at, Invitations: 2, ExportedBy: idAlice,
+		Members:    []teamentity.TeamDataMember{{TeamDataPerson: teamentity.TeamDataPerson{ID: idAlice, Name: "Alice"}, Email: "alice@x.io", JoinedAt: at}},
+		Workspaces: []teamentity.TeamDataWorkspace{{ID: 11, Name: "Backend", Mission: "m", SelfLearningLoopNote: "n", CreatedAt: at, GitSync: true}},
+		Shares:     []teamentity.TeamDataShare{{ID: 12, WorkspaceID: 13, Name: "site", TeamWorkspaceID: 11, Owner: idAlice, CreatedAt: at, Parts: teamentity.SharedParts{Tasks: true, TeamMission: true}}},
+		Docs:       []teamentity.TeamDataDoc{{ID: 14, DocID: 15, Owner: idAlice, CreatedAt: at}},
+		Skills:     []teamentity.TeamDataSkill{{ID: 16, TeamWorkspaceID: 11, Name: "ship", CreatedAt: at, Files: map[string]string{"SKILL.md": "x"}}},
+		People:     []teamentity.TeamDataPerson{{ID: 17, Name: "Carol"}},
+	}
+	f := &accountdatatest.File{}
+	if err := errors.Join(WriteTeamData(f, want), WriteTeamSkill(f, want.Skills[0]), WriteTeamPeople(f, want.People)); err != nil {
+		t.Fatal(err)
+	}
+	in := addon.DataFileImport{DataFileQuery: addon.DataFileQuery{AccountID: idAlice}, Data: []byte(f.Data())}
+	got, err := FromDataFileImportToEntity(in)
+	if err != nil || !reflect.DeepEqual(got.Data, want) || got.AccountID != idAlice || string(got.File) != f.Data() {
+		t.Errorf("read %+v, %v, want %+v", got, err, want)
+	}
+	in.Data = []byte(`{"team":{"id":"!"},"exportedBy":"!","members":[{"id":"!"}],"people":[{}],"sharedPanoDocs":[{"docId":"-"}]}`)
+	if got, err := FromDataFileImportToEntity(in); err != nil || got.Data.ID != -1 || got.Data.ExportedBy != 0 || got.Data.Members[0].ID != 0 || got.Data.People[0].ID != 0 || got.Data.Docs[0].DocID != -1 {
+		t.Errorf("ids that are none read as %+v, %v", got.Data, err)
+	}
+	in.Data = []byte(`[]`)
+	if _, err := FromDataFileImportToEntity(in); !errors.As(err, new(*addon.Refusal)) {
+		t.Errorf("what is no team: %v", err)
+	}
+}
+
+func TestToTeamImportedActivityModel(t *testing.T) {
+	at := time.Unix(1, 0)
+	got := ToTeamImportedActivityModel(9, at, idAlice, teamentity.TeamDataImported{TeamID: idCore, New: true, Projects: 1, Issues: 22})
+	if got != (teammodel.TeamManagementActivity{ID: 9, CreatedAt: at, TeamID: idCore, ActorUserID: idAlice, Action: teammodel.TeamActivityTeamImported, Details: `{"issues":"22","projects":"1"}`}) {
+		t.Errorf("recorded %+v", got)
+	}
+}

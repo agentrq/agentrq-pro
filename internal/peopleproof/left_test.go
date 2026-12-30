@@ -163,9 +163,9 @@ func (s *site) changesNothing(p *person, of things, tag string) {
 	}
 	after := s.settled(of, tag)
 	for row, n := range after {
-		assert.True(t, before[row] >= n || strings.HasPrefix(row, "telemetries "), "a row is new among them, of %s", table(row))
+		assert.True(t, before[row] >= n || strings.HasPrefix(row, "telemetries ") || summed(row), "a row is new among them, of %s", table(row))
 	}
 	for row := range before {
-		assert.True(t, after[row] != 0 || strings.HasPrefix(row, "telemetries "), "a row of theirs is gone or changed, of %s", table(row))
+		assert.True(t, after[row] != 0 || strings.HasPrefix(row, "telemetries ") || summed(row), "a row of theirs is gone or changed, of %s", table(row))
 	}
 }

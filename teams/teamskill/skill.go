@@ -27,7 +27,7 @@ import (
 func (c *controller) teamSkillErr(err error, name string) error {
 	switch {
 	case errors.Is(err, teamrepo.ErrSkillCap):
-		return invalid("the team workspace already holds %d skills, its limit: improve an existing skill instead of adding %q, or ask the human to make room", c.maxSkills(), name)
+		return invalid("the team workspace already holds %d skills, its limit: improve an existing skill instead of adding %q, or ask the human to make room", c.MaxSkills(), name)
 	case errors.Is(err, teamrepo.ErrSkillOff):
 		return invalid("skill %q is the team's, and this workspace is opted out of it, so this agent cannot use or change it; ask the human to opt this workspace in from its Skills tab", name)
 	case errors.Is(err, gorm.ErrDuplicatedKey):
@@ -261,7 +261,7 @@ func (c *controller) writeTeamSkillFile(ctx context.Context, a teamrepo.SkillAcc
 		if err != nil {
 			return nil, 0, false, err
 		}
-		saved, teamID, err := c.store.CreateTeamSkill(ctx, a, s, []teamrepo.SkillFile{f}, c.maxSkills())
+		saved, teamID, err := c.store.CreateTeamSkill(ctx, a, s, []teamrepo.SkillFile{f}, c.MaxSkills())
 		if err != nil {
 			_ = c.files.Delete(f.StorageID)
 			return nil, 0, false, c.teamSkillErr(err, name)
@@ -416,7 +416,7 @@ func (c *controller) GiveSkillToTeam(ctx context.Context, req entity.GiveSkillTo
 		}
 		written = append(written, files[i].StorageID)
 	}
-	teamID, replaced, err := c.store.GiveSkillToTeam(ctx, a, c.accounts.Delete, uid, s.ID, req.TeamWorkspaceID, files, c.maxSkills())
+	teamID, replaced, err := c.store.GiveSkillToTeam(ctx, a, c.accounts.Delete, uid, s.ID, req.TeamWorkspaceID, files, c.MaxSkills())
 	if err != nil {
 		c.purge(written)
 		return nil, c.teamSkillErr(err, name)
@@ -627,7 +627,7 @@ func (c *controller) importTeamSkill(ctx context.Context, a teamrepo.SkillAccess
 		s, dropped, err = c.store.ReplaceTeamSkill(ctx, a, s, files)
 		teamID = existing.TeamID
 	} else {
-		s, teamID, err = c.store.CreateTeamSkill(ctx, a, s, files, c.maxSkills())
+		s, teamID, err = c.store.CreateTeamSkill(ctx, a, s, files, c.MaxSkills())
 	}
 	if err != nil {
 		c.purge(written)

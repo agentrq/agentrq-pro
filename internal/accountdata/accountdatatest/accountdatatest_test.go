@@ -40,8 +40,10 @@ func TestAnAccountMoves(t *testing.T) {
 		}
 		return nil
 	}
-	none := func(*gorm.DB, addon.DataFileImport) (addon.DataFileResult, error) { return addon.DataFileResult{}, nil }
-	book := addon.DataFile{Kind: "book", Version: 1, Name: "a book", Where: "on the shelf", PerDay: 5, MayExport: may, MayImport: may, Check: none, Write: none,
+	take := func(*gorm.DB, addon.DataFileImport) (addon.DataFileResult, error) {
+		return addon.DataFileResult{Shown: []addon.DataList{{Label: "Book", Items: []string{"Emma"}}}}, nil
+	}
+	book := addon.DataFile{Kind: "book", Version: 1, Name: "a book", Where: "on the shelf", PerDay: 5, MayExport: may, MayImport: func(context.Context, addon.DataFileQuery) error { return nil }, Check: take, Write: take,
 		Export: func(_ context.Context, _ addon.DataFileQuery, w addon.DataFileWriter) ([]addon.DataNote, error) {
 			return nil, w.Set("title", "Emma")
 		}}
@@ -59,6 +61,13 @@ func TestAnAccountMoves(t *testing.T) {
 	}
 	if status, file := ExportKind(s, alice, "book", accountdata.FormatID(7)); status != http.StatusOK || !strings.Contains(file, `"title":"Emma"`) {
 		t.Errorf("a book: %d %s", status, file)
+	}
+	_, emma := ExportKind(s, alice, "book", accountdata.FormatID(7))
+	if status, a := UploadKind(s, bob, "book", emma, false); status != http.StatusOK || len(a.Shown("Book")) != 1 || a.Shown("Pen") != nil {
+		t.Errorf("a book, checked: %d %+v", status, a)
+	}
+	if a := ImportKind(s, bob, "book", emma); a.Import.Status != "done" {
+		t.Errorf("a book, imported: %+v", a)
 	}
 	if status, _ := ExportKind(s, alice, "book", accountdata.FormatID(8)); status != http.StatusNotFound {
 		t.Errorf("a book that is not: %d", status)

@@ -13,6 +13,10 @@
 //     an import to say that each has a file of its own, and to keep what the
 //     account's workspaces were called, which a team's file names them by.
 //   - A file is whatever somebody uploaded: it gives nobody access to anything.
+//     Whoever imports it is alone in a new team, and only their own workspaces
+//     and Pano docs are shared, each by name in what they approve.
+//   - A team is brought into an organization once: a later file adds to it what
+//     is not there yet, and changes nothing that is.
 package teamdata
 
 import (
@@ -40,6 +44,24 @@ type (
 		AccountTeams(ctx context.Context, accountID int64) ([]teammodel.Team, error)
 	}
 
+	// ImportRepository is what a team's import reads and writes, in the import's
+	// transaction.
+	ImportRepository interface {
+		TeamOfFile(ctx context.Context, accountID, fileTeamID int64) (teammodel.TeamOfFile, error)
+		HoldTeam(ctx context.Context, teamID int64) error
+		LockAccount(ctx context.Context, accountID int64) error
+		ImportState(ctx context.Context, accountID, teamID int64, now time.Time) (teammodel.ImportState, error)
+		TeamsWithoutPlace(ctx context.Context, accountID int64, more int) (short int, why string, err error)
+		AddImportedTeam(ctx context.Context, team teammodel.Team, first teammodel.TeamMember, from teammodel.OrganizationTeam, act teammodel.TeamManagementActivity) error
+		AddToTeam(ctx context.Context, teamID, accountID int64, at time.Time) error
+		AddTeamWorkspaces(ctx context.Context, all []teammodel.TeamWorkspace) error
+		AddImportedRows(ctx context.Context, rows []teammodel.ImportedRow) error
+		AddTeamSkill(ctx context.Context, s teammodel.TeamSkill, files []teammodel.TeamSkillFile) error
+		AddShare(ctx context.Context, s teammodel.WorkspaceShare, act teammodel.TeamManagementActivity) error
+		AddDocShare(ctx context.Context, s teammodel.PanoDocShare, act teammodel.TeamManagementActivity) error
+		RecordImport(ctx context.Context, act teammodel.TeamManagementActivity) error
+	}
+
 	// Repository is what an account's import writes, in its transaction.
 	Repository interface {
 		KeepImportedWorkspaces(ctx context.Context, rows []teammodel.ImportedWorkspace) error
@@ -56,14 +78,37 @@ type (
 		SkillFiles func(ctx context.Context, skillID int64) ([]addon.SkillFile, error)
 		// Parts writes the other add-ons' parts of a team's file.
 		Parts func(ctx context.Context, teamID int64, w addon.DataFileWriter) ([]teamentity.TeamDataPart, error)
+
+		// MaxTeamsPerUser is how many teams an account may be in; 0 is no cap.
+		MaxTeamsPerUser int
+		// CheckSkill holds a skill to the rules one saved by hand is, and is the
+		// name it is kept under and its description.
+		CheckSkill func(name string, files map[string]string) (canonical, description string, err error)
+		// StoreSkill puts a skill's files into the store, and answers those that
+		// are in it, however it ends; DropFiles deletes them.
+		StoreSkill func(ctx context.Context, files map[string]string) ([]teammodel.TeamSkillFile, error)
+		DropFiles  func(keys []string)
+		// MaxSkills is how many skills a team workspace may have; 0 is no cap.
+		MaxSkills func() int
+		// ImportParts has the other add-ons bring in their parts of a team's
+		// file, or, without write, say what they would.
+		ImportParts func(ctx context.Context, in teamentity.TeamDataPartImport, write bool) ([]teamentity.TeamDataPartImported, error)
 	}
 
-	// Controller exports teams.
+	// Controller exports and imports teams.
 	Controller struct{ p Params }
 )
 
 // New is a Controller of p.
 func New(p Params) *Controller { return &Controller{p} }
+
+// With is c with the parts of the other add-ons brought in by f, in the
+// transaction f is of.
+func (c *Controller) With(f func(ctx context.Context, in teamentity.TeamDataPartImport, write bool) ([]teamentity.TeamDataPartImported, error)) *Controller {
+	with := *c
+	with.p.ImportParts = f
+	return &with
+}
 
 // MayExport is addon.ErrNotFound for whoever is not in the team: every member
 // may, as each reads all of it.

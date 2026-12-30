@@ -471,6 +471,9 @@ func TestOrganizationAccounts(t *testing.T) {
 				t.Errorf("organization %d has the accounts %v", of, ids)
 			}
 		}
+		if members, err := MemberAccounts(s.db, 70); err != nil || !slices.Equal(members, []int64{7, 90}) {
+			t.Errorf("the accounts of the members are %v, %v", members, err)
+		}
 		// Of several, and as a part of another statement.
 		var ids []int64
 		s.must(s.db.Model(&model.Member{}).Where("id IN (?)", OrganizationAccounts(s.db, s.db.Model(&model.Member{}).Select("organization_id").Where("id = ?", 8))).Pluck("id", &ids).Error)

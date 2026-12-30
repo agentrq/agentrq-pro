@@ -90,7 +90,8 @@ func lister(s *site) addon.AddOn {
 // addOns are every add-on of this repository, one that others build on before
 // them. Stripe is given an account of a test mode's shape.
 func addOns(t *testing.T) []addon.AddOn {
-	all := slices.Clone(addon.Registered())
+	// Not the lister of a server before in the same test: each has its own.
+	all := slices.DeleteFunc(slices.Clone(addon.Registered()), func(a addon.AddOn) bool { return a.Name == "lister" })
 	order := []string{"webhook", "teams", "authn", "authz", "limits", "projects", "stripe"}
 	slices.SortStableFunc(all, func(a, b addon.AddOn) int { return slices.Index(order, a.Name) - slices.Index(order, b.Name) })
 	if len(all) != len(order) {

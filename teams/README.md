@@ -60,19 +60,24 @@ were the only member of is deleted, with its skills, projects and activity.
 While Teams is off, the files of such a team's skills stay in storage until
 the server next starts with Teams on.
 
-### Moving an account to another server
+### Moving a team to another server
 
-The export of an account holds the teams the person is in, their team
-workspaces, and which of the person's own workspaces and Pano docs are shared
-with them. An import makes the teams on the new server with that person as the
-only member. The check before it says what to do again by hand:
+A team has a file of its own, with its members, team workspaces, skills and
+projects. Any member exports it, in the team's settings, and it is imported
+where a new team is made. One member does it for all:
 
-- invite the other members (the file has how many they are, and not who),
-- add the skills of the team workspaces, and set up their Git Sync.
+1. Export your account (Settings, Your Data) and the team on the old server.
+2. Import your account on the new server, and then the team. If you brought the
+   team in first, import the same team's file again after your account: it adds
+   what was missing.
+3. Invite the others. Each imports their own account, and shares their
+   workspaces with the team again.
 
-If two members of a team both import, there are two teams after it: let one
-bring the team in and invite the others. Teams past a limit of the new server
-are left out and named, the newest first.
+Before you approve, the page lists what comes in, what others will see and what
+is left out, and shows every text that agents can read. What other people wrote
+stays under their name. Importing the same file twice makes no second team, also
+when two members of one organization do it; a later file adds what is new, and
+changes nothing that is here. Set up the Git Sync of a team workspace again.
 
 ### Upgrading a server that already has teams
 

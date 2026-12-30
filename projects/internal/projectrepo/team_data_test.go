@@ -30,7 +30,7 @@ func dataStore(db *gorm.DB) *DataStore {
 func importedTeam() projectmodel.TeamRows {
 	return projectmodel.TeamRows{
 		Keys:       []projectmodel.TeamKey{{TeamID: 1, IssueKey: "ENG", LastNumber: 40}},
-		People:     []projectmodel.ImportedPerson{{ID: 900, TeamID: 1, Name: "Bob, before"}},
+		People:     []projectmodel.ImportedPerson{{ID: 900, TeamID: 1, FileID: 3, Name: "Bob, before"}},
 		Projects:   []projectmodel.Project{{ID: 901, TeamID: 1, Name: "Moved", NameKey: "moved", Status: projectmodel.ProjectStatusOngoing, CreatedByUserID: 900, Version: 1}},
 		Milestones: []projectmodel.ProjectMilestone{{ID: 902, TeamID: 1, ProjectID: 901, Name: "Beta"}},
 		Links:      []projectmodel.ProjectLink{{ID: 903, TeamID: 1, ProjectID: 901, KeyHash: 5, URL: "https://a.example"}},
@@ -47,10 +47,10 @@ func importedTeam() projectmodel.TeamRows {
 func addImport(db *gorm.DB) error {
 	return db.Transaction(func(tx *gorm.DB) error {
 		ctx, r := dataStore(db).In(tx)
-		if err := r.LockImportTeams(ctx, []int64{1}); err != nil {
+		if err := r.LockImportTeam(ctx, 1); err != nil {
 			return err
 		}
-		return r.AddImport(ctx, pjAlice, []int64{1}, importedTeam())
+		return r.AddImport(ctx, pjAlice, 1, teamT0, importedTeam())
 	})
 }
 
@@ -70,25 +70,23 @@ func TestAnImportedTeamsProjects(t *testing.T) {
 			t.Fatal(err)
 		}
 		r := dataStore(g.db)
-		s, err := r.ImportState(ctx, pjAlice, []int64{1}, teamT0)
+		s, err := r.ImportState(ctx, pjAlice, 1)
 		if err != nil {
 			t.Fatal(err)
 		}
-		place := func(id int64) projectmodel.TeamPlace { return projectmodel.TeamPlace{TeamID: 1, ID: id} }
-		if s.Keys[1].LastNumber != 40 || len(s.Keys) != 1 || !maps.Equal(s.Rows, map[projectmodel.TeamPlace]int64{place(1): 901}) || len(s.Projects) != 2 || len(s.Issues) != 2 || len(s.Links) != 1 || len(s.Workspaces) != 2 || len(s.Milestones) != 1 || s.Milestones[0].ID != 902 || s.Milestones[0].ProjectID != 901 || s.Teams[1] == "" || len(s.Teams) != 1 || !s.Peopled[1] || s.Names[pjBackend] == "" ||
-			len(s.People) != 1 || s.People[0].Name != "Bob, before" || !maps.Equal(s.Worked, map[int64]bool{908: true}) {
+		if s.Key.IssueKey != "ENG" || s.Key.LastNumber != 40 || !maps.Equal(s.Rows, map[int64]int64{1: 901}) || len(s.Projects) != 2 || len(s.Issues) != 2 || len(s.Links) != 1 || len(s.Workspaces) != 2 || len(s.Milestones) != 1 || s.Milestones[0].ID != 902 || s.Milestones[0].ProjectID != 901 || s.Names[pjBackend] == "" ||
+			len(s.People) != 1 || s.People[0].Name != "Bob, before" || s.People[0].FileID != 3 || !maps.Equal(s.Worked, map[int64]bool{908: true}) {
 			t.Errorf("the team has %+v", s)
 		}
-		if !maps.Equal(s.Parents, map[int64]int64{pjBackend: pjBackend, pjFork: pjBackend, pjPrivate: pjPrivate, pjHidden: pjHidden, pjArchived: pjArchived}) || !maps.Equal(s.Docs, map[int64]bool{pjPlan: true}) ||
-			!maps.Equal(s.SharedWorkspaces, map[projectmodel.TeamPlace]bool{place(pjBackend): true, place(pjArchived): true}) || !maps.Equal(s.SharedDocs, map[projectmodel.TeamPlace]bool{place(pjSpec): true}) {
-			t.Errorf("the account has %v, docs %v, shares %v and %v", s.Parents, s.Docs, s.SharedWorkspaces, s.SharedDocs)
+		if !maps.Equal(s.Parents, map[int64]int64{pjBackend: pjBackend, pjFork: pjBackend, pjPrivate: pjPrivate, pjHidden: pjHidden, pjArchived: pjArchived}) {
+			t.Errorf("the account has %v", s.Parents)
 		}
 		if names, err := r.ImportedPeople(ctx, []int64{900, 951, 1}); err != nil || !maps.Equal(names, map[int64]string{900: "Bob, before", 951: "Carol, before"}) {
 			t.Errorf("the people are %v, %v", names, err)
 		}
 		// Only the account's own tasks, however many are asked for.
 		ids := make([]int64, taskBatch)
-		if got, err := r.OwnTasks(ctx, pjAlice, append(ids, 908, 909, 404)); err != nil || len(got) != 1 || got[908].ID != 908 || got[908].UserID != pjAlice || got[908].WorkspaceID != pjBackend || got[908].Status != "ongoing" {
+		if got, err := r.OwnTasks(ctx, pjAlice, append(ids, 908, 909, 404), false); err != nil || len(got) != 1 || got[908].ID != 908 || got[908].UserID != pjAlice || got[908].WorkspaceID != pjBackend || got[908].Status != "ongoing" {
 			t.Errorf("the tasks are %v, %v", got, err)
 		}
 
@@ -155,7 +153,7 @@ func TestImportedProjectsTakePlaces(t *testing.T) {
 	forEachIssueDB(t, func(t *testing.T, g issueRig) {
 		t.Cleanup(func() { limit.Keep(nil) })
 		r := dataStore(g.db)
-		if short, why, err := r.ProjectsWithoutPlace(t.Context(), pjAlice, []int64{1}, 3); short != 0 || why != "" || err != nil {
+		if short, why, err := r.ProjectsWithoutPlace(t.Context(), pjAlice, 1, 3); short != 0 || why != "" || err != nil {
 			t.Errorf("with no limit, %d %q %v", short, why, err)
 		}
 		var asked []int64
@@ -164,7 +162,7 @@ func TestImportedProjectsTakePlaces(t *testing.T) {
 			asked = append([]int64{account}, others...)
 			return 5, 1, with
 		})
-		if short, why, err := r.ProjectsWithoutPlace(t.Context(), pjAlice, []int64{1}, 3); short != 1 || why == "" || err != nil || !slices.Contains(asked, pjBob) || slices.Contains(asked, pjCarol) {
+		if short, why, err := r.ProjectsWithoutPlace(t.Context(), pjAlice, 1, 3); short != 1 || why == "" || err != nil || !slices.Contains(asked, pjBob) || slices.Contains(asked, pjCarol) {
 			t.Errorf("past it, %d %q %v, of %v", short, why, err, asked)
 		}
 		if err := addImport(g.db); !errors.As(err, new(*addon.Refusal)) {
@@ -172,16 +170,90 @@ func TestImportedProjectsTakePlaces(t *testing.T) {
 		}
 		// An archived project takes no place, however full it is.
 		archived := projectmodel.TeamRows{Projects: []projectmodel.Project{{ID: 960, TeamID: 1, Name: "Old", NameKey: "old", Status: projectmodel.ProjectStatusArchived, Version: 1}}}
-		if err := r.AddImport(t.Context(), pjAlice, []int64{1}, archived); err != nil {
+		if err := r.AddImport(t.Context(), pjAlice, 1, teamT0, archived); err != nil {
 			t.Errorf("an archived project in a full organization: %v", err)
 		}
 		with = limit.ErrMeanwhile
 		if err := addImport(g.db); !errors.Is(err, limit.ErrMeanwhile) || errors.As(err, new(*addon.Refusal)) {
 			t.Errorf("a place taken meanwhile: %v", err)
 		}
-		if _, _, err := r.ProjectsWithoutPlace(t.Context(), pjAlice, []int64{1}, 3); !errors.Is(err, limit.ErrMeanwhile) {
+		if _, _, err := r.ProjectsWithoutPlace(t.Context(), pjAlice, 1, 3); !errors.Is(err, limit.ErrMeanwhile) {
 			t.Errorf("a place taken before: %v", err)
 		}
+	})
+}
+
+// An issue that was here goes on as the tasks say that a later import puts on
+// it, and one of them that was counted as gone is not counted twice.
+func TestAnImportConnectsTasks(t *testing.T) {
+	forEachIssueDB(t, func(t *testing.T, g issueRig) {
+		if err := addImport(g.db); err != nil {
+			t.Fatal(err)
+		}
+		if err := g.db.Where("issue_id = ?", 905).Delete(&projectmodel.IssueTask{}).Error; err != nil {
+			t.Fatal(err)
+		}
+		set := func(id int64, status projectmodel.IssueStatus, gone int64) {
+			if err := g.db.Model(&projectmodel.Issue{}).Where("id = ?", id).Updates(map[string]any{"status": status, "expired_tasks": gone}).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		set(905, projectmodel.IssueStatusCompleted, 2)
+		set(906, projectmodel.IssueStatusOngoing, 0)
+		for _, row := range []any{&coremodel.Task{ID: 922, UserID: pjAlice, WorkspaceID: pjBackend, Title: "t", Status: "ongoing"}, &coremodel.Task{ID: 920, UserID: pjAlice, WorkspaceID: pjBackend, Title: "t", Status: "completed"}, &coremodel.Task{ID: 921, UserID: pjAlice, WorkspaceID: pjBackend, Title: "t", Status: "blocked"}} {
+			if err := g.db.Create(row).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		connecting := func(issues map[int64]int64, tasks ...projectmodel.IssueTask) error {
+			return g.db.Transaction(func(tx *gorm.DB) error {
+				ctx, r := dataStore(g.db).In(tx)
+				return r.AddImport(ctx, pjAlice, 1, teamT0, projectmodel.TeamRows{IssueTasks: tasks, Connected: issues})
+			})
+		}
+		if err := connecting(map[int64]int64{905: 1, 906: 0}, projectmodel.IssueTask{TaskID: 920, IssueID: 905, CreatedAt: teamT0}, projectmodel.IssueTask{TaskID: 921, IssueID: 906, CreatedAt: teamT0}); err != nil {
+			t.Fatal(err)
+		}
+		var issues []projectmodel.Issue
+		if err := g.db.Order("id").Find(&issues, []int64{905, 906}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if done, open := issues[0], issues[1]; done.ExpiredTasks != 1 || done.TaskID != 920 || done.Status != projectmodel.IssueStatusCompleted || open.TaskID != 921 || open.Status != projectmodel.IssueStatusOngoing || open.HeldOverStatus != projectmodel.IssueStatusBlocked {
+			t.Errorf("the issues are %+v and %+v", done, open)
+		}
+		// One that somebody completed by hand is not opened again.
+		if err := g.db.Where("task_id = ?", 920).Delete(&projectmodel.IssueTask{}).Error; err != nil {
+			t.Fatal(err)
+		}
+		set(905, projectmodel.IssueStatusCompleted, 0)
+		if err := connecting(map[int64]int64{905: 0}, projectmodel.IssueTask{TaskID: 922, IssueID: 905, CreatedAt: teamT0}); err != nil {
+			t.Fatal(err)
+		}
+		var byHand projectmodel.Issue
+		var said int64
+		if err := errors.Join(g.db.First(&byHand, 905).Error, g.db.Model(&projectmodel.IssueActivity{}).Where("issue_id IN (905, 906) AND action = ?", projectmodel.IssueActionStatusChanged).Count(&said).Error); err != nil {
+			t.Fatal(err)
+		}
+		if byHand.Status != projectmodel.IssueStatusCompleted || byHand.HeldOverStatus != projectmodel.IssueStatusOngoing || byHand.TaskID != 922 || said != 0 {
+			t.Errorf("the one completed by hand is %+v, with %d changes in its history", byHand, said)
+		}
+		if err := connecting(map[int64]int64{404: 0}); err == nil {
+			t.Error("an issue that is gone was connected")
+		}
+		failing := func(what string) {
+			t.Helper()
+			if err := connecting(map[int64]int64{905: 0}); !errors.Is(err, errTeamDB) {
+				t.Errorf("%s failing: %v", what, err)
+			}
+		}
+		failTeamStatement(t, g.db, "update", "addon_projects_issues", 0)
+		failing("the issue's own row")
+		if err := g.db.Callback().Update().Remove("test:team-fail-update-addon_projects_issues"); err != nil {
+			t.Fatal(err)
+		}
+		failTeamStatement(t, g.db, "row", "tasks", 1)
+		failing("the second read of its tasks")
+		failing("the first")
 	})
 }
 
@@ -189,7 +261,7 @@ func TestImportedProjectsTakePlaces(t *testing.T) {
 func TestAnImportOfNothing(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, _ testRepo) {
 		failTeamStatement(t, db, "create", "addon_projects_team_keys", 0)
-		if err := dataStore(db).AddImport(t.Context(), pjAlice, []int64{1}, projectmodel.TeamRows{}); err != nil {
+		if err := dataStore(db).AddImport(t.Context(), pjAlice, 1, teamT0, projectmodel.TeamRows{}); err != nil {
 			t.Error(err)
 		}
 	})
@@ -203,7 +275,7 @@ func TestManyTeamRows(t *testing.T) {
 			rows.Issues = append(rows.Issues, projectmodel.Issue{ID: 10_000 + n, TeamID: 1, Number: 100 + n, ProjectID: g.p.ID, Title: fmt.Sprint(n), TitleKey: fmt.Sprint(n), CreatedAt: teamT0.Add(time.Duration(n) * time.Second)})
 		}
 		r := dataStore(g.db)
-		if err := r.AddImport(t.Context(), pjAlice, []int64{1}, rows); err != nil {
+		if err := r.AddImport(t.Context(), pjAlice, 1, teamT0, rows); err != nil {
 			t.Fatal(err)
 		}
 		read := 0
@@ -233,15 +305,45 @@ func TestTeamDataFailsWithTheDatabase(t *testing.T) {
 			failTeamStatement(t, db, kind, "tasks", 0)
 		}
 		_, rows := r.TeamRows(t.Context(), 1)
-		_, state := r.ImportState(t.Context(), pjAlice, []int64{1}, teamT0)
+		_, state := r.ImportState(t.Context(), pjAlice, 1)
 		_, people := r.ImportedPeople(t.Context(), []int64{1})
-		_, tasks := r.OwnTasks(t.Context(), pjAlice, []int64{1})
-		_, _, places := r.ProjectsWithoutPlace(t.Context(), pjAlice, []int64{1}, 1)
-		lock := r.LockImportTeams(t.Context(), []int64{1})
+		_, tasks := r.OwnTasks(t.Context(), pjAlice, []int64{1}, false)
+		_, _, places := r.ProjectsWithoutPlace(t.Context(), pjAlice, 1, 1)
+		lock := r.LockImportTeam(t.Context(), 1)
 		for what, err := range map[string]error{"an export": rows, "the state": state, "people": people, "tasks": tasks, "places": places, "the locks": lock} {
 			if !errors.Is(err, errTeamDB) {
 				t.Errorf("%s: %v", what, err)
 			}
+		}
+	})
+}
+
+// A task that somebody is changing is not waited for, as an import holds the
+// team by then: it runs again.
+func TestAnImportHoldsItsTasks(t *testing.T) {
+	forEachIssueDB(t, func(t *testing.T, g issueRig) {
+		if g.db.Dialector.Name() != "postgres" {
+			t.Skip("SQLite has one writer")
+		}
+		if err := g.db.Create(&coremodel.Task{ID: 930, UserID: pjAlice, WorkspaceID: pjBackend, Title: "t", Status: "ongoing"}).Error; err != nil {
+			t.Fatal(err)
+		}
+		holding := func(during func() error) error {
+			return g.db.Transaction(func(tx *gorm.DB) error {
+				ctx, r := dataStore(g.db).In(tx)
+				if got, err := r.OwnTasks(ctx, pjAlice, []int64{930}, true); err != nil || got[930].Status != "ongoing" {
+					return errors.Join(err, errTeamDB)
+				}
+				return during()
+			})
+		}
+		if err := holding(func() error {
+			if err := holding(func() error { return nil }); !errors.Is(err, limit.ErrMeanwhile) {
+				t.Errorf("a task another import holds: %v", err)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
 		}
 	})
 }
