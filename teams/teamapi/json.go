@@ -4,7 +4,10 @@
 
 package teamapi
 
-import "encoding/json"
+import (
+	"bytes"
+	"encoding/json"
+)
 
 // jsonNull is JSON's null.
 var jsonNull = json.RawMessage("null")
@@ -13,7 +16,8 @@ var jsonNull = json.RawMessage("null")
 // of every file, its own and its messages', replaced by team teamID's route
 // to it. That route checks the reader's session and the share on every read,
 // so a teammate loses the file with the share; the public link would keep
-// working. A list of files or messages that is empty or null is left out,
+// working. A card draws its message's files by their links, so those change
+// with them: the page refuses one that is no link of a file. A list of files or messages that is empty or null is left out,
 // as the server leaves it out. task itself is left as it is.
 func teamTaskFiles(task map[string]json.RawMessage, teamID int64) (map[string]json.RawMessage, error) {
 	out := make(map[string]json.RawMessage, len(task))
@@ -33,9 +37,11 @@ func teamTaskFiles(task map[string]json.RawMessage, teamID int64) (map[string]js
 		return out, nil
 	}
 	for _, m := range msgs {
+		links := linksOf(m["attachments"], base)
 		if err := linkFiles(m, "attachments", base); err != nil {
 			return nil, err
 		}
+		linkCard(m, links)
 	}
 	out["messages"], err = json.Marshal(msgs)
 	return out, err
@@ -96,6 +102,53 @@ func linkFiles(v map[string]json.RawMessage, key, base string, drop ...string) e
 	}
 	v[key], err = json.Marshal(files)
 	return err
+}
+
+// linksOf is, by the link each of files has now, the one linkFiles gives it.
+// Files that cannot be read have none: linkFiles refuses them.
+func linksOf(files json.RawMessage, base string) map[string]string {
+	fs, _ := list(files)
+	links := make(map[string]string, len(fs))
+	for _, f := range fs {
+		var url string
+		if _ = json.Unmarshal(f["url"], &url); url != "" {
+			links[url] = base + idOf(f)
+		}
+	}
+	return links
+}
+
+// linkCard replaces each of links in message m's metadata, where its card
+// is, by the link it maps to; without any, the metadata is left as it is.
+func linkCard(m map[string]json.RawMessage, links map[string]string) {
+	if len(links) == 0 || len(m["metadata"]) == 0 {
+		return
+	}
+	var v any
+	d := json.NewDecoder(bytes.NewReader(m["metadata"]))
+	// A number stays as the server wrote it, past a float's precision too.
+	d.UseNumber()
+	_ = d.Decode(&v)
+	m["metadata"], _ = json.Marshal(relinked(v, links))
+}
+
+// relinked is v, decoded JSON, with each text that is one of links replaced.
+func relinked(v any, links map[string]string) any {
+	switch t := v.(type) {
+	case string:
+		if to, ok := links[t]; ok {
+			return to
+		}
+	case []any:
+		for i := range t {
+			t[i] = relinked(t[i], links)
+		}
+	case map[string]any:
+		for k := range t {
+			t[k] = relinked(t[k], links)
+		}
+	}
+	return v
 }
 
 // list is raw, a list of objects' JSON; nil when it is absent, null or
