@@ -53,3 +53,9 @@ export const makeChange = (change, quote) => settle('/change', { ...change, quot
 // Has the change that is shown (waitingOf), which is still to come or waits for
 // its payment, not be made. Another one by then is left alone.
 export const takeBack = (shown) => settle('/change/undo', shown, UNDONE)
+
+// The subscriptions that end with what the person founded, and to have one end
+// on the day that was shown instead.
+export const fetchFounded = () => ask('/founded', 'GET', null, 'Your subscriptions could not be loaded.')
+export const cancelFounded = (organizationId, until) => settle(`/founded/${organizationId}/cancel`, { until },
+  'No clear answer came. The subscription may be cancelled, or not: look here again in a few minutes.')

@@ -138,6 +138,13 @@ func (b *broken) ListAccountsOf(ctx context.Context, organizations []int64) ([]m
 	return b.Repository.ListAccountsOf(ctx, organizations)
 }
 
+func (b *broken) ListFounded(ctx context.Context, userID int64) ([]model.Subscription, error) {
+	if err := b.fail("ListFounded"); err != nil {
+		return nil, err
+	}
+	return b.Repository.ListFounded(ctx, userID)
+}
+
 func (b *broken) AccountOf(ctx context.Context, organizationID int64) (int64, error) {
 	if err := b.fail("AccountOf"); err != nil {
 		return 0, err

@@ -130,6 +130,14 @@ type (
 		TakeBack(ctx context.Context, who entity.Buyer, shown entity.Waiting) error
 		// NextPayment is what is paid at PaidUntil; 0 for nothing.
 		NextPayment(ctx context.Context, who entity.Buyer) (entity.Payment, error)
+		// Founded are the subscriptions of the organizations that a person
+		// founded, by what was last read from Stripe: each ends at once when its
+		// organization or their account is deleted. CancelFounded has one end
+		// once the time paid for is over instead, and is when that is. shown is
+		// the end that they saw: ErrOtherDate if it is another by now. One that
+		// is cancelled already stays so.
+		Founded(ctx context.Context, who entity.Buyer) ([]entity.Founded, error)
+		CancelFounded(ctx context.Context, who entity.Buyer, organizationID int64, shown time.Time) (until time.Time, _ error)
 		// ClosedAccounts are the accounts that cannot work until their
 		// organization has a plan, by what was last read from Stripe: Stripe
 		// itself is not asked, so that its silence closes nobody.

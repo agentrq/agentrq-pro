@@ -244,6 +244,20 @@ describe('deleting the organization', () => {
     setRegisteredAddOns(bundle)
   })
 
+  it('has an add-on draw the dialog in the place of its own, for this organization', async () => {
+    const bundle = bundledAddOns()
+    const drawn = (props, { slots }) => h('div', { 'data-test': 'their-dialog' }, [JSON.stringify(props), slots.default()])
+    drawn.props = ['show', 'title', 'organizationId', 'confirmText', 'confirmLabel']
+    setRegisteredAddOns([{ name: 'plain' }, { name: 'paid', deletionDialog: drawn }])
+    forgetUser()
+    await open(deletable, { ok: true, status: 200, json: async () => ({ id: '00000000007', name: 'Ada', addons: ['plain', 'paid'] }) })
+    one('delete-organization').click()
+    await nextTick()
+    expect(one('their-dialog').textContent).toContain(`{"show":true,"title":"Delete this organization?","organizationId":"${deletable.organization?.id ?? deletable.id}","confirmText":`)
+    expect(one('their-dialog').textContent).toContain('You then work in your other organization.')
+    setRegisteredAddOns(bundle)
+  })
+
   it('takes the name typed, deletes, and goes on in the other organization', async () => {
     await open()
     await confirm('Person')

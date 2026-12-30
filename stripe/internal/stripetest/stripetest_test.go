@@ -471,6 +471,48 @@ func TestWhatWasCanceled(t *testing.T) {
 	}
 }
 
+// A subscription ends with its period when asked alone, with nothing that waits.
+func TestEndings(t *testing.T) {
+	s := New(t)
+	send := func(id, form string) int {
+		t.Helper()
+		r, _ := http.NewRequest(http.MethodPost, s.URL+"/v1/subscriptions/"+id, strings.NewReader(form))
+		r.Header.Set("Authorization", "Bearer "+Key)
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		res, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		return res.StatusCode
+	}
+	s.Hold("cus_1", Subscription{ID: "runs", Status: "active", PaidUntil: 7}, Subscription{ID: "over", Status: "canceled"},
+		Subscription{ID: "planned", Status: "active", Schedule: "s_1"}, Subscription{ID: "unpaid", Status: "active", Pending: 9}, Subscription{ID: "stubborn", Status: "active", PaidUntil: 7})
+	const ends = "cancel_at_period_end=true"
+	for _, id := range []string{"over", "planned", "unpaid"} {
+		if got := send(id, ends); got != http.StatusBadRequest {
+			t.Errorf("%s: %d", id, got)
+		}
+	}
+	if got := send("runs", ends+"&proration_behavior=none"); got != http.StatusBadRequest {
+		t.Errorf("with something else: %d", got)
+	}
+	if got := send("runs", ends); got != http.StatusOK {
+		t.Errorf("%d", got)
+	}
+	s.Stubborn(true)
+	if got := send("stubborn", ends); got != http.StatusOK {
+		t.Errorf("stubborn: %d", got)
+	}
+	held := s.Held("cus_1")
+	if !held[0].AtPeriodEnd || held[0].CancelAt != 7 || held[0].Status != "active" || held[4].AtPeriodEnd {
+		t.Errorf("%+v", held)
+	}
+	if got := s.Endings(); !slices.Equal(got, []string{"runs", "stubborn"}) {
+		t.Errorf("asked for %v", got)
+	}
+}
+
 func TestWhyItWasCanceled(t *testing.T) {
 	s := New(t)
 	s.Hold("cus_1", Subscription{ID: "sub_1", Status: "trialing"})

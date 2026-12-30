@@ -50,12 +50,12 @@
                 :class="['whitespace-nowrap', DANGER_BUTTON]">{{ deleting ? 'Deleting…' : 'Delete organization' }}</button>
       </div>
 
-      <DeleteModal :show="confirming" title="Delete this organization?" :confirm-text="organization.name" confirm-label="Delete organization"
-                   @close="confirming = false" @confirm="remove">
+      <component :is="deletionDialog" :show="confirming" title="Delete this organization?" :organization-id="organization.id" :confirm-text="organization.name" confirm-label="Delete organization"
+                 @close="confirming = false" @confirm="remove">
         <p>Its workspaces, tasks, messages, files, memories, skills, Pano docs, machines and connections are deleted for good, agents on its machines that are online stop, and open invitations are taken back.</p>
         <p v-if="kept" data-test="delete-organization-kept">{{ kept }}</p>
         <p>You then work in your other organization.</p>
-      </DeleteModal>
+      </component>
     </template>
   </div>
 </template>
@@ -70,7 +70,7 @@ import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts'
 import { closedAccount } from '../../../agentrq/frontend/src/utils/closedAccount'
 import { DANGER_BUTTON, ERROR, LABEL, PRIMARY_BUTTON, READONLY_FIELD, SECONDARY_BUTTON, fieldClass } from '../../../agentrq/frontend/src/utils/formStyles'
 import { deleteOrganization, fetchAccounts, fetchInvitations, fetchOrganization, renameOrganization } from '../api'
-import { useAddOnSentences } from '../said'
+import { useAddOnPart, useAddOnSentences } from '../said'
 import { switchAccount } from '../switch'
 import { named, sentence } from '../words'
 import PeopleSection from './PeopleSection.vue'
@@ -84,6 +84,7 @@ const unread = ref(false)
 const user = ref(null)
 const loading = ref(true)
 const kept = useAddOnSentences('keptAtDeletion', user)
+const deletionDialog = useAddOnPart('deletionDialog', user, DeleteModal)
 
 const plan = computed(() => {
   const { plan: name, licenseType } = organization.value
