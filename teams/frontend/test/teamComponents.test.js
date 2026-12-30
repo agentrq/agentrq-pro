@@ -26,6 +26,7 @@ vi.mock('../api', async (importOriginal) => ({
   getTeam: vi.fn(),
   renameTeam: vi.fn(),
   fetchTeamWorkspaces: vi.fn(),
+  fetchTeamTasks: vi.fn(async () => ({ tasks: [] })),
   listWorkspaceShares: vi.fn(),
   shareWorkspace: vi.fn(),
   unshareWorkspace: vi.fn(),
@@ -34,9 +35,11 @@ vi.mock('../api', async (importOriginal) => ({
   listTeamWorkspaceSkills: vi.fn(),
 }));
 
-// No stream in a test: the team skills page only listens to it.
+// No stream in a test: what listens to it is told by busEvent.
+const listeners = vi.hoisted(() => new Set());
+const busEvent = (ev) => listeners.forEach((fn) => fn(ev));
 vi.mock('../../../agentrq/frontend/src/useEventBus', () => ({
-  useEventBus: () => ({ connect: () => {}, disconnect: () => {}, onEvent: () => () => {} }),
+  useEventBus: () => ({ connect: () => {}, disconnect: () => {}, onEvent: (fn) => { listeners.add(fn); return () => listeners.delete(fn); } }),
 }));
 
 // The panels' own drawing is tested with them; here, only what they emit.
@@ -105,7 +108,7 @@ async function mount(component, { path = '/', props = {} } = {}) {
   document.body.appendChild(el);
   router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: '/:rest(.*)*', component: { render: () => null } }],
+    routes: ['/teams/:teamId/tasks/:filter/:workspaceId/:taskId', '/:rest(.*)*'].map((path) => ({ path, component: { render: () => null } })),
   });
   await router.push(path);
   await router.isReady();
@@ -511,19 +514,17 @@ describe('the team sidebar', () => {
     // No Kanban: the board is a button on the team's tasks page.
     // Pano, then Tasks: the Me sidebar's order.
     expect(text($('[data-test=team-sidebar]'))).toMatch(/^Team Pano Tasks Workspaces /);
-    const links = [...$$('[data-test=team-sidebar] > a'), ...$$('[data-test=team-workspace]')].map((a) => [text(a), a.getAttribute('href')]);
+    const links = [...$$('[data-test=team-sidebar] > a'), ...$$('[data-test=team-workspace] > a:first-child')].map((a) => [text(a), a.getAttribute('href')]);
     expect(links).toEqual([
       ['Pano', '/teams/tm1/pano'],
       ['Tasks', '/teams/tm1/tasks/active'],
-      ['Backend C D +1', '/teams/tm1/tasks/active?workspace=Backend'],
-      ['docs B F', '/teams/tm1/tasks/active?workspace=docs'],
+      ['Backend 0 of 4 working C D +1', '/teams/tm1/tasks/active?workspace=Backend'],
+      ['docs 0 of 2 working B F', '/teams/tm1/tasks/active?workspace=docs'],
     ]);
     expect($$('[data-test=team-workspace]')[0].querySelectorAll('[data-test=owner-avatar]').length).toBe(3);
     // A team workspace's settings, from its row; one not yet known by id has none.
     const cogs = $$('[data-test=team-workspace-settings]');
     expect(cogs.map((a) => [a.getAttribute('aria-label'), a.getAttribute('href')])).toEqual([['Backend settings', '/teams/tm1/team-workspaces/t1/settings?tab=general']]);
-    expect($$('[data-test=team-workspace]')[0].className).toContain('pr-7');
-    expect($$('[data-test=team-workspace]')[1].className).toContain('pr-2');
     // The Pano icon tilts as it does in the Me sidebar; the others stay upright.
     const tilt = $$('[data-test=team-sidebar] > a path').slice(0, 2).map((p) => p.getAttribute('transform'));
     expect(tilt).toEqual(['rotate(-5 12 12)', null]);
@@ -540,12 +541,12 @@ describe('the team sidebar', () => {
     expect(hideTooltip).toHaveBeenCalledTimes(2);
 
     for (const [path, label] of [
-      ['/teams/tm1/tasks/active?workspace=docs', 'docs B F'],
+      ['/teams/tm1/tasks/active?workspace=docs', 'docs 0 of 2 working B F'],
       // The board is the tasks page's other view.
       ['/teams/tm1/kanban', 'Tasks'],
-      ['/teams/tm1/kanban?workspace=docs', 'docs B F'],
+      ['/teams/tm1/kanban?workspace=docs', 'docs 0 of 2 working B F'],
       ['/teams/tm1/pano/d1', 'Pano'],
-      ['/teams/tm1/team-workspaces/t1/settings', 'Backend C D +1'],
+      ['/teams/tm1/team-workspaces/t1/settings', 'Backend 0 of 4 working C D +1'],
       ['/teams/tm1/team-workspaces/t2/settings', null],
     ]) {
       await router.push(path);
@@ -559,7 +560,7 @@ describe('the team sidebar', () => {
     teamApi.fetchTeamWorkspaces.mockResolvedValue({ workspaces: [{ id: 'w2', name: 'docs', owner: bob }] });
     useTaskView().rememberBoard(true);
     await mount(TeamSidebar, { path: '/teams/tm1/pano' });
-    const hrefs = () => [...$$('[data-test=team-sidebar] > a'), ...$$('[data-test=team-workspace]')].map((a) => a.getAttribute('href'));
+    const hrefs = () => [...$$('[data-test=team-sidebar] > a'), ...$$('[data-test=team-workspace] > a:first-child')].map((a) => a.getAttribute('href'));
     expect(hrefs()).toEqual(['/teams/tm1/pano', '/teams/tm1/kanban', '/teams/tm1/kanban?workspace=docs']);
     app.unmount();
     const width = window.innerWidth;
@@ -570,6 +571,74 @@ describe('the team sidebar', () => {
     } finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
     }
+  });
+
+  it('names what each member is on under the team workspace, live, and folds them away', async () => {
+    const cy = { userId: 'u3', name: 'Cy' };
+    teamApi.fetchTeamWorkspaces.mockResolvedValue({ workspaces: [
+      { id: 'w1', name: 'api', sharedName: 'Backend', owner: alice, teamWorkspaceId: 't1' }, { id: 'w2', name: 'api-fork001', sharedName: 'Backend', owner: alice },
+      { id: 'w3', name: 'backend', owner: cy }, { id: 'w4', name: 'docs', owner: bob },
+    ] });
+    const task = (id, workspaceId, status, owner) => ({ id, workspaceId, status, owner, title: `Task ${id}` });
+    const page = [task('1', 'w1', 'blocked', alice), task('2', 'w1', 'ongoing', alice), task('3', 'w3', 'blocked', cy)];
+    const others = Array.from({ length: 47 }, (_, i) => task(`x${i}`, 'gone', 'ongoing', bob));
+    teamApi.fetchTeamTasks.mockResolvedValueOnce({ tasks: [...page, ...others] }).mockResolvedValueOnce({ tasks: [task('4', 'w2', 'ongoing', alice)] });
+    await mount(TeamSidebar, { path: '/teams/tm1/tasks/active/w3/3?workspace=Backend' });
+    await flush();
+    expect(teamApi.fetchTeamTasks.mock.calls.map(([id, q]) => [id, q])).toEqual([0, 50].map((offset) => ['tm1', { status: 'ongoing,blocked', limit: 50, offset }]));
+    const rows = () => [...$$('[data-test=team-member-task]')].map((r) => [r.querySelector('[data-test=owner-avatar]').title, text(r.querySelector('.truncate')), r.querySelector('[data-test=sidebar-mark]').dataset.tone]);
+    expect(rows()).toEqual([[alice.name, 'Task 2', 'ongoing'], [alice.name, 'Task 4', 'ongoing'], ['Cy', 'Task 3', 'blocked']]);
+    expect([...$$('[data-test=sidebar-working]')].map(text)).toEqual(['2 of 3 working']);
+    expect([...$$('[data-test=team-sidebar] a')].filter((a) => a.classList.contains('bg-gray-200'))).toEqual([]);
+    expect($$('[data-test=team-member-task] a')[2].getAttribute('href')).toBe('/teams/tm1/tasks/active/w3/3?workspace=Backend');
+    expect($$('[data-test=team-member-task] a')[2].parentElement.classList.contains('bg-gray-200')).toBe(true);
+
+    // Another team's event reads nothing; this one's reads the tasks again.
+    teamApi.fetchTeamTasks.mockClear();
+    teamApi.fetchTeamTasks.mockResolvedValue({ tasks: [task('3', 'w3', 'ongoing', cy)] });
+    for (const teamId of ['tm2', 'tm1']) busEvent({ type: 'team.task.updated', teamId });
+    await flush();
+    expect(teamApi.fetchTeamTasks).toHaveBeenCalledTimes(1);
+    expect(rows()).toEqual([['Cy', 'Task 3', 'ongoing']]);
+
+    await click($('[aria-label="Hide tasks"]'));
+    expect(rows()).toEqual([]);
+    await click($('[aria-label="Show tasks"]'));
+    expect(rows()).toHaveLength(1);
+  });
+
+  it('names a member without a name by their email, and reads no more tasks once out of the team', async () => {
+    teamApi.fetchTeamWorkspaces.mockResolvedValue({ workspaces: [{ id: 'w1', name: 'api', owner: alice }] });
+    const theirs = (owner) => ({ id: '1', workspaceId: 'w1', status: 'ongoing', title: 'Ship it', owner });
+    let answer;
+    teamApi.fetchTeamTasks.mockClear();
+    teamApi.fetchTeamTasks.mockResolvedValueOnce({ tasks: [theirs({ userId: 'u9', email: 'user@example.com' })] })
+      .mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    await mount(TeamSidebar, { path: '/teams/tm1/tasks/active' });
+    await flush();
+    const names = () => $('[data-test=team-member-task] a > span').title;
+    expect(names()).toBe('user@example.com');
+
+    // Two events, the second while the first is being read, then back to Me.
+    for (let i = 0; i < 2; i += 1) busEvent({ type: 'team.task.updated', teamId: 'tm1' });
+    await flush();
+    await router.push('/tasks/active');
+    answer({ tasks: [] });
+    await flush();
+    expect(teamApi.fetchTeamTasks).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps no task read for somebody signed out meanwhile', async () => {
+    await mount(TeamSidebar, { path: '/teams/tm1/pano' });
+    await flush();
+    const store = useTeamStore();
+    let answer;
+    teamApi.fetchTeamTasks.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    const reading = store.loadCurrentTasks('tm1');
+    store.forget();
+    answer({ tasks: [{ id: '1', workspaceId: 'w1', status: 'ongoing', title: 'Ship it' }] });
+    await reading;
+    expect(store.currentTasksOf('tm1')).toEqual([]);
   });
 
   it('says when nothing is shared, and folds to icons', async () => {

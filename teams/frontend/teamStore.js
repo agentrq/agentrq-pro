@@ -46,6 +46,9 @@ export const useTeamStore = defineStore('team', () => {
   // Per team, so switching back and forth draws at once.
   const workspacesByTeam = ref({});
 
+  // Per team, the tasks under way in its workspaces, newest activity first.
+  const currentByTeam = ref({});
+
   const pendingCount = computed(() => invitations.value.length);
 
   const getTeam = (teamId) => teams.value.find((t) => String(t.id) === String(teamId)) || null;
@@ -85,6 +88,20 @@ export const useTeamStore = defineStore('team', () => {
     return workspacesByTeam.value[teamId];
   }
 
+  const CURRENT_PAGE = 50;
+  /** Every ongoing and blocked task of the team: what its sidebar says each member is on. */
+  async function loadCurrentTasks(teamId) {
+    const asked = person;
+    const tasks = [];
+    for (let page = null; !page || page.length === CURRENT_PAGE;) {
+      page = listOf(await api.fetchTeamTasks(teamId, { status: 'ongoing,blocked', limit: CURRENT_PAGE, offset: tasks.length }), 'tasks');
+      tasks.push(...page);
+    }
+    if (asked === person) currentByTeam.value = { ...currentByTeam.value, [teamId]: tasks };
+  }
+
+  const currentTasksOf = (teamId) => currentByTeam.value[teamId] || [];
+
   const workspacesOf = (teamId) => workspacesByTeam.value[teamId] || [];
 
   /** A team created, renamed or joined: in the list, replacing its old copy. */
@@ -114,6 +131,8 @@ export const useTeamStore = defineStore('team', () => {
     teams.value = teams.value.filter((t) => String(t.id) !== String(teamId));
     const { [teamId]: _gone, ...rest } = workspacesByTeam.value;
     workspacesByTeam.value = rest;
+    const { [teamId]: _tasks, ...others } = currentByTeam.value;
+    currentByTeam.value = others;
     if (rememberedTeam() === String(teamId)) rememberTeam('');
   }
 
@@ -129,6 +148,7 @@ export const useTeamStore = defineStore('team', () => {
     invitations.value = [];
     loaded.value = false;
     workspacesByTeam.value = {};
+    currentByTeam.value = {};
   }
 
   return {
@@ -140,6 +160,8 @@ export const useTeamStore = defineStore('team', () => {
     getTeam,
     load,
     loadWorkspaces,
+    loadCurrentTasks,
+    currentTasksOf,
     workspacesOf,
     upsert,
     refresh,
