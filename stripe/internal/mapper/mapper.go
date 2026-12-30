@@ -70,7 +70,7 @@ func SubscriptionToEntity(m model.Subscription) entity.Subscription {
 		PlanID: m.PlanID, PlanSince: timeToEntity(m.PlanSince), PriceID: m.PriceID, AgentPriceID: m.AgentPriceID, UnknownPrice: m.UnknownPrice,
 		BeganAt: timeToEntity(m.BeganAt), EndedAt: timeToEntity(m.EndedAt), PaidUntil: timeToEntity(m.PaidUntil), RenewedAt: timeToEntity(m.RenewedAt), EndsAt: timeToEntity(m.EndsAt),
 		Next:       entity.Next{From: timeToEntity(m.NextFrom), PlanID: m.NextPlanID, PriceID: m.NextPriceID, Seats: m.NextSeats, ExtraAgents: m.NextExtraAgents},
-		FreeEndsAt: timeToEntity(m.FreeEndsAt), FreeTold: toldToEntity[m.FreeTold], FreeToldAt: timeToEntity(m.FreeToldAt), PayableUntil: timeToEntity(m.PayableUntil), CheckoutPlanID: m.CheckoutPlanID, CheckoutSeats: m.CheckoutSeats, CheckoutUserID: m.CheckoutUserID,
+		FreeEndsAt: timeToEntity(m.FreeEndsAt), FreeTold: toldToEntity[m.FreeTold], FreeToldAt: timeToEntity(m.FreeToldAt), FreeDeletesAt: timeToEntity(m.FreeDeletesAt), FreeDeletesTold: timeToEntity(m.FreeDeletesTold), FreeKept: m.FreeKept, PayableUntil: timeToEntity(m.PayableUntil), CheckoutPlanID: m.CheckoutPlanID, CheckoutSeats: m.CheckoutSeats, CheckoutUserID: m.CheckoutUserID,
 		Canceled:     entity.Canceled{EndedAt: timeToEntity(m.CanceledEndedAt), Told: canceledToEntity[m.CanceledTold], DeletesAt: timeToEntity(m.CanceledDeletesAt), WouldDeleteAt: timeToEntity(m.CanceledWouldDeleteAt), ConfirmedAt: timeToEntity(m.CanceledConfirmedAt), WouldWarn: m.CanceledWouldWarn, DueAt: timeToEntity(m.CanceledDueAt), DeletingAt: timeToEntity(m.CanceledDeletingAt), DeletedAt: timeToEntity(m.CanceledDeletedAt), EmptiedAt: timeToEntity(m.CanceledEmptiedAt)},
 		PendingUntil: timeToEntity(m.PendingUntil), ChangingUntil: unixToEntity(m.ChangingUntil), SyncedAt: timeToEntity(m.SyncedAt), Readings: m.Readings, Reopened: m.Reopened,
 	}
@@ -161,7 +161,7 @@ func BoughtToEntity(subs []service.Subscription) []entity.Bought {
 	for i, s := range subs {
 		out[i] = entity.Bought{
 			ID: s.ID, Status: bought[s.Status], Items: paidToEntity(s.Items), Trial: s.Trial,
-			BeganAt: s.BeganAt, EndedAt: s.EndedAt, PaidFrom: s.PaidFrom, PaidUntil: s.PaidUntil, EndsAt: s.EndsAt, TrialEnded: s.TrialEnded, Managed: s.Managed, Discounted: s.Discounted, Currency: s.Currency, OnItsWay: s.OnItsWay, Over: s.Over,
+			BeganAt: s.BeganAt, EndedAt: s.EndedAt, PaidFrom: s.PaidFrom, PaidUntil: s.PaidUntil, EndsAt: s.EndsAt, TrialEnded: s.TrialEnded, Managed: s.Managed, Discounted: s.Discounted, Currency: s.Currency, OnItsWay: s.OnItsWay, Over: s.Over, Owes: s.Owes,
 			ScheduleID: s.ScheduleID, ScheduleMade: s.ScheduleMade, Ours: s.Ours, Next: paidToEntity(s.Next), NextFrom: s.NextFrom,
 			PendingUntil: s.PendingUntil, InvoiceID: s.InvoiceID,
 		}

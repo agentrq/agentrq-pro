@@ -196,13 +196,29 @@ type (
 		// ListFreeEndings are the dates that the Free plan of organizations
 		// ends at, the first one first, with null for those that keep it.
 		ListFreeEndings(ctx context.Context) ([]model.FreeEnding, error)
-		// ListFreeOf are the organizations on the Free plan that a person is an
-		// admin of.
+		// ListFreeDeletions are those whose Free plan has ended, by the date for
+		// their data.
+		ListFreeDeletions(ctx context.Context) ([]model.FreeDeletion, error)
+		// ListFreeOf are the organizations on the Free plan, and those that could
+		// get it, that a person is an admin of. ListFree are those that have it or
+		// had it, those whose data is deleted first, from offset on and up to most,
+		// and how many there are in all.
 		ListFreeOf(ctx context.Context, userID int64) ([]model.FreeOrganization, error)
-		// SaveFreeEnd has the Free plan of those that which names end at
-		// endsAt, null for never, and is for how many that is new. It is seen to
-		// at now.
-		SaveFreeEnd(ctx context.Context, which model.FreeWhich, endsAt *time.Time, now time.Time) (int64, error)
+		ListFree(ctx context.Context, offset, most int) ([]model.FreeOrganization, int64, error)
+		// SaveFreeEnd has the Free plan of those that which names, without those
+		// that are exempt, get dates, and is for how many that is new. It is seen
+		// to at now.
+		SaveFreeEnd(ctx context.Context, which model.FreeWhich, dates model.FreeDates, now time.Time) (int64, error)
+		// SaveFreeDeletion has the data of those whose Free plan has ended, and
+		// whose date for it is was, null for none, be deleted at deletesAt, null
+		// for never, and is for how many. They are seen to at now.
+		SaveFreeDeletion(ctx context.Context, was, deletesAt *time.Time, now time.Time) (int64, error)
+		// SaveFreeKept exempts an organization on the Free plan, or any no more,
+		// and is whether it changed. SaveFreeGiven gives one without a plan what
+		// free says, and is whether it did: not one of whose data a part is
+		// deleted.
+		SaveFreeKept(ctx context.Context, organizationID int64, kept bool, now time.Time) (bool, error)
+		SaveFreeGiven(ctx context.Context, organizationID int64, free model.Subscription, now time.Time) (bool, error)
 		// ListFreeDue are the rows whose Free plan is to be seen to at now, up
 		// to most, those that wait longest first. ClaimFree moves that of s to
 		// until, if nobody moved it since s was read, and is whether it did.
@@ -211,7 +227,8 @@ type (
 		SaveFreeUntoldDue(ctx context.Context, now, after time.Time) error
 		// SaveFreeTold writes what was told of a claimed one, also if a reading
 		// was saved meanwhile, unless the claim was overtaken. SaveFreeEnded
-		// writes its end, unless either was, and is whether it did.
+		// writes its end, with what is to become of the data after it, unless
+		// either was, and is whether it did.
 		ListFreeDue(ctx context.Context, now time.Time, most int) ([]model.Subscription, error)
 		ClaimFree(ctx context.Context, s model.Subscription, until time.Time) (bool, error)
 		SaveFreeTold(ctx context.Context, s model.Subscription, claimed time.Time) error
@@ -235,10 +252,11 @@ type (
 		SaveCanceled(ctx context.Context, is, claim model.Subscription) error
 		// HoldDeletions waits, in a transaction, for the other servers that
 		// count the deletions, on the row of a plan that is always there.
-		// CountDeletions is how many were done since, and how many others than
+		// CountDeletions is how many were done since where a subscription ended,
+		// and since sinceFree where the Free plan did, and how many others than
 		// the organization's a claim says are under way at now.
 		HoldDeletions(ctx context.Context, plan int16) error
-		CountDeletions(ctx context.Context, organizationID int64, since, now time.Time) (model.Deletions, error)
+		CountDeletions(ctx context.Context, organizationID int64, since, sinceFree, now time.Time) (model.Deletions, error)
 		// SaveEmptying writes, where SaveDeleted would at the time at, that an
 		// account of several is being emptied.
 		SaveEmptying(ctx context.Context, claim model.Subscription, readings int64, at time.Time) (bool, error)
@@ -249,8 +267,8 @@ type (
 		// page of Stripe's can be paid, or was not read since. Whatever was read
 		// before is overtaken.
 		SaveDeleted(ctx context.Context, is, claim model.Subscription, readings int64) (bool, error)
-		// SaveCanceledUndated takes the date from all who were told one, who are
-		// seen to at due. SaveCanceledAnew takes every date, also those on which
+		// SaveCanceledUndated takes the date from all who were told one as their
+		// subscription ended, who are seen to at due. SaveCanceledAnew takes every date, also those on which
 		// the data only would have been deleted. SaveCanceledMissed has those be
 		// warned again whose date came and that no server has seen since, with
 		// waiting also those that wait for their turn, and SaveDeletedAgain has those whose data was

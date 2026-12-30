@@ -28,8 +28,9 @@ const (
 	// StatusEnded is a subscription that Stripe said has ended: the
 	// organization is canceled.
 	StatusEnded
-	// StatusFreeEnded is an organization whose Free plan an admin ended. It
-	// is no subscription that ended: its data is never deleted for it.
+	// StatusFreeEnded is an organization whose Free plan an admin ended. It is
+	// no subscription that ended: its data is deleted only on a date that an
+	// admin set for it.
 	StatusFreeEnded
 )
 
@@ -87,7 +88,15 @@ type Subscription struct {
 	// when the first went; zero for none.
 	FreeTold   Told
 	FreeToldAt time.Time
-	// Canceled is what becomes of its data once the subscription ended.
+	// FreeDeletesAt is when an admin has the data be deleted after the end of
+	// the Free plan, zero for never, and FreeDeletesTold the date that the
+	// organization's admins were told while they had the plan.
+	FreeDeletesAt, FreeDeletesTold time.Time
+	// FreeKept is one that an admin exempted from the end of the Free plan. Its
+	// data is never deleted.
+	FreeKept bool
+	// Canceled is what becomes of its data once the subscription, or the Free
+	// plan, ended.
 	Canceled Canceled
 	// PayableUntil is until when the last checkout made can be paid: Stripe is
 	// asked again right after. Zero for none.
@@ -162,6 +171,8 @@ type Bought struct {
 	// Over is whether it can never run again, and OthersOpen whether another
 	// one of the same customer still can, at whatever price.
 	Over, OthersOpen bool
+	// Owes is whether an invoice of any of them is still open.
+	Owes bool
 	// ScheduleID is Stripe's of its changes to come, made at ScheduleMade, and
 	// Next what is paid from NextFrom on; NextFrom is zero for no change. Ours
 	// is whether nothing that was set up in Stripe by hand is lost with the
@@ -271,6 +282,9 @@ const (
 	// ErrDeleting is an order while the data of an organization with several
 	// accounts is being deleted, one after the other.
 	ErrDeleting err = "The data of this organization is being deleted. Try again later. Nothing was charged."
+	// ErrEmptying is an organization that cannot get Free any more, as a part of
+	// its data is deleted already.
+	ErrEmptying err = "The data of this organization is being deleted right now. Try again in an hour."
 	// ErrNotAgreed is an order without the consent that it needs.
 	ErrNotAgreed err = "Agree to the terms and to the renewal first. If you see no boxes for them, load this page again. Nothing was charged."
 	// ErrElsewhere is one that may have paid in another Stripe account.

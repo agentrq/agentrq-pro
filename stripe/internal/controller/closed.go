@@ -142,7 +142,13 @@ func delayFree(ctx context.Context, r repository.Repository, now time.Time) erro
 		if e.EndsAt == nil || !e.EndsAt.Before(least) {
 			continue
 		}
-		if _, err := r.SaveFreeEnd(ctx, model.FreeWhich{EndsAt: e.EndsAt}, &least, now); err != nil {
+		// The data goes no earlier than the plan, and never less than two weeks
+		// after the email that says so.
+		to := model.FreeDates{EndsAt: &least, DeletesAt: e.DeletesAt}
+		if to.DeletesAt != nil && to.DeletesAt.Before(least) {
+			to.DeletesAt = &least
+		}
+		if _, err := r.SaveFreeEnd(ctx, model.FreeWhich{FreeDates: model.FreeDates{EndsAt: e.EndsAt, DeletesAt: e.DeletesAt}}, to, now); err != nil {
 			return err
 		}
 	}

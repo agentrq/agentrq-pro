@@ -289,7 +289,7 @@ func TestDeletions(t *testing.T) {
 			at   time.Time
 			want model.Deletions
 		}{{2, now, model.Deletions{Done: 1, Running: 1}}, {3, now, model.Deletions{Done: 1}}, {2, claimed, model.Deletions{Done: 1}}} {
-			if n, err := r.CountDeletions(ctx, tc.of, now.Add(-24*time.Hour), tc.at); err != nil || n != tc.want {
+			if n, err := r.CountDeletions(ctx, tc.of, now.Add(-24*time.Hour), now, tc.at); err != nil || n != tc.want {
 				t.Errorf("of %d at %v: %+v, %v", tc.of, tc.at, n, err)
 			}
 		}
@@ -303,7 +303,7 @@ func TestDeletions(t *testing.T) {
 				if err := r.HoldDeletions(ctx, 1); err != nil {
 					return err
 				}
-				n, err := r.CountDeletions(ctx, id, now, now)
+				n, err := r.CountDeletions(ctx, id, now, now, now)
 				counted()
 				if err != nil || n.Running > 0 {
 					return err

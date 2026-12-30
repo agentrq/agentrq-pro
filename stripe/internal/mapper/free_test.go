@@ -24,8 +24,17 @@ func TestFreeColumns(t *testing.T) {
 	if got := FreeToModel(s, time.Time{}, now); got.FreeNoticeAt != 0 {
 		t.Errorf("seen to again at %d", got.FreeNoticeAt)
 	}
-	if got := EndFreeToModel(entity.EndFree{OrganizationID: 1, Was: ends}); got.OrganizationID != 1 || !got.EndsAt.Equal(ends) {
-		t.Errorf("names %+v", got)
+	which, dates := EndFreeToModel(entity.EndFree{OrganizationID: 1, Was: ends, WasDeletes: now, EndsAt: now, DeletesAt: ends})
+	if want := (model.FreeWhich{OrganizationID: 1, FreeDates: model.FreeDates{EndsAt: &ends, DeletesAt: &now}}); !reflect.DeepEqual(which, want) || !reflect.DeepEqual(dates, model.FreeDates{EndsAt: &now, DeletesAt: &ends}) {
+		t.Errorf("names %+v, and sets %+v", which, dates)
+	}
+	// The end keeps what is to become of the data.
+	s.Status, s.EndedAt, s.FreeEndsAt, s.FreeDeletesAt, s.FreeDeletesTold = entity.StatusFreeEnded, now, time.Time{}, ends, ends
+	s.Canceled = entity.Canceled{EndedAt: now, Told: entity.CanceledToldDate, DeletesAt: ends}
+	want = model.Subscription{OrganizationID: 1, UpdatedAt: now, Status: model.StatusFreeEnded, EndedAt: &now, FreeDeletesAt: &ends, Readings: 4,
+		CanceledEndedAt: &now, CanceledTold: model.CanceledToldDate, CanceledDeletesAt: &ends, CanceledNoticeAt: 20}
+	if got := FreeEndedToModel(s, ends, now); !reflect.DeepEqual(got, want) {
+		t.Errorf("ended, stored as %+v", got)
 	}
 	if at := TimeToModel(time.Time{}); at != nil {
 		t.Errorf("no time is %v", at)
@@ -44,9 +53,10 @@ func TestFreeColumns(t *testing.T) {
 func TestEndFreeRequest(t *testing.T) {
 	at := time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)
 	for body, want := range map[string]entity.EndFree{
-		`{"endsAt":"2027-01-02T03:04:05Z"}`:                       {EndsAt: at},
-		`{"endsAt":null,"was":"2027-01-02T03:04:05Z"}`:            {Was: at},
-		`{"endsAt":null,"organizationId":"` + IDToView(77) + `"}`: {OrganizationID: 77},
+		`{"endsAt":"2027-01-02T03:04:05Z"}`:                                                                        {EndsAt: at},
+		`{"endsAt":null,"was":"2027-01-02T03:04:05Z"}`:                                                             {Was: at},
+		`{"endsAt":null,"organizationId":"` + IDToView(77) + `"}`:                                                  {OrganizationID: 77},
+		`{"endsAt":"2027-01-02T03:04:05Z","deletesAt":"2027-01-02T03:04:05Z","wasDeletes":"2027-01-02T03:04:05Z"}`: {EndsAt: at, DeletesAt: at, WasDeletes: at},
 	} {
 		if got, ok := EndFreeRequestToEntity([]byte(body)); !ok || got != want {
 			t.Errorf("%s: %+v, %v", body, got, ok)
@@ -68,17 +78,51 @@ func TestEndFreeRequest(t *testing.T) {
 	}
 }
 
+func TestFreeRequests(t *testing.T) {
+	at := time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)
+	if got, ok := DeleteFreeRequestToEntity([]byte(`{"deletesAt":"2027-01-02T03:04:05Z","was":null}`)); !ok || got != (entity.DeleteFree{DeletesAt: at}) {
+		t.Errorf("deletes %+v, %v", got, ok)
+	}
+	if _, ok := DeleteFreeRequestToEntity([]byte("{")); ok {
+		t.Error("no JSON deletes")
+	}
+	id := `"organizationId":"` + IDToView(77) + `"`
+	if got, ok := KeepFreeRequestToEntity([]byte(`{` + id + `,"keep":true}`)); !ok || got != (entity.KeepFree{OrganizationID: 77, Keep: true}) {
+		t.Errorf("keeps %+v, %v", got, ok)
+	}
+	for _, body := range []string{"{", "{" + id + "}", `{"keep":true}`, `{"organizationId":"7","keep":true}`} {
+		if got, ok := KeepFreeRequestToEntity([]byte(body)); ok {
+			t.Errorf("%s: %+v", body, got)
+		}
+	}
+	for v, want := range map[string]int{"": 0, "100": 100, "-1": -1, "x": -1} {
+		if got, ok := OffsetToEntity(v); ok != (want >= 0) || ok && got != want {
+			t.Errorf("%q leaves out %d, %v", v, got, ok)
+		}
+	}
+}
+
 func TestFreePlan(t *testing.T) {
 	at := time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)
-	all, endings := FreeEndingsToEntity([]model.FreeEnding{{Organizations: 3, Untold: 3}, {EndsAt: &at, Organizations: 2, Untold: 1}})
-	if want := []entity.FreeEnding{{EndsAt: at, Organizations: 2, Untold: 1}}; all != 5 || !reflect.DeepEqual(endings, want) {
-		t.Errorf("%d of them, %+v", all, endings)
+	later := at.Add(24 * time.Hour)
+	all, kept, endings := FreeEndingsToEntity([]model.FreeEnding{{Organizations: 3, Untold: 3}, {Kept: true, Organizations: 4}, {EndsAt: &at, DeletesAt: &later, Organizations: 2, Untold: 1}})
+	if want := []entity.FreeEnding{{EndsAt: at, DeletesAt: later, Organizations: 2, Untold: 1}}; all != 5 || kept != 4 || !reflect.DeepEqual(endings, want) {
+		t.Errorf("%d of them and %d exempt, %+v", all, kept, endings)
 	}
-	found := FreeOrganizationsToEntity([]model.FreeOrganization{{ID: 7, Name: "Acme", FreeEndsAt: &at}, {ID: 8, Name: "Borealis"}})
+	deleted, ended := FreeDeletionsToEntity([]model.FreeDeletion{{Deleted: true, Organizations: 6}, {SetAt: &later, Organizations: 2}, {SetAt: &at, ToldAt: &later, Organizations: 1}, {Organizations: 1}})
+	if want := []entity.FreeEnding{{Organizations: 1}, {DeletesAt: later, Organizations: 3, Untold: 2}}; deleted != 6 || !reflect.DeepEqual(ended, want) {
+		t.Errorf("%d are deleted, %+v", deleted, ended)
+	}
+	found := FreeOrganizationsToEntity([]model.FreeOrganization{{ID: 7, Name: "Acme", Status: model.StatusFree, FreeEndsAt: &at, FreeDeletesAt: &later}, {ID: 8, Name: "Borealis", Status: model.StatusFreeEnded, FreeKept: true, FreeDeletesAt: &later, CanceledTold: model.CanceledDeleted, CanceledDeletedAt: &at}})
+	if got := FreeOrganizationsToEntity([]model.FreeOrganization{{Status: model.StatusFreeEnded, FreeEndsAt: &at, FreeDeletesAt: &at, CanceledDeletesAt: &later}, {Status: model.StatusEnded, FreeDeletesAt: &at}}); got[0].DeletesAt != later || !got[0].EndsAt.IsZero() || !got[1].DeletesAt.IsZero() {
+		t.Errorf("after the end: %+v", got)
+	}
+	listed := entity.FreeOrganizations{Organizations: []entity.FreeOrganization{{ID: 7, Name: "Acme", Admins: []string{"ada@example.com"}, Status: entity.StatusEnded}}, Count: 101}
 	for want, got := range map[string]any{
-		`{"organizations":5,"endings":[{"endsAt":"2027-01-02T03:04:05Z","organizations":2,"untold":1}],"mail":true,"changed":2}`: EndedFreeToView(entity.FreePlan{Organizations: all, Endings: endings, Mail: true}, 2),
-		`{"organizations":0,"endings":[],"mail":false}`: FreePlanToView(entity.FreePlan{}),
-		`{"organizations":[{"id":"` + IDToView(7) + `","name":"Acme","endsAt":"2027-01-02T03:04:05Z"},{"id":"` + IDToView(8) + `","name":"Borealis"}]}`: FreeOrganizationsToView(found),
+		`{"organizations":5,"kept":4,"endings":[{"endsAt":"2027-01-02T03:04:05Z","deletesAt":"2027-01-03T03:04:05Z","organizations":2,"untold":1}],"ended":[{"organizations":1,"untold":0},{"deletesAt":"2027-01-03T03:04:05Z","organizations":3,"untold":2}],"deleted":6,"mail":true,"selling":true,"changed":2}`: EndedFreeToView(entity.FreePlan{Organizations: all, Kept: kept, Endings: endings, Ended: ended, Deleted: deleted, Mail: true, Selling: true}, 2),
+		`{"organizations":0,"kept":0,"endings":[],"ended":[],"deleted":0,"mail":false,"selling":false}`: FreePlanToView(entity.FreePlan{}),
+		`{"organizations":[{"id":"` + IDToView(7) + `","name":"Acme","admins":[],"status":"free","kept":false,"endsAt":"2027-01-02T03:04:05Z","deletesAt":"2027-01-03T03:04:05Z"},{"id":"` + IDToView(8) + `","name":"Borealis","admins":[],"status":"freeEnded","kept":true,"deletedAt":"2027-01-02T03:04:05Z"}]}`: FreeOrganizationsToView(found),
+		`{"organizations":[{"id":"` + IDToView(7) + `","name":"Acme","admins":["ada@example.com"],"status":"ended","kept":false}],"count":101}`:                                                                                                                                                                     FreeListToView(listed),
 	} {
 		if b, err := json.Marshal(got); err != nil || string(b) != want {
 			t.Errorf("%s, %v, want %s", b, err, want)

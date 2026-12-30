@@ -9,6 +9,29 @@ import (
 	"time"
 )
 
+// On Free the date counts that its admins were told, and once that is over it is
+// as after a subscription.
+func TestDeletesAfterFree(t *testing.T) {
+	ends, date := time.Unix(1000, 0), time.Unix(2000, 0)
+	on := Subscription{Status: StatusFree, FreeEndsAt: ends, FreeDeletesAt: date, FreeDeletesTold: date}
+	if got := on.DeletesAt(); !got.Equal(date) || on.IsOver() {
+		t.Errorf("on Free, deleted at %v", got)
+	}
+	untold, stays := on, on
+	untold.FreeDeletesTold, stays.FreeEndsAt = ends, time.Time{}
+	if a, b := untold.DeletesAt(), stays.DeletesAt(); !a.IsZero() || !b.IsZero() {
+		t.Errorf("deleted at %v that nobody was told, and at %v though Free goes on", a, b)
+	}
+	over := Subscription{Status: StatusFreeEnded, EndedAt: ends, FreeDeletesAt: ends, Canceled: Canceled{EndedAt: ends, DeletesAt: date, DeletedAt: date}}
+	if got := over.DeletesAt(); !got.Equal(date) || !over.DataDeletedAt().Equal(date) || !over.IsFreeOver() || over.IsCanceled() || !over.IsOver() {
+		t.Errorf("after Free, deleted at %v", got)
+	}
+	over.Reopened = true
+	if over.IsOver() || !over.DeletesAt().IsZero() {
+		t.Error("deleted with an admin to decide")
+	}
+}
+
 func TestDeletesAt(t *testing.T) {
 	ended, date := time.Unix(1000, 0), time.Unix(2000, 0)
 	is := Subscription{Status: StatusEnded, EndedAt: ended, Canceled: Canceled{EndedAt: ended, Told: CanceledToldDate, DeletesAt: date}}
@@ -18,7 +41,7 @@ func TestDeletesAt(t *testing.T) {
 	for name, change := range map[string]func(*Subscription){
 		"subscribed again":               func(s *Subscription) { s.Status = StatusTrial },
 		"being retried":                  func(s *Subscription) { s.Status = StatusPastDue },
-		"of a Free plan":                 func(s *Subscription) { s.Status = StatusFreeEnded },
+		"on a Free plan":                 func(s *Subscription) { s.Status = StatusFree },
 		"beside another that runs":       func(s *Subscription) { s.UnknownPrice = true },
 		"at no time":                     func(s *Subscription) { s.EndedAt = time.Time{} },
 		"told of an earlier end":         func(s *Subscription) { s.EndedAt = ended.Add(time.Second) },

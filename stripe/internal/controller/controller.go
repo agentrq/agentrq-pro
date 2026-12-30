@@ -153,8 +153,17 @@ type (
 		// after all, and is for how many organizations. Their admins are told
 		// by email, at once and 7 days and 1 day before.
 		FreePlan(ctx context.Context) (entity.FreePlan, error)
+		// With a date for that, the data of whoever has no plan by then is
+		// deleted: only where the emails named the date.
 		FindFree(ctx context.Context, email string) ([]entity.FreeOrganization, error)
 		EndFree(ctx context.Context, e entity.EndFree) (int64, error)
+		// FreeOrganizations are those that have the Free plan or had it, those
+		// whose data is deleted first, from offset on. DeleteFree sets the date for
+		// the data of those whose plan has ended, or takes it back, and is for how
+		// many. KeepFree exempts one from it all, and is whether that is new.
+		FreeOrganizations(ctx context.Context, offset int) (entity.FreeOrganizations, error)
+		DeleteFree(ctx context.Context, d entity.DeleteFree) (int64, error)
+		KeepFree(ctx context.Context, k entity.KeepFree) (bool, error)
 		// Canceled is whose subscription ended, and when their data is deleted.
 		// Their admins are told by email, at once and 3 days before that.
 		Canceled(ctx context.Context) (entity.CanceledPlan, error)

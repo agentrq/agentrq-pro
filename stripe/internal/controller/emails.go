@@ -18,8 +18,11 @@ type (
 		Organization string
 		// EndsAt is when the plan ends, or ended.
 		EndsAt time.Time
-		// DeletesAt is when the data is deleted, zero for never.
-		DeletesAt time.Time
+		// DeletesAt is when the data is deleted, zero for never, and Kept that they
+		// were told of a date for that which does not count any more. Free is that
+		// the Free plan ended, and no subscription.
+		DeletesAt  time.Time
+		Kept, Free bool
 		// Amount is what is paid at EndsAt, and Period how often from then on.
 		// Currency is what Stripe turns it into, "" for nothing else.
 		Amount   entity.Amount
@@ -67,21 +70,42 @@ type (
 // date is a time as an email has it, which knows no clock of its reader.
 func date(t time.Time) string { return t.UTC().Format("January 2, 2006, 15:04 UTC") }
 
-const afterwards = `
-After that, your organization can't be used until it has a plan. Choose one here:
-%s
+// afterwards is what comes after the end of Free: without a date for the data it
+// stays.
+func afterwards(l letter) string {
+	out := "\nAfter that, your organization can't be used until it has a plan. Choose one here:\n" + l.Billing + "\n\n"
+	if l.DeletesAt.IsZero() {
+		if l.Kept {
+			out += "We wrote that your data is deleted if you choose no plan. That does not happen.\n\n"
+		}
+		return out + "Your data stays for as long as you have no plan. Each person in it can export their own data in the settings of their account, and the person who created the organization can delete it there. A plan can keep finished tasks for a limited time; the page says so before you choose.\n"
+	}
+	return out + fmt.Sprintf(`If it has no plan by %s, its data is deleted from then on: the workspaces, tasks, files and everything else in it. This cannot be undone. Until then your data stays, and if you choose a plan before, everything is there as it was. A plan can keep finished tasks for a limited time; the page says so before you choose.
 
-Your data stays for as long as you have no plan. Each person in it can export their own data in the settings of their account, and the person who created the organization can delete it there. A plan can keep finished tasks for a limited time; the page says so before you choose.
+%s`, date(l.DeletesAt), takeAlong)
+}
+
+// takeAlong is how people keep a copy of their data. Whether there are teams is
+// not known here.
+const takeAlong = `Each person in it can also export their own data before then, in the settings of their account. If you have teams, you can export each of them with its projects too: in the team's settings, or on the Billing page once your organization has no plan.
 `
 
+// dataToo is what the subject of an email says of the data, "" where it stays.
+func dataToo(l letter) string {
+	if l.DeletesAt.IsZero() {
+		return ""
+	}
+	return ", your data is deleted from " + whole(l.DeletesAt) + " on"
+}
+
 func endsFirst(l letter) (string, string) {
-	return "Your Free plan ends on " + whole(l.EndsAt),
-		fmt.Sprintf("The Free plan of your organization \"%s\" on %s ends on %s.\n\nUntil then everything works as before.\n"+afterwards, l.Organization, l.Origin, date(l.EndsAt), l.Billing)
+	return "Your Free plan ends on " + whole(l.EndsAt) + dataToo(l),
+		fmt.Sprintf("The Free plan of your organization \"%s\" on %s ends on %s.\n\nUntil then everything works as before.\n", l.Organization, l.Origin, date(l.EndsAt)) + afterwards(l)
 }
 
 func endsSoon(l letter) (string, string) {
-	return "Reminder: your Free plan ends on " + whole(l.EndsAt),
-		fmt.Sprintf("The Free plan of your organization \"%s\" on %s ends on %s.\n"+afterwards, l.Organization, l.Origin, date(l.EndsAt), l.Billing)
+	return "Reminder: your Free plan ends on " + whole(l.EndsAt) + dataToo(l),
+		fmt.Sprintf("The Free plan of your organization \"%s\" on %s ends on %s.\n", l.Organization, l.Origin, date(l.EndsAt)) + afterwards(l)
 }
 
 // howToCancel is it for the subscription of l. Stripe allows no cancelling
@@ -375,8 +399,12 @@ func included(taxed bool) string {
 func usd(cents int64) string { return fmt.Sprintf("$%d.%02d", cents/100, cents%100) }
 
 func staysFree(l letter) (string, string) {
+	data := ""
+	if l.Kept {
+		data = " Your data is not deleted."
+	}
 	return "Your Free plan goes on",
-		fmt.Sprintf("The Free plan of your organization \"%s\" on %s does not end after all. You need not do anything.\n", l.Organization, l.Origin)
+		fmt.Sprintf("The Free plan of your organization \"%s\" on %s goes on after all.%s You need not do anything.\n", l.Organization, l.Origin, data)
 }
 
 // whole is a date without its time, as a subject has it.
@@ -387,13 +415,22 @@ func ended(l letter) (string, string) {
 	if !l.DeletesAt.IsZero() {
 		what = deleted(l)
 	}
-	return "Your subscription has ended",
-		fmt.Sprintf("The subscription of your organization \"%s\" on %s ended on %s.\n\n%s", l.Organization, l.Origin, date(l.EndsAt), what)
+	which := over(l)
+	return "Your " + which + " has ended",
+		fmt.Sprintf("The %s of your organization \"%s\" on %s ended on %s.\n\n%s", which, l.Organization, l.Origin, date(l.EndsAt), what)
+}
+
+// over is what ended.
+func over(l letter) string {
+	if l.Free {
+		return "Free plan"
+	}
+	return "subscription"
 }
 
 func deletesSoon(l letter) (string, string) {
 	return "Your data is deleted from " + whole(l.DeletesAt) + " on",
-		fmt.Sprintf("The subscription of your organization \"%s\" on %s has ended.\n\n%s", l.Organization, l.Origin, deleted(l))
+		fmt.Sprintf("The %s of your organization \"%s\" on %s has ended.\n\n%s", over(l), l.Organization, l.Origin, deleted(l))
 }
 
 func deleted(l letter) string {
@@ -402,8 +439,7 @@ func deleted(l letter) string {
 To keep it, choose a plan before then. Everything is there again as it was:
 %s
 
-Each person in it can also export their own data before then, in the settings of their account.
-`, date(l.DeletesAt), l.Billing)
+%s`, date(l.DeletesAt), l.Billing, takeAlong)
 }
 
 func keptAfterAll(l letter) (string, string) {

@@ -58,6 +58,7 @@ func runs(status entity.Status) bool {
 func apply(s entity.Subscription, bought []entity.Bought, prices map[string]entity.Price, at time.Time) (entity.Subscription, entity.Bought, error) {
 	b := counts(bought, prices)
 	b.OthersOpen = slices.ContainsFunc(bought, func(one entity.Bought) bool { return !one.Over && one.ID != b.ID })
+	b.Owes = slices.ContainsFunc(bought, func(one entity.Bought) bool { return one.Owes })
 	if b.Status == entity.StatusUnknown {
 		return s, b, fmt.Errorf("%w: a subscription with a status that this release does not know", entity.ErrNoAnswer)
 	}

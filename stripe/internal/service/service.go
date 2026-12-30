@@ -280,6 +280,7 @@ func subscription(sub *stripe.Subscription) Subscription {
 	// While a change waits for its payment, that is told of it. An invoice that
 	// Stripe emails is open until somebody pays it.
 	out.OnItsWay = sub.Status == stripe.SubscriptionStatusActive && sub.CollectionMethod == stripe.SubscriptionCollectionMethodChargeAutomatically && sub.PendingUpdate == nil && sub.LatestInvoice != nil && sub.LatestInvoice.Status == stripe.InvoiceStatusOpen
+	out.Owes = sub.LatestInvoice != nil && sub.LatestInvoice.Status == stripe.InvoiceStatusOpen
 	if sub.PendingUpdate != nil && sub.LatestInvoice != nil {
 		out.PendingUntil, out.InvoiceID = unix(sub.PendingUpdate.ExpiresAt), sub.LatestInvoice.ID
 	}

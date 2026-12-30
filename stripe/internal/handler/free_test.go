@@ -25,17 +25,32 @@ func (f *fake) FreePlan(context.Context) (entity.FreePlan, error) {
 	if f.body == "unread" || strings.HasPrefix(f.body, "end 5") {
 		return entity.FreePlan{}, errors.New("down")
 	}
-	return entity.FreePlan{Organizations: 3, Mail: true, Endings: []entity.FreeEnding{{EndsAt: ends, Organizations: 2, Untold: 1}}}, nil
+	return entity.FreePlan{Organizations: 3, Kept: 1, Mail: true, Endings: []entity.FreeEnding{{EndsAt: ends, Organizations: 2, Untold: 1}}}, nil
 }
 
 func (f *fake) FindFree(_ context.Context, email string) ([]entity.FreeOrganization, error) {
 	f.body = "find " + email
-	return []entity.FreeOrganization{{ID: 1, Name: "Acme", EndsAt: ends}, {ID: 2, Name: "Personal"}}, f.err
+	return []entity.FreeOrganization{{ID: 1, Name: "Acme", Status: entity.StatusFree, EndsAt: ends}}, f.err
 }
 
 func (f *fake) EndFree(_ context.Context, e entity.EndFree) (int64, error) {
 	f.body = fmt.Sprintf("end %d at %d was %d", e.OrganizationID, max(e.EndsAt.Unix(), 0), max(e.Was.Unix(), 0))
 	return 2, f.err
+}
+
+func (f *fake) DeleteFree(_ context.Context, d entity.DeleteFree) (int64, error) {
+	f.body = fmt.Sprintf("delete at %d was %d", max(d.DeletesAt.Unix(), 0), max(d.Was.Unix(), 0))
+	return 2, f.err
+}
+
+func (f *fake) KeepFree(_ context.Context, k entity.KeepFree) (bool, error) {
+	f.body = fmt.Sprintf("keep %d: %v", k.OrganizationID, k.Keep)
+	return k.Keep, f.err
+}
+
+func (f *fake) FreeOrganizations(_ context.Context, offset int) (entity.FreeOrganizations, error) {
+	f.body = fmt.Sprintf("list from %d", offset)
+	return entity.FreeOrganizations{Organizations: []entity.FreeOrganization{{ID: 1, Name: "Acme", Status: entity.StatusFree, EndsAt: ends}}, Count: 101}, f.err
 }
 
 func (f *fake) Canceled(context.Context) (entity.CanceledPlan, error) {
@@ -49,8 +64,8 @@ func (f *fake) CanceledContents(_ context.Context, id int64) (entity.Contents, e
 
 func TestFree(t *testing.T) {
 	const (
-		plan  = `{"organizations":3,"endings":[{"endsAt":"2023-11-14T22:13:20Z","organizations":2,"untold":1}],"mail":true`
-		found = `{"organizations":[{"id":"00000000001","name":"Acme","endsAt":"2023-11-14T22:13:20Z"},{"id":"00000000002","name":"Personal"}]}`
+		plan  = `{"organizations":3,"kept":1,"endings":[{"endsAt":"2023-11-14T22:13:20Z","organizations":2,"untold":1}],"ended":[],"deleted":0,"mail":true,"selling":false`
+		found = `{"organizations":[{"id":"00000000001","name":"Acme","admins":[],"status":"free","kept":false,"endsAt":"2023-11-14T22:13:20Z"}]`
 	)
 	for _, tc := range []struct {
 		method, path, body string
@@ -74,7 +89,18 @@ func TestFree(t *testing.T) {
 		{"PUT", "/free", `{"organizationId":"00000000000"}`, "", nil, 400, "", `not valid JSON`},
 		{"PUT", "/free", `{`, "", nil, 400, "", `not valid JSON`},
 		{"PUT", "/free", `{}`, "", entity.WrongError{Field: "endsAt", Text: "Later."}, 400, "end 0 at 0 was 0", `"field":"endsAt"`},
-		{"POST", "/free/find", `{"email":"ada@example.com"}`, "", nil, 200, "find ada@example.com", found},
+		{"POST", "/free/find", `{"email":"ada@example.com"}`, "", nil, 200, "find ada@example.com", found + "}"},
+		{"GET", "/free/organizations", "", "", nil, 200, "list from 0", found + `,"count":101}`},
+		{"GET", "/free/organizations?offset=100", "", "", nil, 200, "list from 100", found},
+		{"GET", "/free/organizations?offset=-1", "", "", nil, 400, "", `"field":"offset"`},
+		{"GET", "/free/organizations", "", "", errors.New("down"), 500, "list from 0", `"code":500`},
+		{"PUT", "/free/deletion", `{"deletesAt":"2023-11-14T22:13:20Z"}`, "", nil, 200, "delete at 1700000000 was 0", plan + `,"changed":2}`},
+		{"PUT", "/free/deletion", `{"was":"2023-11-14T22:13:20Z"}`, "", entity.WrongError{Field: "deletesAt", Text: "Later."}, 400, "delete at 0 was 1700000000", `"field":"deletesAt"`},
+		{"PUT", "/free/deletion", `{`, "", nil, 400, "", `not valid JSON`},
+		{"PUT", "/free/keep", `{"organizationId":"00000000002","keep":true}`, "", nil, 200, "keep 2: true", plan + `,"changed":1}`},
+		{"PUT", "/free/keep", `{"organizationId":"00000000002","keep":false}`, "", nil, 200, "keep 2: false", `"changed":0`},
+		{"PUT", "/free/keep", `{"organizationId":"00000000002","keep":true}`, "", entity.ErrEmptying, 409, "keep 2: true", "being deleted right now"},
+		{"PUT", "/free/keep", `{"organizationId":"00000000002"}`, "", nil, 400, "", "Name an organization"},
 		{"POST", "/free/find", `{}`, "", nil, 400, "", `"field":"email"`},
 		{"POST", "/free/find", `{"email":"eve"}`, "", entity.ErrNobody, 404, "find eve", "Nobody here has this email address."},
 		{"POST", "/free/find", `{"email":"eve"}`, "", errors.New("down"), 500, "find eve", `"code":500`},

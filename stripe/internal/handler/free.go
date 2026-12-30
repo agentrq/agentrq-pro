@@ -5,6 +5,7 @@
 package handler
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
@@ -35,6 +36,12 @@ func (p Params) endFree(c fiber.Ctx) error {
 	ctx, cancel := p.Request(c)
 	defer cancel()
 	n, err := p.Controller.EndFree(ctx, end)
+	return p.changedFree(ctx, c, n, err)
+}
+
+// changedFree answers as freePlan does after a change of n organizations, or why
+// there was none.
+func (p Params) changedFree(ctx context.Context, c fiber.Ctx, n int64, err error) error {
 	if err != nil {
 		return failed(c, err)
 	}
@@ -43,6 +50,51 @@ func (p Params) endFree(c fiber.Ctx) error {
 		return failed(c, err)
 	}
 	return c.JSON(mapper.EndedFreeToView(plan, n))
+}
+
+// deleteFree sets when the data goes of those whose Free plan has ended, or takes
+// the date back.
+func (p Params) deleteFree(c fiber.Ctx) error {
+	d, ok := mapper.DeleteFreeRequestToEntity(c.Body())
+	if !ok {
+		return notJSON(c)
+	}
+	ctx, cancel := p.Request(c)
+	defer cancel()
+	n, err := p.Controller.DeleteFree(ctx, d)
+	return p.changedFree(ctx, c, n, err)
+}
+
+// keepFree exempts an organization from the end of the Free plan, or not any
+// more.
+func (p Params) keepFree(c fiber.Ctx) error {
+	k, ok := mapper.KeepFreeRequestToEntity(c.Body())
+	if !ok {
+		return refused(c, http.StatusBadRequest, "Name an organization, and say whether it keeps the plan: true or false.", "")
+	}
+	ctx, cancel := p.Request(c)
+	defer cancel()
+	changed, err := p.Controller.KeepFree(ctx, k)
+	n := int64(0)
+	if changed {
+		n = 1
+	}
+	return p.changedFree(ctx, c, n, err)
+}
+
+// freeOrganizations answers who has the Free plan or had it.
+func (p Params) freeOrganizations(c fiber.Ctx) error {
+	offset, ok := mapper.OffsetToEntity(c.Query("offset"))
+	if !ok {
+		return refused(c, http.StatusBadRequest, "Say how many to leave out as a whole number.", "offset")
+	}
+	ctx, cancel := p.Request(c)
+	defer cancel()
+	list, err := p.Controller.FreeOrganizations(ctx, offset)
+	if err != nil {
+		return failed(c, err)
+	}
+	return c.JSON(mapper.FreeListToView(list))
 }
 
 // findFree answers the organizations on the Free plan of a person. The address

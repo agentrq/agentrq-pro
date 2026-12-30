@@ -244,6 +244,37 @@ func TestFreeEndsWhileItIsOff(t *testing.T) {
 	}
 }
 
+// The data goes no earlier than the plan then, and whoever's date passed while
+// the add-on was off has two weeks from the email that says so.
+func TestFreeDeletionWhileItIsOff(t *testing.T) {
+	w := sold(t, 1, 2)
+	w.runs(t, now)
+	w.end(t, entity.EndFree{EndsAt: now.Add(10 * day), DeletesAt: now.Add(20 * day), OrganizationID: 1})
+	w.end(t, entity.EndFree{EndsAt: now.Add(10 * day), DeletesAt: now.Add(90 * day), OrganizationID: 2})
+	w.after(t, 0)
+	on := now.Add(30 * day)
+	w.runs(t, on)
+	for id, want := range map[int64]time.Time{1: fullHour(on.Add(week)), 2: now.Add(90 * day)} {
+		if row := w.row(t, id); !row.FreeDeletesAt.Equal(want) {
+			t.Errorf("%d is deleted at %v, want %v", id, row.FreeDeletesAt, want)
+		}
+	}
+	w.after(t, 30*day)
+	for id, want := range map[int64]time.Time{1: fullHour(on.Add(keeps)), 2: now.Add(90 * day)} {
+		if row := w.row(t, id); !row.FreeDeletesAt.Equal(want) || !row.FreeDeletesTold.Equal(want) {
+			t.Errorf("%d is told that it is deleted at %v, want %v", id, row.FreeDeletesTold, want)
+		}
+	}
+	// Who had no plan already is left to an admin, and has no date any more.
+	w = leaving(t, 1)
+	w.runs(t, w.at)
+	w.runs(t, w.at.Add(30*day))
+	if row := w.row(t, 1); !row.Reopened || row.FreeDeletesAt != nil || row.CanceledDeletesAt != nil {
+		t.Errorf("open again: %+v", row)
+	}
+	w.spared(t, "open again", 200*day)
+}
+
 // Two servers that start at once ask once, and one that cannot look does not
 // start: it would close who worked.
 func TestReopenFails(t *testing.T) {

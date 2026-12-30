@@ -35,11 +35,46 @@ func (b *broken) ListFreeOf(ctx context.Context, userID int64) ([]model.FreeOrga
 	return b.Repository.ListFreeOf(ctx, userID)
 }
 
-func (b *broken) SaveFreeEnd(ctx context.Context, which model.FreeWhich, endsAt *time.Time, now time.Time) (int64, error) {
+func (b *broken) SaveFreeEnd(ctx context.Context, which model.FreeWhich, dates model.FreeDates, now time.Time) (int64, error) {
 	if err := b.fail("SaveFreeEnd"); err != nil {
 		return 0, err
 	}
-	return b.Repository.SaveFreeEnd(ctx, which, endsAt, now)
+	return b.Repository.SaveFreeEnd(ctx, which, dates, now)
+}
+
+func (b *broken) ListFreeDeletions(ctx context.Context) ([]model.FreeDeletion, error) {
+	if err := b.fail("ListFreeDeletions"); err != nil {
+		return nil, err
+	}
+	return b.Repository.ListFreeDeletions(ctx)
+}
+
+func (b *broken) ListFree(ctx context.Context, offset, most int) ([]model.FreeOrganization, int64, error) {
+	if err := b.fail("ListFree"); err != nil {
+		return nil, 0, err
+	}
+	return b.Repository.ListFree(ctx, offset, most)
+}
+
+func (b *broken) SaveFreeDeletion(ctx context.Context, was, deletesAt *time.Time, now time.Time) (int64, error) {
+	if err := b.fail("SaveFreeDeletion"); err != nil {
+		return 0, err
+	}
+	return b.Repository.SaveFreeDeletion(ctx, was, deletesAt, now)
+}
+
+func (b *broken) SaveFreeKept(ctx context.Context, organizationID int64, kept bool, now time.Time) (bool, error) {
+	if err := b.fail("SaveFreeKept"); err != nil {
+		return false, err
+	}
+	return b.Repository.SaveFreeKept(ctx, organizationID, kept, now)
+}
+
+func (b *broken) SaveFreeGiven(ctx context.Context, organizationID int64, free model.Subscription, now time.Time) (bool, error) {
+	if err := b.fail("SaveFreeGiven"); err != nil {
+		return false, err
+	}
+	return b.Repository.SaveFreeGiven(ctx, organizationID, free, now)
 }
 
 func (b *broken) ListFreeDue(ctx context.Context, now time.Time, most int) ([]model.Subscription, error) {
@@ -301,7 +336,7 @@ func TestFindFree(t *testing.T) {
 	w.member(t, 2, ada.UserID, 2)
 	ends := now.Add(20 * day)
 	w.end(t, entity.EndFree{EndsAt: ends, OrganizationID: 1})
-	if got, err := w.FindFree(ctx, "ada@example.com"); err != nil || !reflect.DeepEqual(got, []entity.FreeOrganization{{ID: 1, Name: "Person 10’s organization", EndsAt: ends}}) {
+	if got, err := w.FindFree(ctx, "ada@example.com"); err != nil || !reflect.DeepEqual(got, []entity.FreeOrganization{{ID: 1, Name: "Person 10’s organization", Status: entity.StatusFree, EndsAt: ends}}) {
 		t.Errorf("found %+v, %v", got, err)
 	}
 	if _, err := w.FindFree(ctx, "eve@example.com"); !errors.Is(err, entity.ErrNobody) {

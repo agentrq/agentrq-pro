@@ -36,7 +36,7 @@ func CanceledToldToModel(told ...entity.CanceledTold) []model.CanceledTold {
 // seen to again at next; zero for never.
 func CanceledToModel(s entity.Subscription, next, now time.Time) model.Subscription {
 	out := model.Subscription{
-		OrganizationID: s.OrganizationID, UpdatedAt: now,
+		OrganizationID: s.OrganizationID, UpdatedAt: now, Status: StatusToModel(s.Status),
 		CanceledEndedAt: timeToModel(s.Canceled.EndedAt), CanceledTold: canceledToModel[s.Canceled.Told], CanceledDeletesAt: timeToModel(s.Canceled.DeletesAt),
 		CanceledWouldDeleteAt: timeToModel(s.Canceled.WouldDeleteAt), CanceledConfirmedAt: timeToModel(s.Canceled.ConfirmedAt), CanceledWouldWarn: s.Canceled.WouldWarn,
 		CanceledDueAt: timeToModel(s.Canceled.DueAt), CanceledDeletingAt: timeToModel(s.Canceled.DeletingAt), CanceledDeletedAt: timeToModel(s.Canceled.DeletedAt),
