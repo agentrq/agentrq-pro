@@ -353,8 +353,11 @@ func FromIssueActionEntityToModel(a projectentity.IssueAction) projectmodel.Issu
 // TeamNames are the Names, by id, of the accounts and people a file names, ""
 // for one without, and whether a URL is a page of this server.
 type TeamNames struct {
-	Names   map[int64]string
-	OwnPage func(url string) bool
+	Names map[int64]string
+	// Accounts are those who came with an import and joined since, by the id
+	// rows have for them: a file has one id for a person.
+	Accounts map[int64]int64
+	OwnPage  func(url string) bool
 	// Named gets the names of those that were named.
 	Named map[int64]string
 }
@@ -365,6 +368,9 @@ func (n *TeamNames) who(id int64) int64 {
 	name, there := n.Names[id]
 	if !there {
 		return 0
+	}
+	if account := n.Accounts[id]; account != 0 {
+		id = account
 	}
 	n.Named[id] = name
 	return id

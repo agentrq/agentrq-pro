@@ -31,7 +31,7 @@ import (
 
 const (
 	// InvitationTTL is how long an invitation can be accepted.
-	InvitationTTL = 7 * 24 * time.Hour
+	InvitationTTL = teammodel.InvitationTTL
 	// capWindow is the rolling window both invitation caps count in.
 	capWindow = 24 * time.Hour
 	// tokenBytes is an invitation token's randomness.
@@ -278,6 +278,12 @@ func (c *controller) myEmail(ctx context.Context, userID int64) (string, error) 
 	return people.FoldEmail(me.Email), nil
 }
 
+// invited is whether the invitation, whose token the caller has, is to their
+// folded address. One made before addresses were folded so has it in lower case.
+func invited(inv teammodel.TeamInvitation, email string) bool {
+	return email == inv.Email || people.LowerEmail(email) == inv.Email
+}
+
 func (c *controller) ListMyInvitations(ctx context.Context, userID int64) ([]teamentity.TeamInvitation, error) {
 	email, err := c.myEmail(ctx, userID)
 	if err != nil {
@@ -345,15 +351,15 @@ func (c *controller) PreviewInvitation(ctx context.Context, userID int64, token 
 		return teamentity.TeamInvitationPreview{}, err
 	}
 	var imported teamentity.ImportedMember
-	if email == inv.Email {
-		if imported, err = c.imported(ctx, inv.TeamID, email); err != nil {
+	if invited(inv, email) {
+		if imported, err = c.imported(ctx, inv.TeamID, inv.Email); err != nil {
 			return teamentity.TeamInvitationPreview{}, err
 		}
 	}
 	return teamentity.TeamInvitationPreview{
 		Imported: imported,
 		TeamID:   team.ID, TeamName: team.Name, InvitedByName: c.userName(ctx, inv.InvitedBy),
-		Email: maskEmail(inv.Email), EmailMatches: email == inv.Email, ExpiresAt: inv.ExpiresAt,
+		Email: maskEmail(inv.Email), EmailMatches: invited(inv, email), ExpiresAt: inv.ExpiresAt,
 	}, nil
 }
 
@@ -369,7 +375,7 @@ func (c *controller) AcceptInvitation(ctx context.Context, userID int64, token s
 	if err != nil {
 		return teamentity.Team{}, err
 	}
-	if email != inv.Email {
+	if !invited(inv, email) {
 		return teamentity.Team{}, teamErr(teamentity.TeamForbidden, "this invitation is for %s: sign in with that account", maskEmail(inv.Email))
 	}
 	return c.accept(ctx, userID, inv)

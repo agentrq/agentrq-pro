@@ -219,6 +219,13 @@ func checkTeam(d teamentity.TeamData) error {
 	if _, err := team.CleanName(d.Name); err != nil {
 		problems.Add("the team: %v", err)
 	}
+	members := map[int64]bool{}
+	for _, m := range d.Members {
+		if m.ID != 0 && members[m.ID] {
+			problems.Add("two members of the team have one id")
+		}
+		members[m.ID] = true
+	}
 	places, keys := map[int64]bool{}, map[string]bool{}
 	for _, w := range d.Workspaces {
 		key := teamview.WorkspaceKey(w.Name)

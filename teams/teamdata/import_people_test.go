@@ -72,18 +72,19 @@ func TestALaterImportKnowsWhoJoined(t *testing.T) {
 	kept := now.Add(-24 * time.Hour)
 	s.state.Imported = []teammodel.ImportedMember{
 		{ID: 1, FileID: 600, Email: "dan@else.io", Issues: 1, CreatedAt: kept}, {ID: 2, FileID: 601, Email: "eve@else.io", CreatedAt: kept},
-		{ID: 3, FileID: 602, UserID: carol, CreatedAt: kept}, {ID: 4, FileID: 603, Email: "old@else.io", CreatedAt: now.Add(-teammodel.ImportedMemberFor)},
+		{ID: 3, FileID: 602, UserID: carol, CreatedAt: kept}, {ID: 4, FileID: 603, Issues: 5, Chosen: 1, CreatedAt: now.Add(-teammodel.ImportedMemberFor)},
 	}
+	s.state.Waiting = []int64{1, 2}
 	in.Data.Members = append(in.Data.Members, member(600, "Dan", "other@else.io"), member(601, "Eve", "eve@else.io"), member(602, "Carol", "carol@x.io"), member(603, "Old", "old@else.io"))
 	c.work = map[int64]teamentity.ImportedWork{600: {Issues: 2}}
 	got, _, err := c.ImportTeam(t.Context(), s, in, StoredSkills{50: nil})
 	if err != nil || !maps.Equal(c.asked.Linked, map[int64]int64{602: carol}) {
 		t.Fatalf("linked %v, %v", c.asked.Linked, err)
 	}
-	if want := []string{`"Dan" <dan@else.io>: 2 issues`, `"Old" <old@else.io>: nothing in the projects`}; !slices.Equal(shown(got, outside), want) {
+	if want := []string{`"Dan" <dan@else.io>: 3 issues`, `"Old" <old@else.io>: 5 issues, 1 project to lead or issue to do`}; !slices.Equal(shown(got, outside), want) {
 		t.Errorf("shows %q, want %q", shown(got, outside), want)
 	}
-	if len(s.kept) != 2 || s.kept[0].FileID != 600 || s.kept[0].Email != "dan@else.io" || s.kept[0].Issues != 3 || !s.kept[0].CreatedAt.Equal(kept) || !s.kept[1].CreatedAt.Equal(now) {
+	if len(s.kept) != 2 || s.kept[0].FileID != 600 || s.kept[0].Email != "dan@else.io" || s.kept[0].Issues != 3 || !s.kept[0].CreatedAt.Equal(kept) || !s.kept[1].CreatedAt.Equal(now) || s.kept[1].Issues != 5 {
 		t.Errorf("kept %+v", s.kept)
 	}
 	if !slices.Contains(got.Skipped, "1 member of the file is in the team here already: what the file says they did stays under the name it has") {
@@ -100,6 +101,16 @@ func TestAnImportKeepsSoManyAddresses(t *testing.T) {
 	got, _, err := c.ImportTeam(t.Context(), s, in, StoredSkills{50: nil})
 	if err != nil || len(s.kept) != maxInvitees || !slices.Contains(got.Skipped, "1 more member: an import keeps at most 1000 addresses") {
 		t.Errorf("kept %d and says %q, %v", len(s.kept), got.Skipped, err)
+	}
+	// Who is kept already takes one place, with something new to say or not.
+	s.state.Imported, s.state.Waiting, c.work = nil, nil, map[int64]teamentity.ImportedWork{}
+	for n := range maxInvitees - 1 {
+		id := int64(10_000 + n)
+		s.state.Imported = append(s.state.Imported, teammodel.ImportedMember{ID: id, FileID: id, Email: fmt.Sprintf("x%d@else.io", n), CreatedAt: now})
+		s.state.Waiting, c.work[id] = append(s.state.Waiting, id), teamentity.ImportedWork{Issues: 1}
+	}
+	if got, _, err = c.ImportTeam(t.Context(), s, in, StoredSkills{50: nil}); err != nil || len(s.kept) != maxInvitees || !slices.Contains(got.Skipped, "1 more member: an import keeps at most 1000 addresses") {
+		t.Errorf("then kept %d and says %q, %v", len(s.kept), got.Skipped, err)
 	}
 	c.part = errDown
 	if _, err := c.CheckTeam(t.Context(), s, in); !errors.Is(err, errDown) {

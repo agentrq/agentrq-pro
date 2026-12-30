@@ -435,6 +435,7 @@ func TestImportRefusesWhatNoExportWrote(t *testing.T) {
 	for want, set := range map[string]func(d *teamentity.TeamData){
 		"the team has no id AgentRQ made":                func(d *teamentity.TeamData) { d.ID = -1 },
 		"the team: ":                                     func(d *teamentity.TeamData) { d.Name = "" },
+		`two members of the team have one id`:            func(d *teamentity.TeamData) { d.Members = append(d.Members, d.Members[0]) },
 		`the team workspace "Docs" has no id of its own`: func(d *teamentity.TeamData) { d.Workspaces[1].ID = 1 },
 		"the name of a team workspace is 1 to 128":       func(d *teamentity.TeamData) { d.Workspaces[1].Name = long },
 		`the team workspace "Docs" holds a NUL`:          func(d *teamentity.TeamData) { d.Workspaces[1].Mission = "a\x00" },

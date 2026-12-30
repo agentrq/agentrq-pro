@@ -78,20 +78,23 @@ func (p *importPlan) who(ctx context.Context) error {
 // known what came in of each, and says who that is: whoever joins with one of
 // these addresses is who the file says. It invites nobody.
 func (p *importPlan) invite() {
-	kept, taken := map[int64]teammodel.ImportedMember{}, map[string]bool{}
+	before, waiting, taken := map[int64]teammodel.ImportedMember{}, map[int64]bool{}, map[string]bool{}
 	for _, m := range p.state.Imported {
-		if m.UserID == 0 && m.CreatedAt.After(p.now.Add(-teammodel.ImportedMemberFor)) {
-			kept[m.FileID], taken[m.Email] = m, true
+		before[m.FileID] = m
+		if slices.Contains(p.state.Waiting, m.ID) {
+			waiting[m.FileID], taken[m.Email] = true, true
 		}
 	}
 	var colleagues, others []string
-	more, here := 0, 0
+	addresses, more, here := len(waiting), 0, 0
 	for _, m := range p.in.Data.Members {
 		email := people.FoldEmail(m.Email)
 		m.Name = oneName(m.Name)
 		whose, did := p.addresses[email], p.work[m.ID]
-		row := teammapper.ToImportedMemberModel(0, p.now, p.id, p.in, m, email, 0, did)
-		was, again := kept[m.ID]
+		was, again := before[m.ID], waiting[m.ID]
+		// All that is theirs if they join, whichever file brought it.
+		all := did.Add(teammapper.FromImportedMemberModelToEntity(was).Work)
+		row := teammapper.ToImportedMemberModel(0, p.now, p.id, p.in, m, email, 0, all)
 		switch _, joined := p.linked[m.ID]; {
 		case m.ID == p.me || m.ID == 0 || joined || !isAddress(email):
 			continue
@@ -99,27 +102,27 @@ func (p *importPlan) invite() {
 			continue // nothing new to say
 		case again:
 			// The address they were kept with was approved with a name; it stays.
-			sum := did.Add(teammapper.FromImportedMemberModelToEntity(was).Work)
 			row.Email, row.CreatedAt = was.Email, was.CreatedAt
-			row.Issues, row.Entries, row.Chosen = sum.Issues, sum.Entries, sum.Chosen
 			whose = p.addresses[was.Email]
 		case taken[email]:
 			continue
 		case whose.inTeam:
 			here++
 			continue
-		case len(kept)+len(p.invitees) >= maxInvitees:
+		case addresses >= maxInvitees:
 			more++
 			continue
+		default:
+			addresses++
 		}
 		taken[email] = true
 		row.ID = p.c.p.NextID()
 		if whose.account != 0 {
 			row.MatchedUserID = whose.account
 			p.matched++
-			colleagues = append(colleagues, fmt.Sprintf("%q here, %q in the file: %s", whose.name, m.Name, did))
+			colleagues = append(colleagues, fmt.Sprintf("%q here, %q in the file: %s", whose.name, m.Name, all))
 		} else {
-			others = append(others, fmt.Sprintf("%q <%s>: %s", m.Name, row.Email, did))
+			others = append(others, fmt.Sprintf("%q <%s>: %s", m.Name, row.Email, all))
 		}
 		p.invitees = append(p.invitees, row)
 	}

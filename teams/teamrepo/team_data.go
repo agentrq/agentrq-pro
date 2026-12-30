@@ -193,6 +193,9 @@ func (r *Repo) ImportState(ctx context.Context, accountID, teamID int64, now tim
 		},
 		func() error { return db().Where("team_id = ?", teamID).Order("id").Find(&out.Imported).Error },
 		func() error {
+			return waiting(db().Model(&teammodel.ImportedMember{}), now).Where("team_id = ?", teamID).Pluck("id", &out.Waiting).Error
+		},
+		func() error {
 			of, err := organization.Of(db(), accountID)
 			if err == nil {
 				out.Colleagues, err = organization.Accounts(db(), of)

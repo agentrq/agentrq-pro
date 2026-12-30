@@ -227,6 +227,40 @@ func TestWithImported(t *testing.T) {
 	}
 }
 
+// Exported again, what somebody did who came with a file and joined since is
+// under the id the team's members have, once with the rest of theirs.
+func TestExportNamesWhoJoinedAsTheirAccount(t *testing.T) {
+	s := &store{people: []projectmodel.ImportedPerson{{ID: 9, Name: "Bob"}, {ID: 10, UserID: me}, {ID: 11, UserID: 404}}, out: projectmodel.TeamRows{
+		Projects: []projectmodel.Project{{ID: 2, TeamID: core, Name: "p", LeadUserID: me, CreatedByUserID: 10}},
+	}}
+	for n, by := range []int64{9, 10, 11, me} {
+		s.issues = append(s.issues, projectmodel.Issue{ID: int64(1000 + n), ProjectID: 2, Number: int64(n + 1), CreatorUserID: by})
+	}
+	users := func(_ context.Context, ids []int64) (map[int64]addon.User, error) {
+		found := map[int64]addon.User{}
+		if slices.Contains(ids, me) {
+			found[me] = addon.User{ID: me, Name: "Alice"}
+		}
+		return found, nil
+	}
+	f := &accountdatatest.File{}
+	wrote, err := New(Params{Reader: s, Users: WithImported(users, s, ""), Origin: here}).Export(t.Context(), core, f)
+	if err != nil || !maps.Equal(wrote.People, map[int64]string{me: "Alice", 9: "Bob"}) {
+		t.Fatalf("wrote %+v, %v", wrote, err)
+	}
+	d, err := projectmapper.ReadTeamData([]byte(f.Data()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var by []int64
+	for _, i := range d.Projects[0].Issues {
+		by = append(by, i.Made.By)
+	}
+	if p := d.Projects[0]; p.Lead != me || p.Made.By != me || !slices.Equal(by, []int64{9, me, 0, me}) {
+		t.Errorf("led by %d, made by %d, and the issues by %v", p.Lead, p.Made.By, by)
+	}
+}
+
 // Who joined with the address of somebody a file names is shown as the account
 // they are, marked as what came with a file, and by no name once it is gone.
 func TestWithImportedNamesWhoJoined(t *testing.T) {

@@ -71,8 +71,8 @@ where a new team is made. One member does it for all:
    team in first, import the same team's file again after your account: it adds
    what was missing.
 3. Invite the others: the team's members page lists them, with the addresses of
-   the file, for 30 days. Whoever joins with that address gets back what they
-   did, led and were to do.
+   the file, for 30 days, or until an invitation sent by then ends. Whoever joins
+   with that address gets back what they did, led and were to do.
 4. Each of them imports their own account and then the same team's file, which
    shares their workspaces with the team again.
 
@@ -80,9 +80,11 @@ Before you approve, the page lists what comes in, what others will see and what
 is left out, and shows every text that agents can read. What other people wrote
 stays under their name until they join, and is marked as imported after that
 too, as a file can be edited. Nobody comes into the team by a file, and the page
-says of nobody outside your organization whether they have an account. Importing the same file twice makes no second team, also
-when two members of one organization do it; a later file adds what is new, and
-changes nothing that is here. Set up the Git Sync of a team workspace again.
+says of nobody outside your organization whether they have an account.
+
+Importing the same file twice makes no second team, also when two members of one
+organization do it; a later file adds what is new, and changes nothing that is
+here. Set up the Git Sync of a team workspace again.
 
 ### Upgrading a server that already has teams
 

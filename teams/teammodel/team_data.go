@@ -33,21 +33,30 @@ type ImportedRow struct {
 
 func (ImportedRow) TableName() string { return "addon_teams_imported_rows" }
 
-// ImportedMemberFor is how long the address of an imported member is kept.
-const ImportedMemberFor = 30 * 24 * time.Hour
+const (
+	// InvitationTTL is how long an invitation can be accepted.
+	InvitationTTL = 7 * 24 * time.Hour
+	// ImportedMemberFor is how long the address of an imported member is kept.
+	ImportedMemberFor = 30 * 24 * time.Hour
+	// InvitedMemberFor is how long it is at most, while an invitation to it is
+	// open: who was invited on the last day may accept until then.
+	InvitedMemberFor = ImportedMemberFor + InvitationTTL
+)
 
 // ImportedMember is somebody who was in the team a file is of, and has joined
 // this one only when UserID says so. Until then their address is kept, so that
 // the team can invite them, and that what the file says they did is theirs once
-// they accept: for ImportedMemberFor, or as long as the team. It gives nobody
-// access, and says nothing of whether the address has an account here.
+// they accept: for ImportedMemberFor, or as long as the team. After that the row
+// has ids and counts only, so that a later import says how much would be theirs.
+// It gives nobody access, and says nothing of whether the address has an account here.
 type ImportedMember struct {
 	ID     int64 `gorm:"primaryKey;autoIncrement:false"`
 	TeamID int64 `gorm:"not null;uniqueIndex:uidx_addon_teams_imported_members_team_file,priority:1"`
 	// FileID is their id in the file, which is another server's.
 	FileID int64  `gorm:"not null;uniqueIndex:uidx_addon_teams_imported_members_team_file,priority:2"`
 	Name   string `gorm:"type:varchar(255);not null"`
-	// Email is folded (people.FoldEmail), and "" once they have joined.
+	// Email is folded (people.FoldEmail), and "" once they have joined or it was
+	// kept long enough.
 	Email string `gorm:"type:varchar(255);not null;index:idx_addon_teams_imported_members_email"`
 	// UserID is the account that joined with the address, 0 before.
 	UserID int64 `gorm:"not null;default:0;index:idx_addon_teams_imported_members_user_id"`
@@ -128,6 +137,9 @@ type ImportState struct {
 	// files imported before.
 	Rows     map[int64]int64
 	Imported []ImportedMember
+	// Waiting are the ids of those in Imported who may still be invited with the
+	// address they were kept with.
+	Waiting []int64
 	// Colleagues are the accounts of the organization of whoever imports.
 	Colleagues []int64
 }

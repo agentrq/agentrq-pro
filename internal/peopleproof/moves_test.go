@@ -254,4 +254,12 @@ func TestThePeopleOfATeamComeAfterIt(t *testing.T) {
 	if _, again, _ := s.check(ada, imports, file, ""); under(again, inOrganization) != nil || under(again, outside) != nil {
 		t.Errorf("the same file again asks for %+v", again.Import.Counts.Shown)
 	}
+	// Moved on to a third server, each is one person, with what they did on both.
+	// Exported first: the add-ons serve the server that started last.
+	file = s.download(ada, "/data/team/export?of="+here)
+	third := serve(t)
+	_, on, _ := third.check(third.signIn("ada@acme.example"), imports, file, "")
+	if got := strings.Join(under(on, outside), "\n"); !strings.Contains(got, "<bob@else.example>: 1 issue, ") || !strings.Contains(got, "@example.net>: ") || strings.Contains(got, "nothing") {
+		t.Errorf("on a third server the people are\n%s", got)
+	}
 }

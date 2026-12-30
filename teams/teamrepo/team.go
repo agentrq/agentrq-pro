@@ -641,7 +641,7 @@ func (r *Repo) DeclineTeamInvitation(ctx context.Context, teamID, id int64, act 
 // team, is already in maxTeams teams (0 is no cap); an *addon.Refusal when
 // their organization has no place for one more. The invitation stays then.
 func (r *Repo) AcceptTeamInvitation(ctx context.Context, id int64, m teammodel.TeamMember, now time.Time, maxTeams int64, act teammodel.TeamManagementActivity) error {
-	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+	return r.change(ctx, func(tx *gorm.DB) error {
 		if err := bumpTeam(tx, m.TeamID, now); err != nil {
 			return err
 		}
@@ -668,6 +668,10 @@ func (r *Repo) AcceptTeamInvitation(ctx context.Context, id int64, m teammodel.T
 				return err
 			}
 		}
+		imported, err := importedAs(tx, m.TeamID, m.UserID, inv.Email, now)
+		if err != nil {
+			return err
+		}
 		err = tx.Model(&teammodel.TeamInvitation{}).Where("id = ?", id).
 			Updates(map[string]any{"accepted_at": now, "accepted_by": m.UserID}).Error
 		if err != nil {
@@ -682,7 +686,7 @@ func (r *Repo) AcceptTeamInvitation(ctx context.Context, id int64, m teammodel.T
 				return err
 			}
 		}
-		if err := r.linkImported(tx, m, inv.Email, now); err != nil {
+		if err := r.linkImported(tx, m, imported, now); err != nil {
 			return err
 		}
 		act.TeamID, act.ActorUserID, act.Action, act.TargetEmail = m.TeamID, m.UserID, teammodel.TeamActivityInvitationAccepted, &inv.Email

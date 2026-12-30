@@ -144,13 +144,13 @@ const issuePage = 200
 // caller made sure of. One made while it writes is not in it, nor its issues.
 func (c *Controller) Export(ctx context.Context, teamID int64, w addon.DataFileWriter) (projectentity.TeamDataExported, error) {
 	out := projectentity.TeamDataExported{People: map[int64]string{}}
-	names := &projectmapper.TeamNames{Names: map[int64]string{}, OwnPage: c.ownPage, Named: out.People}
+	names := &projectmapper.TeamNames{Names: map[int64]string{}, Accounts: map[int64]int64{}, OwnPage: c.ownPage, Named: out.People}
 	asked := map[int64]bool{0: true}
 	rows, err := c.p.Reader.TeamRows(ctx, teamID)
 	if err != nil {
 		return out, err
 	}
-	if err := c.name(ctx, rows, names.Names, asked); err != nil {
+	if err := c.name(ctx, rows, names, asked); err != nil {
 		return out, err
 	}
 	d := projectmapper.FromTeamRowsModelToEntity(rows, names)
@@ -170,7 +170,7 @@ func (c *Controller) Export(ctx context.Context, teamID int64, w addon.DataFileW
 		if more = len(rows.Issues) > 0; more {
 			after = rows.Issues[len(rows.Issues)-1].Number
 		}
-		if err := c.name(ctx, rows, names.Names, asked); err != nil {
+		if err := c.name(ctx, rows, names, asked); err != nil {
 			return out, err
 		}
 		issues := slices.DeleteFunc(projectmapper.FromIssueRowsModelToEntity(rows, names), func(i projectentity.DataIssue) bool { return !there[i.ProjectID] })
@@ -185,13 +185,13 @@ func (c *Controller) Export(ctx context.Context, teamID int64, w addon.DataFileW
 
 // name adds to names those of the people rows name who were not asked for
 // before. One who is gone has none.
-func (c *Controller) name(ctx context.Context, rows projectmodel.TeamRows, names map[int64]string, asked map[int64]bool) error {
+func (c *Controller) name(ctx context.Context, rows projectmodel.TeamRows, names *projectmapper.TeamNames, asked map[int64]bool) error {
 	var everyone []people.Person
 	found := map[int64]*addon.User{}
 	for _, id := range projectmapper.TeamPeople(rows) {
 		if !asked[id] {
 			asked[id], found[id] = true, &addon.User{}
-			everyone = append(everyone, people.Person{ID: id, Name: &found[id].Name, Email: &found[id].Email})
+			everyone = append(everyone, people.Person{ID: id, Name: &found[id].Name, Email: &found[id].Email, Account: &found[id].ID})
 		}
 	}
 	if len(everyone) == 0 {
@@ -203,7 +203,7 @@ func (c *Controller) name(ctx context.Context, rows projectmodel.TeamRows, names
 	for id, u := range found {
 		// Somebody whose name is unknown has an address, and is still there.
 		if u.Name != "" || u.Email != "" {
-			names[id] = u.Name
+			names.Names[id], names.Accounts[id] = u.Name, u.ID
 		}
 	}
 	return nil
