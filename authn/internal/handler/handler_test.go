@@ -141,6 +141,7 @@ func TestRefusals(t *testing.T) {
 		{&fake{signIn: controller.ErrEmailNotVerified}, "email_unverified", "EmailUnverified", "/pano"},
 		{&fake{signIn: controller.ErrNotIdentified}, "exchange_failed", "signInFailed", "/pano"},
 		{&fake{signIn: addon.ErrNoAccountInRegion}, "no_account_in_region", "noAccountInRegion", "/pano"},
+		{&fake{signIn: addon.ErrSignUpsOff}, "sign_ups_off", "signUpsOff", "/pano"},
 		{&fake{signIn: addon.ErrLicenseUserLimit}, "license_user_limit", "licenseUserLimit", "/pano"},
 		{&fake{signIn: addon.ErrRootAccount}, "root_account", "signInFailed", "/pano"},
 		{&fake{signIn: other}, "user_sync_failed", "signInFailed", "/pano"},

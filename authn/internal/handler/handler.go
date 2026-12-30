@@ -129,6 +129,7 @@ var refusals = []struct {
 }{
 	{addon.ErrSignInExpired, "state_expired", "signInExpired"},
 	{addon.ErrNoAccountInRegion, "no_account_in_region", "noAccountInRegion"},
+	{addon.ErrSignUpsOff, "sign_ups_off", "signUpsOff"},
 	{addon.ErrLicenseUserLimit, "license_user_limit", "licenseUserLimit"},
 	{addon.ErrRootAccount, "root_account", codeFailed},
 }

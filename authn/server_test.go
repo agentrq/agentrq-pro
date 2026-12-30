@@ -320,6 +320,14 @@ func TestSignUpRegion(t *testing.T) {
 	}
 }
 
+func TestSignUpsOff(t *testing.T) {
+	for way := range ways {
+		s := serve(t, map[string]string{"account": "signUpsOff: true"}, nil)
+		b := s.browser()
+		b.refused(way, b.signIn(way, "?redirect_url=/pano"), "signUpsOff", "sign_ups_off")
+	}
+}
+
 func TestSeatLimit(t *testing.T) {
 	for way := range ways {
 		s := serve(t, nil, func(h *addon.Host) {

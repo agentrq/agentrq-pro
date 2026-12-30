@@ -22,6 +22,8 @@ vi.mock('../../../agentrq/frontend/src/api', async (importOriginal) => ({
   getDataFileImport: vi.fn(async () => null),
   importDataFile: vi.fn(),
 }))
+const signInConfig = vi.hoisted(() => vi.fn(async () => ({})))
+vi.mock('../../../authn/frontend/api', async (importOriginal) => ({ ...(await importOriginal()), fetchSignInConfig: signInConfig }))
 vi.mock('../api', async (importOriginal) => ({
   ...(await importOriginal()),
   listTeams: vi.fn(),
@@ -522,6 +524,12 @@ describe('the team settings page', () => {
       const modal = document.querySelector('[data-test=invite-link-modal]');
       expect(modal.querySelector('[data-test=invite-link]').value).toBe('https://agentrq.test/invite#t0');
       expect(text(modal.querySelector('[data-test=invite-link-text]'))).toBe('We emailed new@acme.com. You can also share this link. It works once, for that email, for 7 days.');
+    });
+
+    it('says above the address that only people with an account can join, while sign-ups are off', async () => {
+      signInConfig.mockResolvedValueOnce({ signUpsOff: true });
+      await mount('/teams/tm1/settings?tab=invitations', asTeam());
+      expect(text(d$('[data-test=invite-form] [data-test=invite-sign-ups-off]'))).toBe('This server takes no new accounts. Only people who already have one can join.');
     });
 
     it('lists who sent each and when it expires', async () => {

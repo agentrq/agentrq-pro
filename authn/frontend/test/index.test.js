@@ -69,7 +69,7 @@ describe('the sign-in add-on', () => {
   })
 
   // The login page shows nothing for a code it does not know. noAccountInRegion
-  // is not one of these: the page answers it with links.
+  // and signUpsOff are not among these: the page answers them with links.
   it.each(['signInExpired', 'signInFailed', 'licenseUserLimit', 'googleEmailUnverified', 'githubEmailUnverified', 'oauth2EmailUnverified'])('sends %s, which the login page explains', (code) => {
     expect(readFileSync(resolve(__dirname, '../../internal/handler/handler.go'), 'utf-8')).toContain(code.replace(/^(google|github|oauth2)/, ''))
     expect(loginErrorMessage(code)).not.toBe('')

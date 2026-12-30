@@ -34,6 +34,7 @@
       <!-- One column on a phone. From sm the address, the role and the button are
            a row, and what else there is comes under it. -->
       <form v-else data-test="invite-form" class="flex flex-col gap-2 sm:grid sm:grid-cols-[minmax(0,1fr)_auto_auto]" @submit.prevent="invite">
+        <SignUpsOffNote class="sm:col-span-3" />
         <label :class="[LABEL, 'sm:col-span-3']" for="invite-email">Invite by email</label>
         <input id="invite-email" v-model="email" data-test="invite-email" type="email" required autocomplete="off" placeholder="name@company.com" @input="refused = ''"
                :aria-describedby="refused && !misnamed ? 'invite-error' : undefined" :class="['min-w-0', fieldClass(!!refused && !misnamed, { size: 'compact' })]" />
@@ -129,6 +130,7 @@ import { ERROR, HELP, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON, fieldClass } from
 import { closedAccount } from '../../../agentrq/frontend/src/utils/closedAccount'
 import { goToAccount } from '../account'
 import { fetchOrganization, inviteMember, leaveOrganization, removeMember, renameOrganization, sendInvitationAgain, setMemberRole, takeBackInvitation } from '../api'
+import SignUpsOffNote from './SignUpsOffNote.vue'
 import { dayOf, expiresIn, named, orderSays, personName, sentence, waitSays } from '../words'
 
 const props = defineProps({
