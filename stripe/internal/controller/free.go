@@ -293,11 +293,16 @@ func (c *controller) runNotices(ctx context.Context) {
 			c.canceledAnew(ctx)
 			anew = now.Add(day)
 		}
-		if err := c.seeToFree(ctx); err != nil && ctx.Err() == nil {
-			zlog.Warn().Err(err).Msg("[stripe] the Free plans that end could not be seen to; it is tried again")
-		}
 		// First, as a date that nobody could act on does not count.
-		err := errors.Join(c.seen(ctx), c.dropDates(ctx))
+		err := c.seen(ctx)
+		free := err
+		if free == nil {
+			free = c.seeToFree(ctx)
+		}
+		if free != nil && ctx.Err() == nil {
+			zlog.Warn().Err(free).Msg("[stripe] the Free plans that end could not be seen to; it is tried again")
+		}
+		err = errors.Join(err, c.dropDates(ctx))
 		if err == nil {
 			err = c.seeToCanceled(ctx)
 		}

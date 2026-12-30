@@ -275,6 +275,28 @@ func TestFreeDeletionWhileItIsOff(t *testing.T) {
 	w.spared(t, "open again", 200*day)
 }
 
+// A server that ran on, but could write nothing for a day or longer, told nobody
+// of an end that came meanwhile. After an hour or a night it comes as they know.
+func TestFreeEndsWhileNothingCanBeWritten(t *testing.T) {
+	for pause, moves := range map[time.Duration]bool{away - time.Hour: false, away + time.Hour: true} {
+		w := sold(t, 1)
+		w.runs(t, now)
+		at := now.Add(10 * day)
+		w.end(t, entity.EndFree{EndsAt: at, DeletesAt: now.Add(30 * day), OrganizationID: 1})
+		w.at = at.Add(-time.Hour)
+		must(t, w.repo.SaveSeen(ctx, entity.PlanFree, w.at))
+		w.at = w.at.Add(pause)
+		must(t, w.seen(ctx))
+		want := at
+		if moves {
+			want = fullHour(w.at.Add(week))
+		}
+		if row := w.row(t, 1); !row.FreeEndsAt.Equal(want) || row.Reopened {
+			t.Errorf("after %v it ends at %v, want %v, open again %v", pause, row.FreeEndsAt, want, row.Reopened)
+		}
+	}
+}
+
 // Two servers that start at once ask once, and one that cannot look does not
 // start: it would close who worked.
 func TestReopenFails(t *testing.T) {

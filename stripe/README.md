@@ -57,7 +57,7 @@ The admins' **Plans** page says how many organizations nothing is decided on, an
 
 ## Without a plan
 
-**As long as a plan is on sale, an organization without one cannot work.** Its people are sent to the **Billing** page, and its agents are refused. Its data stays, unless you turned on [deleting it](#deleting-their-data) where a subscription ended, and whoever created it can export it, or delete their account, in their settings. It works again as soon as it has a plan.
+**As long as a plan is on sale, an organization without one cannot work.** Its people are sent to the **Billing** page, and its agents are refused. Its data stays, unless you turned on [deleting it](#deleting-their-data) where a subscription ended, or [set a date for it](#deleting-the-data-after-free) with the end of Free, and whoever created it can export it, or delete their account, in their settings. Everybody can export the teams they are in, on the Billing page or the one they are sent to. It works again as soon as it has a plan.
 
 - **So it is once Stripe has stopped trying to collect a payment**, until the open invoice is paid. While Stripe still tries, everything works.
 - **Without a clear answer from Stripe nobody is stopped.** What was last read counts.
@@ -76,10 +76,21 @@ When it was off for a day or longer, organizations that had no plan before are n
 
 An admin can have Free end later, for all organizations or for one, which they find by the email address of one of its admins: **Plans → Free → End Free**. The date is at least 7 days ahead. Until it has come it can be moved and taken back.
 
-- **After it, an organization has no plan** until it subscribes, with the trial if it never had one. Its data stays for as long as it has none: nothing deletes it but whoever created the organization, who can export it first. With a plan again, that plan's limits count, also for how long finished tasks are kept.
+- **After it, an organization has no plan** until it subscribes, with the trial if it never had one. Its data stays for as long as it has none, unless you [set a date for it](#deleting-the-data-after-free): else nothing deletes it but whoever created the organization, who can export it first. With a plan again, that plan's limits count, also for how long finished tasks are kept.
 - **Every admin of the organization gets an email** when the date is set, 7 days before and 1 day before, and one when it is taken back. As long as the first cannot be sent to any of them, as when none has an email address, the plan goes on: it ends 7 days after one was sent. It is tried again every hour, and the page says how many are not told yet.
 - **A server that sends no email** ends the plan on the date all the same. The page says so before a date is saved, and the Billing page shows the date.
+- **An organization can keep Free for good**: find it by an admin's email address, then **Keep Free for good**. No date reaches it, and its data is never deleted for want of a plan. It also gets Free back this way if it has none any more. It has the limits of Free, which you can lift for it once nobody else is on Free.
 - **Once nobody has Free, and nobody is left to decide on**, it is no longer among the plans, here or on the Limits page.
+
+### Deleting the data after Free
+
+**Without a date nothing is deleted.** An admin can set one with the end of Free, or later, on the same page: **Their data → Is deleted**. It is for whoever has no plan by then, and no setting in the environment turns it on or off. It needs email on the server and a plan on sale, and is at least 14 days ahead and not before the end. Until it has come it can be moved and taken back, also after Free has ended.
+
+- **The page says before you save how many organizations lose their data**, and **Organizations → Show them** lists each with its admins, its plan and its dates.
+- **Every admin gets an email that names both dates**, a reminder of the end 7 days and 1 day before it, and one 3 days before the data goes. Without a plan the Billing page says the date too. If the first email that names the date goes out late, or the reminder does, the date moves: it is never less than 14 days after the one and 3 days after the other. A date less than 3 days after the end of Free moves for that reason too.
+- **The rest is as for [subscriptions that ended](#deleting-their-data)**: whoever cannot be told loses nothing, Stripe is asked again on the day about who was ever a customer, and nothing goes while a payment page is open or an invoice is not paid.
+- **At most 4 every five minutes**, one at a time and on all servers together, which is about 1,000 in a day. The 10 a day below do not count for them. The files go from the disk or the bucket a little later, as when somebody deletes a task.
+- **Whoever had a trial or a subscription** after Free is not among them. What ended there has its own date.
 
 ## Emails about payments
 

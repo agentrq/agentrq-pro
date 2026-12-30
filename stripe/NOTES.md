@@ -52,8 +52,23 @@
 - **Free's row is never deleted**: it tells a later start that the first plans
   were made, so that a deleted Pro does not come back.
 - **Free that an admin ended is not a subscription that ended.** The two have
-  a status each. After the first nothing is ever deleted, however long ago it
-  was: do not add a number of days.
+  a status each. After the first the data goes on a date that an admin set for
+  it (`free_deletes_at`) and never by a number of days, nor by
+  `AGENTRQ_STRIPE_DELETE_CANCELED_DATA`: without that date it stays, however
+  long ago it was.
+- **From the end of Free on, a date for the data is seen to as a cancelled one's**
+  (`stepCanceled`, `SaveFreeEnded` fills its columns): one way to delete, one set
+  of safeguards. Do not write a second one.
+- **`free_deletes_told` is the date in the last email, not whether one went.** It
+  is 1970 while an email may have gone and nobody knows: any date is told anew
+  then. Empty would have a date that was changed there and back count as told.
+- **Those of Free do not wait for the 10 a day** (`itsTurn`): 840 with one date
+  would take three months. At most `mostAfterFree` go in each `soon`, on all
+  servers, and who waits is not asked about at Stripe until it is their turn.
+- **`free_kept` stands above every date**: no date for all reaches such an
+  organization, and what they bought later and cancelled deletes nothing of
+  theirs either. An admin gives them Free again then: it does not come back by
+  itself. Root's own never gets a date for its data.
 - **What the admins of a cancelled organization were told is of one end**
   (`canceled_ended_at`), and counts for that one alone (`DeletesAt`). Without
   that, who subscribed and cancelled again while the server was away would lose
@@ -477,7 +492,8 @@
   open, not closed. Do not make `away` shorter than a night.
 - **The ends of Free are moved in the same step** (`delayFree`). The first round
   would otherwise end those that came meanwhile, and close people who heard of
-  it long ago or never.
+  it long ago or never. So it is when a server ran on but could write nothing
+  for as long (`seen`), which is why each round begins with that.
 - **The Organization tab names no plan while this add-on runs** (`limit.HasPlans`):
   the one in the row of `authn` is what everybody began with, "Free" also for
   who pays or has none.

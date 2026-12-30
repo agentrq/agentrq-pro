@@ -71,10 +71,19 @@ func sells(p entity.Plan) bool {
 // server did, whoever's data was to be deleted meanwhile is warned again: they
 // could not choose a plan. The others are not, or a server that is off each
 // night would warn them for ever. Whoever's data was deleted before could work.
+// After longer than away the ends of Free move too, as at a start (reopen): a
+// server that ran on but could write nothing told nobody of them.
 func (c *controller) seen(ctx context.Context) error {
 	return c.Repository.Transaction(ctx, func(r repository.Repository) error {
 		now := c.Now()
-		again, err := r.SaveSeenAgain(ctx, entity.PlanFree, now, now.Add(-later))
+		long, err := r.SaveSeenAgain(ctx, entity.PlanFree, now, now.Add(-away))
+		if err == nil && long {
+			err = delayFree(ctx, r, now)
+		}
+		again := long
+		if err == nil && !long {
+			again, err = r.SaveSeenAgain(ctx, entity.PlanFree, now, now.Add(-later))
+		}
 		if err != nil {
 			return err
 		}
