@@ -49,6 +49,8 @@ type move struct {
 	// agentAmount is what an extra agent costs with it, and revision is of the
 	// plan it is to have.
 	agentAmount, revision int64
+	// discounted is whether there is a discount on it.
+	discounted bool
 	// people and invited are who has a seat as it was worked out.
 	people, invited int64
 	// since is when the period that is paid for now began.
@@ -123,7 +125,7 @@ func (c *controller) work(ctx context.Context, who *entity.Buyer, ch entity.Chan
 		agentAmount = 0
 	}
 	return move{
-		was: s, period: ch.Period, turns: ch.Period != period, since: b.PaidFrom, agentAmount: agentAmount, revision: is.Revision, people: people, invited: invited,
+		was: s, period: ch.Period, turns: ch.Period != period, since: b.PaidFrom, agentAmount: agentAmount, revision: is.Revision, people: people, invited: invited, discounted: b.Discounted,
 		is: entity.Next{PlanID: is.ID, PriceID: seat, Seats: ch.Seats, ExtraAgents: ch.ExtraAgents},
 		// Nothing was paid in a trial, so nothing is taken from anybody.
 		atOnce: s.Status == entity.StatusTrial || !less(was, is, prices[s.PriceID], ch, s, had, gets),
@@ -284,7 +286,7 @@ func items(has []entity.Paid, prices map[string]entity.Price, seat, agent entity
 // quote is what m costs, reckoned at the time at.
 func (c *controller) quote(ctx context.Context, m move, at time.Time) (entity.Quote, error) {
 	// Stripe reckons in seconds.
-	q := entity.Quote{AtOnce: m.atOnce, At: at.Truncate(time.Second), From: m.was.PaidUntil, Seats: m.is.Seats, People: m.people, Invited: m.invited, AgentAmount: m.agentAmount, Revision: m.revision}
+	q := entity.Quote{AtOnce: m.atOnce, At: at.Truncate(time.Second), From: m.was.PaidUntil, Seats: m.is.Seats, People: m.people, Invited: m.invited, AgentAmount: m.agentAmount, Revision: m.revision, Discounted: m.discounted}
 	m.to.At = q.At
 	// In a trial nothing is due, and Stripe is not asked: it names the first
 	// payment then, which this is not.
@@ -534,7 +536,7 @@ func (c *controller) NextPayment(ctx context.Context, who entity.Buyer) (entity.
 	}
 	for _, s := range mapper.BoughtToEntity(subs) {
 		if s.ID == b.SubscriptionID {
-			out.Currency, out.OnItsWay = s.Currency, s.OnItsWay
+			out.Currency, out.OnItsWay, out.Discounted = s.Currency, s.OnItsWay, s.Discounted
 		}
 	}
 	return out, nil

@@ -77,6 +77,7 @@
             <dd class="text-sm/6 text-ink tabular-nums">{{ l.value }}<span v-if="l.under" class="block text-xs/5 text-quiet">{{ l.under }}</span></dd>
           </div>
         </dl>
+        <p v-if="facts.length && payment?.discounted" data-test="billing-discounted" class="text-xs/5 text-quiet text-pretty">There is a discount on your subscription, and the payment shown is with whatever is left of it by then. Once it ends, you pay the prices shown here.</p>
       </section>
 
       <section v-if="canChange" aria-labelledby="billing-amounts" class="space-y-5">
@@ -93,7 +94,7 @@
       <p v-if="billing.canSubscribe && trialElsewhereSays(billing)" data-test="billing-trial-elsewhere" class="text-sm/6 text-quiet text-pretty">{{ trialElsewhereSays(billing) }}</p>
 
       <PlanOffers v-if="(canChange || billing.canSubscribe) && !confirming && offers.length" :key="`${billing.plan?.id} ${billing.period}`" :title="canChange ? 'Change your plan' : 'Choose a plan'"
-        :offers="offers" :label="label" :current="canChange ? { id: billing.plan.id, period: billing.period } : null" :seats="canChange ? seatsNow(billing) : billing.people" :most="billing.seatsMost" :invited="canChange ? 0 : billing.invited" :pays="canChange ? null : (o, period, seats) => orderFacts(o, period, seats, { days: trial(billing, o), tax, now, back: billing.hasCustomer, uk: british(billing) })" :terms="billing.terms" :refunds="billing.refunds" :renewals="billing.renewals" :busy="busy" :start="wanted" @take="take">
+        :offers="offers" :label="label" :current="canChange ? { id: billing.plan.id, period: billing.period } : null" :seats="canChange ? seatsNow(billing) : billing.people" :most="billing.seatsMost" :invited="canChange ? 0 : billing.invited" :pays="canChange ? null : (o, period, seats) => orderFacts(o, period, seats, { days: trial(billing, o), tax, now, back: billing.hasCustomer, uk: british(billing) })" :terms="billing.terms" :refunds="billing.refunds" :renewals="billing.renewals" :busy="busy" :discounts="!!(canChange ? payment?.discounted : billing.promotionCodes)" :start="wanted" @take="take">
         <template v-if="canChange">{{ tax && `All prices${tax}. ` }}You see what it costs before anything changes.</template>
         <template v-else>The prices are in US dollars. If you pay in another currency on Stripe's page, each payment follows the exchange rate of its day.</template>
       </PlanOffers>

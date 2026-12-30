@@ -43,6 +43,8 @@ type Subscription struct {
 	PaidFrom, PaidUntil, EndsAt time.Time
 	// Managed is whether Stripe is its seller, which stays so for all time.
 	Managed bool
+	// Discounted is whether there is a discount on it now.
+	Discounted bool
 	// Currency is another one than the prices are in, such as "GBP", that Stripe
 	// turns each payment into; "" for none.
 	Currency string
@@ -104,9 +106,11 @@ type Amount struct {
 }
 
 // Ordered is the page that a subscription was bought on: its id, and whether all
-// is done there. It is not while the first payment is still on its way.
+// is done there. It is not while the first payment is still on its way. Discounted
+// is whether a discount was given on it, which may be used up since.
 type Ordered struct {
 	CheckoutID string
+	Discounted bool
 	Done       bool
 }
 
@@ -146,6 +150,8 @@ type Checkout struct {
 	Items      []Item
 	// TrialDays is how long nothing is paid; 0 for no trial.
 	TrialDays int
+	// PromotionCodes has the page take a code that was made in Stripe.
+	PromotionCodes bool
 	// Managed is whether Stripe is the seller, with Managed Payments.
 	Managed bool
 	// DoneURL is where they come back to after it, and BackURL without it.

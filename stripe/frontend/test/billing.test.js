@@ -295,6 +295,12 @@ describe('a change', () => {
       'Until February 10, 2027 everything stays as it is. From then on you pay $200.00 a year. You can take it back until then.', 'It comes with your 5 additional agent connections.'])
     expect(changeSays({ ...active, plan: null }, { ...more, extraAgents: 0 }, { atOnce: false, recurring: 1, from: at })).toHaveLength(2)
   })
+  it('says of a discount that it can end, and promises no price with it', () => {
+    const ends = 'There is a discount on your subscription. One for a single payment is not in this estimate, and once a discount ends you pay more.'
+    const more = { planId: 2, period: 'month', extraAgents: 7 }
+    expect(changeSays(active, more, { atOnce: true, due: 0, recurring: 2700, recurringTaxed: true, from: at, discounted: true })).toEqual(['It counts at once, and you pay nothing now.', 'From January 27, 2027 Stripe estimates $27.00 a month + tax.', ends])
+    expect(changeSays(active, more, { atOnce: false, recurring: 2700, from: at, discounted: true })).toEqual(['Until January 27, 2027 everything stays as it is. From then on Stripe estimates $27.00 a month. You can take it back until then.', ends])
+  })
   it('says which extra agents are lost, and for whom else it pays', () => {
     const later1 = { atOnce: false, due: 0, recurring: 1, from: at, seats: 1 }
     const says = (b, change, quote = later1) => changeSays({ ...active, ...b }, { planId: 2, period: 'month', extraAgents: 5, ...change }, quote).slice(1)

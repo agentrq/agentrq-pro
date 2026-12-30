@@ -254,7 +254,7 @@ func subscription(sub *stripe.Subscription) Subscription {
 	out := Subscription{
 		ID: sub.ID, Status: statuses[sub.Status], Trial: sub.TrialStart > 0, BeganAt: unix(sub.StartDate), EndedAt: unix(sub.EndedAt),
 		Over:   sub.Status == stripe.SubscriptionStatusCanceled || sub.Status == stripe.SubscriptionStatusIncompleteExpired,
-		EndsAt: unix(sub.CancelAt), TrialEnded: unix(sub.TrialEnd), Managed: sub.ManagedPayments != nil && sub.ManagedPayments.Enabled,
+		EndsAt: unix(sub.CancelAt), TrialEnded: unix(sub.TrialEnd), Discounted: len(sub.Discounts) > 0, Managed: sub.ManagedPayments != nil && sub.ManagedPayments.Enabled,
 		Refused: sub.CancellationDetails != nil && sub.CancellationDetails.Comment == refusedTrial,
 	}
 	if theirs := sub.PresentmentDetails; theirs != nil && theirs.PresentmentCurrency != sub.Currency {

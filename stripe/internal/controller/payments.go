@@ -178,6 +178,10 @@ func (c *controller) tellOfPayment(ctx context.Context, n notice, was entity.Sub
 		}
 		prices := mapper.PricesToEntity(rows)
 		l.Amount, l.Period = mapper.AmountToEntity(amount), prices[price].Period
+		l.Discounted, l.Price, l.Seats, l.Extra = b.Discounted, prices[price], s.Seats, s.ExtraAgents
+		if l.Changes {
+			l.Seats, l.Extra = s.Next.Seats, s.Next.ExtraAgents
+		}
 		if n.kind == entity.NoticeRenews && l.Period != entity.PeriodYear && prices[s.PriceID].Period != entity.PeriodYear {
 			return nil // a change to the year was planned, and is not any more
 		}
@@ -213,6 +217,8 @@ func (c *controller) tellOfPayment(ctx context.Context, n notice, was entity.Sub
 			return c.stillOpen(ctx, claim)
 		}
 		l.Consent, l.PaysAt = mapper.ConsentToEntity(row), s.PaidUntil
+		// One for a single payment may have left the subscription already.
+		l.Discounted = page.Discounted || b.Discounted
 		if !s.PaysAgain() {
 			l.EndsOn = s.EndsAt
 		}

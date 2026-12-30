@@ -344,6 +344,18 @@
 - **The first payment of a trial names only the amount Stripe gave**, and no
   amount for later payments: a credit or a discount makes our own sum wrong, and
   the first payment smaller than the next.
+- **A discount is Stripe's to reckon, and it ends.** Of what is charged with one
+  only Stripe's next payment is named, and beside it the prices without it, as
+  they were agreed to or are paid (`begun`, `withoutDiscount`), not added up
+  anew. Never put
+  Stripe's `recurring` preview into an email: it leaves out a discount for one
+  payment, has one for some months in it as if it stayed, and is not made for
+  trials.
+- **A discount for one payment can be gone from the subscription** while the
+  checkout still names it: `begun` looks at both. The code itself is not kept.
+- **Without codes and without a discount nothing says "discount"**: page, emails
+  and requests are as they were before there were codes. So the page is told of
+  each (`promotionCodes`, `discounted`), and says nothing by itself.
 - **The end of a trial is said once, in the headline, and not as a warning**:
   whoever just bought has done nothing wrong.
 - **`limit.Plan` has `Seats` beside `People`**: the agents count by what is paid

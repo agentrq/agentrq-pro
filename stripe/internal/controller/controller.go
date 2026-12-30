@@ -22,6 +22,7 @@ import (
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
 	"github.com/agentrq/agentrq-pro/stripe/internal/repository"
 	"github.com/agentrq/agentrq-pro/stripe/internal/service"
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 const (
@@ -64,6 +65,10 @@ type (
 		Called func(name, owner string) string
 		// Managed is whether Stripe is the seller, with Managed Payments.
 		Managed bool
+		// PromotionCodes has Stripe's page take a code, and Count counts those
+		// pages for the telemetry.
+		PromotionCodes bool
+		Count          func(context.Context, addon.Count)
 		// Support is the email address that whoever wants their money back is to
 		// write to; "" for none.
 		Support string

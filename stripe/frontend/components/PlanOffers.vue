@@ -23,6 +23,7 @@
       <p id="billing-start-help" data-test="billing-start-help" aria-live="polite" class="basis-full sm:basis-64 sm:flex-1 text-xs/5 text-pretty" :class="wrong ? 'text-red-600 dark:text-red-400' : 'text-quiet'">{{ wrong ? wrongNumber(seats, most) : `One for each user. You are ${plural(seats, 'person', 'people')} now, and can add seats later.` }}</p>
     </div>
     <p data-test="billing-own-agents" class="text-xs/5 text-quiet text-pretty">You connect your own agents, such as Claude Code or Codex; AgentRQ doesn’t include any.</p>
+    <p v-if="discounts" data-test="billing-before-discounts" class="text-xs/5 text-quiet text-pretty">All amounts below are before discounts.{{ pays ? ' You can enter a promotion code on Stripe’s page, which shows what you pay with it.' : '' }}</p>
     <ul v-if="shown.length" class="border-t border-line">
       <li v-for="o in shown" :key="o.id" data-test="billing-offer" class="py-5 border-b border-line grid gap-x-8 gap-y-4 sm:grid-cols-[minmax(0,1fr)_auto]">
         <div class="min-w-0">
@@ -99,6 +100,8 @@ const props = defineProps({
   // What the second box says, by the period; kept as shown too.
   renewals: { type: Object, default: () => ({}) },
   busy: Boolean,
+  // Whether they may pay less than is shown here: with a code, or a discount they have.
+  discounts: Boolean,
   // The period that is shown first, of an address: anything, or none.
   start: { type: String, default: '' },
 })

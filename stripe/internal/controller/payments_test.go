@@ -117,6 +117,54 @@ func TestToldBeforeAPayment(t *testing.T) {
 	}
 }
 
+// A reminder with a discount names Stripe's amount, that it can end with it, and
+// the prices without it. Without a discount, or a payment after it, nothing of that.
+func TestRemindedOfADiscount(t *testing.T) {
+	const has = " There is a discount on your subscription, and the amount above is with whatever is left of it by then. It can end with that payment."
+	paid := now.Add(100 * day)
+	for name, tc := range map[string]struct {
+		period entity.Period
+		change func(*stripetest.Subscription)
+		says   string
+		not    string
+	}{
+		"a trial": {entity.PeriodMonth, func(s *stripetest.Subscription) { s.Status = "trialing" },
+			"You then pay $0.00 for the first time. It renews by itself every month until you cancel.\n\n" + has[1:] + " Without it you pay the standard prices: 1 seat for $20.00 a month each.\n\nIf you do not want that,", "tax"},
+		"a trial in the United Kingdom": {entity.PeriodMonth, func(s *stripetest.Subscription) { s.Status, s.Country = "trialing", "GB" },
+			has[1:] + " Without it you pay the standard prices: 1 seat for $20.00 a month each.\n\nWhat you pay if you do not cancel before then:\n- $0.00 on ", "tax"},
+		"a year, with agents, of Stripe's own": {entity.PeriodYear, func(s *stripetest.Subscription) { s.Seats, s.Agents, s.Managed = 3, 2, true },
+			has[1:] + " Without it you pay the standard prices: 3 seats for $200.00 a year each and 2 additional agent connections for $10.00 a year each, + tax where it applies.", "month"},
+		"a change that waits": {entity.PeriodYear, func(s *stripetest.Subscription) {
+			s.Schedule, s.Next = "sub_sched_9", &stripetest.Subscription{Seats: 2, Price: s.Price}
+		}, "Without it you pay the standard prices: 2 seats for $200.00 a year each.", "1 seat"},
+		"a change to a price of Stripe's": {entity.PeriodYear, func(s *stripetest.Subscription) {
+			s.Schedule, s.Next = "sub_sched_9", &stripetest.Subscription{Seats: 1, Price: "price_foreign"}
+		}, "It can end with that payment.\n\nIf you do not want that,", "standard prices"},
+		"none after it": {entity.PeriodYear, func(s *stripetest.Subscription) {
+			s.Country, s.PaysUntil, s.CancelAt = "GB", paid.AddDate(1, 0, 0).Unix(), paid.AddDate(1, 0, 0).Unix()
+		}, "nothing is due after that", "discount"},
+		"no discount": {entity.PeriodYear, func(s *stripetest.Subscription) { s.Discount = "" }, "You then pay $200.00 for the next year", "discount"},
+	} {
+		w := subscribed(t, tc.period)
+		w.hold(t, func(s *stripetest.Subscription) {
+			s.PaidUntil, s.Discount, s.Managed = paid.Unix(), "di_checkout", false
+			tc.change(s)
+		})
+		_, err := w.Refresh(ctx, 1)
+		must(t, err)
+		w.reminded(t, paid.Add(-2*day))
+		var body string
+		for _, b := range w.bodies {
+			if strings.Contains(b, "You then pay ") {
+				body = b
+			}
+		}
+		if !strings.Contains(body, tc.says) || strings.Contains(body, tc.not) {
+			t.Errorf("%s: want %q and not %q: %q", name, tc.says, tc.not, w.bodies)
+		}
+	}
+}
+
 // Nobody is told of a payment that does not come, or by the month.
 func TestNotToldOfAPayment(t *testing.T) {
 	for name, change := range map[string]func(*stripetest.Subscription){

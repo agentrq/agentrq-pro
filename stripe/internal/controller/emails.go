@@ -33,6 +33,11 @@ type (
 		// nothing is paid after EndsAt; zero otherwise.
 		Trial bool
 		Last  time.Time
+		// Discounted is that there is a discount on it, which can end. Seats at
+		// Price, and Extra agents, are what is paid for without one.
+		Discounted   bool
+		Seats, Extra int64
+		Price        entity.Price
 		// British is that the buyer may live in the United Kingdom, and Before
 		// what they paid at PaidAt for the period that runs, with the tax if there
 		// was any; PaidAt is zero for nothing yet.
@@ -113,7 +118,7 @@ func trialEnds(l letter) (string, string) {
 		every = " every " + p
 	}
 	return "Your trial ends on " + whole(l.EndsAt),
-		fmt.Sprintf("The trial of your organization \"%s\" on %s ends on %s. You then pay %s for the first time. It renews by itself%s until you cancel.", l.Organization, l.Origin, date(l.EndsAt), dollars(l.Amount), every) + inTheirs(l) + howToCancel(l)
+		fmt.Sprintf("The trial of your organization \"%s\" on %s ends on %s. You then pay %s for the first time. It renews by itself%s until you cancel.", l.Organization, l.Origin, date(l.EndsAt), dollars(l.Amount), every) + withoutDiscount(l) + inTheirs(l) + howToCancel(l)
 }
 
 func renews(l letter) (string, string) {
@@ -125,7 +130,28 @@ func renews(l letter) (string, string) {
 		next = " for the next " + p
 	}
 	return "Your subscription renews on " + whole(l.EndsAt),
-		fmt.Sprintf("The subscription of your organization \"%s\" on %s renews by itself on %s%s. You then pay %s%s, and need not do anything for it.", l.Organization, l.Origin, date(l.EndsAt), with, dollars(l.Amount), next) + inTheirs(l) + howToCancel(l)
+		fmt.Sprintf("The subscription of your organization \"%s\" on %s renews by itself on %s%s. You then pay %s%s, and need not do anything for it.", l.Organization, l.Origin, date(l.EndsAt), with, dollars(l.Amount), next) + withoutDiscount(l) + inTheirs(l) + howToCancel(l)
+}
+
+// withoutDiscount is what whoever has a discount has to know of an amount that it
+// is taken off: that it ends, and the prices then. They are not added up: what is
+// charged is Stripe's to say.
+func withoutDiscount(l letter) string {
+	if !l.Discounted || !l.Last.IsZero() {
+		return ""
+	}
+	says := "\n\nThere is a discount on your subscription, and the amount above is with whatever is left of it by then. It can end with that payment."
+	if every := periodNames[l.Price.Period]; every != "" {
+		says += fmt.Sprintf(" Without it you pay the standard prices: %s for %s a %s each", many(l.Seats, "seat"), usd(l.Price.Amount), every)
+		if l.Extra > 0 {
+			says += fmt.Sprintf(" and %s for %s a %s each", many(l.Extra, "additional agent connection"), usd(l.Price.AgentAmount), every)
+		}
+		if l.Managed {
+			says += ", + tax where it applies"
+		}
+		says += "."
+	}
+	return says
 }
 
 // inTheirs is what whoever pays in a currency of their own has to know of an
@@ -194,7 +220,11 @@ func begun(l letter) (string, string) {
 	if o.AgentAmount > 0 {
 		facts = append(facts, fmt.Sprintf("no additional agent connections; one that you add costs %s a %s", usd(o.AgentAmount), every))
 	}
-	pay, again := fmt.Sprintf("%s%s every %s, until you cancel", usd(cents), tax, every), ""
+	before := ""
+	if l.Discounted {
+		before = " before any discount"
+	}
+	pay, again := fmt.Sprintf("%s%s every %s%s, until you cancel", usd(cents), tax, every, before), ""
 	if o.Period == entity.PeriodYear {
 		pay += "; that is about " + usd((cents+6)/12) + " a month"
 		if tax != "" {
@@ -210,6 +240,10 @@ func begun(l letter) (string, string) {
 		}
 	}
 	facts = append(facts, pay)
+	if l.Discounted {
+		// Nothing of how much or how long: Stripe's own amount is below.
+		facts = append(facts, "a discount was given on these prices. It can be for one payment, for some time or for all of them. Once it ends, you pay the prices above")
+	}
 	// The server's words, as they were when the page asked; nothing of an order
 	// from before they were kept. They name every reminder, also where the page
 	// took them to live outside the United Kingdom and showed fewer: whoever

@@ -35,6 +35,9 @@ import (
 // block is the config block the add-on reads.
 const block = "stripe"
 
+// codesEnv enables code entry at the next start, like the admin setting.
+const codesEnv = "AGENTRQ_STRIPE_PROMOTION_CODES"
+
 // The secrets come from the environment alone. They are not in the block, whose
 // settings are stored and shown to the admins.
 const (
@@ -51,7 +54,8 @@ const (
 var AddOn = addon.AddOn{
 	Name:       "stripe",
 	Block:      block,
-	Defaults:   []byte("enabled: false\nallowLiveKey: false\nmanagedPayments: true\ntermsVersion: \"\"\nsupportEmail: \"\"\n"),
+	Defaults:   []byte("enabled: false\nallowLiveKey: false\nmanagedPayments: true\npromotionCodes: false\ntermsVersion: \"\"\nsupportEmail: \"\"\n"),
+	Telemetry:  []addon.TelemetryAction{{Name: controller.ActionPromotionCheckout}},
 	EnabledEnv: "AGENTRQ_STRIPE_ENABLED",
 	Models:     []any{&model.Subscription{}, &model.Plan{}, &model.Product{}, &model.Price{}, &model.Record{}, &model.Trial{}, &model.Consent{}, &model.Notice{}},
 	Sealed:     &addon.Sealed{}, // no table holds anything sealed
@@ -76,6 +80,8 @@ type config struct {
 	AllowLiveKey bool `yaml:"allowLiveKey"`
 	// ManagedPayments has Stripe be the seller, which takes care of the taxes.
 	ManagedPayments bool `yaml:"managedPayments"`
+	// PromotionCodes has Stripe's page take the codes that were made there.
+	PromotionCodes bool `yaml:"promotionCodes"`
 	// TermsVersion is which of the terms at app.termsUrl whoever subscribes
 	// accepts, such as their date; empty for none.
 	TermsVersion string `yaml:"termsVersion"`
@@ -148,9 +154,11 @@ func build(h addon.Host) (addon.Parts, error) {
 	}
 	c := controller.New(controller.Params{
 		Repository: repository.New(h.DB), Service: asked, Now: time.Now, NewID: newID, Origin: h.Origin, Managed: cfg.ManagedPayments,
-		Terms:   terms,
-		Support: cfg.SupportEmail,
-		Allowed: limit.ValuesOf,
+		Count:          h.Count,
+		PromotionCodes: cfg.PromotionCodes || os.Getenv(codesEnv) == "true",
+		Terms:          terms,
+		Support:        cfg.SupportEmail,
+		Allowed:        limit.ValuesOf,
 		ActiveAgents: func(ctx context.Context, userID int64) (int64, error) {
 			return limit.Count(h.DB(ctx), limit.Agents, userID)
 		},
