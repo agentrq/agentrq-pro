@@ -33,7 +33,7 @@ var codes = map[string]int16{
 	"preset.created": 30, "preset.updated": 31, "preset.deleted": 32, "session.created": 33,
 	"session.started": 34, "session.resumed": 35, "session.refused": 36, "session.inputRequested": 37,
 	"session.killed": 38, "session.ended": 39, "workspace.gitSyncPushed": 40,
-	TestEventType: 41, VerificationEventType: 42,
+	TestEventType: 41, VerificationEventType: 42, "task.blockersUpdated": 43,
 }
 
 // eventNames is each event's type by its code, for reading a delivery.
