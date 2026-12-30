@@ -337,6 +337,42 @@ func TestServer_ProjectsMoveWithTheirAccount(t *testing.T) {
 }
 
 // Projects past the organization's limit stay out, and the check says so.
+// A trigger that makes issues in a project makes them in the project here, and
+// whoever approves the import is shown it first; one whose project stays out
+// does too.
+func TestServer_TriggersMoveWithTheirProjects(t *testing.T) {
+	old, was := moving(t)
+	event := text(old.ok(alice, "POST", "/events", `{"name":"deployed"}`), "event", "id")
+	gone := text(old.ok(alice, "POST", "/teams/"+was.team+"/projects", `{"name":"Later"}`), "project", "id")
+	for project, title := range map[string]string{was.project: "Check it", gone: "Plan it"} {
+		old.ok(alice, "POST", "/events/"+event+"/triggers", `{"targetKind":"project","targetId":"`+project+`","title":"`+title+`","body":"after a deploy"}`)
+	}
+	_, file := accountdatatest.Export(old.Server, alice)
+	if strings.Contains(accountdatatest.Section(file, "projects"), "Check it") {
+		t.Error("the section repeats a trigger")
+	}
+
+	s := serve(t, "{enabled: true, maxProjectsPerTeam: 1}")
+	s.AddUser(erin, "Alice, moved")
+	status, checked := accountdatatest.Upload(s.Server, erin, file, false)
+	shown := checked.Import.Counts.ActiveTriggers
+	if status != http.StatusOK || len(shown) != 1 || !strings.Contains(shown[0], "Check it") || !strings.Contains(shown[0], "Launch") || !strings.Contains(strings.Join(checked.Import.Counts.Skipped, "\n"), `trigger "Plan it" is left out`) {
+		t.Fatalf("checked: %d %+v", status, checked)
+	}
+	if done := accountdatatest.Import(s.Server, erin, file); done.Import.Status != "done" || !slices.Equal(done.Import.Counts.ActiveTriggers, shown) {
+		t.Fatalf("imported: %+v, the check showed %v", done, shown)
+	}
+	var project projectmodel.Project
+	if err := s.DB().Take(&project).Error; err != nil {
+		t.Fatal(err)
+	}
+	event = text(s.ok(erin, "GET", "/events", ""), "events", 0, "id")
+	triggers := s.ok(erin, "GET", "/events/"+event+"/triggers", "")
+	if got := each(triggers, "targetId", "triggers"); !slices.Equal(got, []string{b62(project.ID)}) || project.Name != "Launch" || text(triggers, "triggers", 0, "body") != "after a deploy" {
+		t.Errorf("the triggers are %v, of the project %+v", triggers, project)
+	}
+}
+
 func TestServer_AnImportKeepsToTheLimitOnProjects(t *testing.T) {
 	old, was := moving(t)
 	old.ok(alice, "POST", "/teams/"+was.team+"/projects", `{"name":"Second"}`)

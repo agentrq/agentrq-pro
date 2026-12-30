@@ -273,8 +273,12 @@ func FromSectionToAccountDataImportEntity(in addon.AccountDataImport) (projecten
 	if err := accountdata.Read("projects", in.Data, maxAccountRecords, &s); err != nil {
 		return projectentity.AccountDataImport{}, err
 	}
+	triggers := make(map[int64]int64, len(in.Triggers))
+	for _, t := range in.Triggers {
+		triggers[t.ID] = t.TargetID
+	}
 	return projectentity.AccountDataImport{
-		AccountID: in.AccountID, Cutoff: in.Cutoff, Workspaces: in.Workspaces, HasTask: in.HasTask,
+		AccountID: in.AccountID, Cutoff: in.Cutoff, Workspaces: in.Workspaces, HasTask: in.HasTask, Triggers: triggers,
 		Team: func(id int64) (int64, bool) { return in.NewID("teams", id) },
 		Data: projectentity.AccountData{People: s.People, Teams: each(s.Teams, func(t accountTeam) projectentity.AccountTeam {
 			return projectentity.AccountTeam{ID: accountdata.ParseID(t.ID), Key: t.IssueKey, LastNumber: t.LastNumber, Projects: each(t.Projects, fromAccountProject)}

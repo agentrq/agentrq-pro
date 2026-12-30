@@ -26,6 +26,7 @@ type Answer struct {
 		Counts struct {
 			Workspaces, Tasks, Unchanged int
 			Skipped                      []string
+			ActiveTriggers               []string
 			AddOns                       []struct {
 				Label string
 				Count int

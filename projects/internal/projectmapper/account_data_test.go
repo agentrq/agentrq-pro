@@ -92,13 +92,13 @@ func TestAccountDataSurvivesTheFile(t *testing.T) {
 		t.Errorf("of the rows\n%+v\nwant\n%+v", d, want)
 	}
 	section := FromAccountDataEntityToSection(d)
-	in := addon.AccountDataImport{AccountID: 5, PersonID: 6, Data: section, Cutoff: at, Workspaces: map[int64]int64{site: 7}, HasTask: func(id int64) bool { return id == task },
+	in := addon.AccountDataImport{AccountID: 5, PersonID: 6, Data: section, Cutoff: at, Workspaces: map[int64]int64{site: 7}, HasTask: func(id int64) bool { return id == task }, Triggers: []addon.AccountDataTrigger{{ID: 40, EventID: 41, TargetID: 42}},
 		NewID: func(name string, id int64) (int64, bool) { return id + 1, name == "teams" }}
 	if strings.Contains(string(section), monoflake.ID(bobsTask).String()) {
 		t.Errorf("the file has the id of Bob's task: %s", section)
 	}
 	got, err := FromSectionToAccountDataImportEntity(in)
-	if err != nil || !reflect.DeepEqual(got.Data, want) || got.AccountID != 5 || !got.Cutoff.Equal(at) || got.Workspaces[site] != 7 || !got.HasTask(task) {
+	if err != nil || !reflect.DeepEqual(got.Data, want) || got.AccountID != 5 || !got.Cutoff.Equal(at) || got.Workspaces[site] != 7 || !got.HasTask(task) || !reflect.DeepEqual(got.Triggers, map[int64]int64{40: 42}) {
 		t.Errorf("read back %+v, %v", got, err)
 	}
 	if here, ok := got.Team(team); here != team+1 || !ok {

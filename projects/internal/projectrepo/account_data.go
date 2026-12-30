@@ -134,7 +134,7 @@ func (r *AccountStore) AccountState(ctx context.Context, accountID int64, teamID
 		func() error { return teams.Teams(r.conn(ctx)).Where("id IN ?", teamIDs).Scan(&here).Error },
 		func() error { return in().Find(&keys).Error },
 		func() error { return in().Find(&rows).Error },
-		func() error { return in().Select("id, team_id, status").Find(&out.Projects).Error },
+		func() error { return in().Select("id, team_id, name, status").Find(&out.Projects).Error },
 		func() error {
 			return teams.TeamsWithOthers(r.conn(ctx), accountID, now).Where("id IN ?", teamIDs).Scan(&peopled).Error
 		},

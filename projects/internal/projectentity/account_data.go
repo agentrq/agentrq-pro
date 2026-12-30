@@ -156,4 +156,7 @@ type AccountDataImport struct {
 	Workspaces map[int64]int64
 	Team       func(id int64) (int64, bool)
 	HasTask    func(id int64) bool
+	// Triggers are the project of the file each trigger makes its issues in,
+	// by the trigger's id there.
+	Triggers map[int64]int64
 }
