@@ -103,6 +103,9 @@ func (c *Controller) Export(ctx context.Context, accountID, teamID int64, w addo
 		out.Projects += p.Projects
 		out.Issues += p.Issues
 		maps.Copy(others, p.People)
+		if p.Missing != "" {
+			out.Missing = append(out.Missing, p.Missing)
+		}
 	}
 	for _, m := range d.Members {
 		delete(others, m.ID)

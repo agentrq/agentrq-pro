@@ -47,13 +47,16 @@ func accountData(store *projectrepo.DataStore, data *projectdata.Controller) *ad
 // exports is what writes Projects' part of a team's file, once Build has run.
 var exports atomic.Pointer[projectdata.Controller]
 
+// projectsOff is what whoever exports a team is told while Projects is off.
+const projectsOff = "Projects are turned off on this server, so none are in this file. If the team has any, have them turned on again first, and export the team once more."
+
 // teamData writes Projects' part of a team's file: nothing while the add-on is
 // off, whose pages show nobody the projects either.
 func teamData(ctx context.Context, teamID int64, w addon.DataFileWriter) (teamentity.TeamDataPart, error) {
 	data := exports.Load()
 	if data == nil {
-		return teamentity.TeamDataPart{}, nil
+		return teamentity.TeamDataPart{Missing: projectsOff}, nil
 	}
 	wrote, err := data.Export(ctx, teamID, w)
-	return teamentity.TeamDataPart(wrote), err
+	return teamentity.TeamDataPart{Projects: wrote.Projects, Issues: wrote.Issues, People: wrote.People}, err
 }

@@ -115,7 +115,7 @@ func aSkill(id int64) ([]addon.SkillFile, error) {
 }
 
 func projects(w addon.DataFileWriter) ([]teamentity.TeamDataPart, error) {
-	return []teamentity.TeamDataPart{{Projects: 2, Issues: 5, People: map[int64]string{alice: "Alice", 40: "Dave, before"}}, {}}, w.Add("projects", 1, 2)
+	return []teamentity.TeamDataPart{{Projects: 2, Issues: 5, People: map[int64]string{alice: "Alice", 40: "Dave, before"}}, {Missing: "No boards."}}, w.Add("projects", 1, 2)
 }
 
 // A team's file has the addresses of its members alone, names whoever left, and
@@ -126,7 +126,7 @@ func TestExport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (teamentity.TeamDataExported{Projects: 2, Issues: 5, Addresses: 2, SkillsLost: []string{"lost"}}); !reflect.DeepEqual(wrote, want) || s.asked != [2]int64{core, alice} {
+	if want := (teamentity.TeamDataExported{Projects: 2, Issues: 5, Addresses: 2, SkillsLost: []string{"lost"}, Missing: []string{"No boards."}}); !reflect.DeepEqual(wrote, want) || s.asked != [2]int64{core, alice} {
 		t.Errorf("wrote %+v of %v, want %+v", wrote, s.asked, want)
 	}
 	type person struct{ ID, Name, Email string }

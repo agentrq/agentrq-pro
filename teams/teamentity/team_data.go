@@ -84,6 +84,9 @@ type TeamDataPart struct {
 	Projects int
 	Issues   int
 	People   map[int64]string
+	// Missing is a sentence for whoever exports, when the add-on could not
+	// write its part; "" when it did.
+	Missing string
 }
 
 // TeamDataExported is what a team's file holds. SkillsLost are those left out,
@@ -93,4 +96,6 @@ type TeamDataExported struct {
 	Issues     int
 	Addresses  int
 	SkillsLost []string
+	// Missing says what other add-ons could not write.
+	Missing []string
 }

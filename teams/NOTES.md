@@ -112,7 +112,10 @@ account skills are in [AgentRQ's notes on skills](https://github.com/agentrq/age
   out of a skill, or where Git Sync pushes, only that it does.
 - **The file is written in portions**, a skill or a page of issues at a time.
   An add-on on Teams writes its own lists into it (`Hooks.TeamData`) and says
-  whom it named. So `people` come last, and no list may have another's name.
+  whom it named, or that it is off (`Missing`), which whoever exports is told.
+  So `people` come last, and no list may have another's name.
+- **An export's notes are sent in one header**, of which a proxy may take 4 KB:
+  few, and with names cut short.
 - **The team's activity says who exported it before anybody has the file**: an
   export that cannot be recorded fails. The audit line (`team.export`) comes
   from AgentRQ's `Exported`, with ids and counts, and a code for an error, whose

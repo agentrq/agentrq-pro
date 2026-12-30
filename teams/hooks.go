@@ -57,7 +57,7 @@ type Hooks struct {
 	// TeamData writes the add-on's part of a team's file, in lists no other
 	// has. Unlike the others it follows no change: it reads what any member of
 	// the team may, and whoever asked is one. While the add-on is off it writes
-	// nothing.
+	// nothing, and says so (Missing).
 	TeamData func(ctx context.Context, teamID int64, w addon.DataFileWriter) (teamentity.TeamDataPart, error)
 }
 

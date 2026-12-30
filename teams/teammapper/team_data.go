@@ -7,6 +7,7 @@ package teammapper
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"time"
@@ -169,14 +170,18 @@ func ToTeamExportedActivityModel(id int64, at time.Time, accountID, teamID int64
 
 // FromTeamDataExportedToNotes says what is missing from a team's file.
 func FromTeamDataExportedToNotes(e teamentity.TeamDataExported) []addon.DataNote {
+	var out []addon.DataNote
+	for _, what := range e.Missing {
+		out = append(out, addon.DataNote{Text: what})
+	}
 	if len(e.SkillsLost) == 0 {
-		return nil
+		return out
 	}
 	names := make([]string, len(e.SkillsLost))
 	for i, name := range e.SkillsLost {
 		names[i] = strconv.Quote(name)
 	}
-	return []addon.DataNote{{Text: "Skills that are not in the file, as their own files could not be read: " + accountdata.Names(names) + ". Save them again, then export the team once more."}}
+	return append(out, addon.DataNote{Text: "Skills that are not in the file, as their own files could not be read: " + accountdata.Names(names) + ". Save them again, then export the team once more."})
 }
 
 // ExportFailure is why a team was not exported, as an audit line has it: a code
@@ -192,13 +197,20 @@ func ExportFailure(err error) string {
 	return "error"
 }
 
-// FromAccountDataToExportNotes says, for each team of an account that is about
-// to be exported, that it has a file of its own, and where.
+// notedTeams is how many teams an account's export links to one by one. All
+// notes are sent in one header, of which a proxy may take no more than 4 KB.
+const notedTeams = 3
+
+// FromAccountDataToExportNotes says of the teams of an account that is about to
+// be exported that each has a file of its own, and where.
 func FromAccountDataToExportNotes(d teamentity.AccountData) []addon.DataNote {
-	out := make([]addon.DataNote, len(d.Teams))
-	for i, t := range d.Teams {
-		out[i] = addon.DataNote{Text: "The team " + strconv.Quote(t.Name) + " and its projects are not in this file. A team has an export of its own.",
-			Link: "/teams/" + accountdata.FormatID(t.ID) + "/settings?tab=data", LinkText: "Export the team"}
+	var out []addon.DataNote
+	for _, t := range d.Teams[:min(len(d.Teams), notedTeams)] {
+		out = append(out, addon.DataNote{Text: fmt.Sprintf("The team %.40q and its projects are not in this file. A team has an export of its own.", t.Name),
+			Link: "/teams/" + accountdata.FormatID(t.ID) + "/settings?tab=data", LinkText: "Export the team"})
+	}
+	if more := len(d.Teams) - len(out); more > 0 {
+		out = append(out, addon.DataNote{Text: accountdata.Some(more, "more team of yours is", "more teams of yours are") + " not in this file either. Export each in its settings, under Export."})
 	}
 	return out
 }

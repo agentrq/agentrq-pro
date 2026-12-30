@@ -206,12 +206,12 @@ func moving(t *testing.T) (*served, moved) {
 func TestServer_ATeamsFileHasItsProjects(t *testing.T) {
 	f := &accountdatatest.File{}
 	exports.Store(nil)
-	if part, err := teamData(t.Context(), 1, f); err != nil || part.Projects != 0 || len(f.Names()) != 0 {
-		t.Errorf("while Projects is off it writes %v, %v", f.Names(), err)
+	if part, err := teamData(t.Context(), 1, f); err != nil || part.Projects != 0 || part.Missing != projectsOff || len(f.Names()) != 0 {
+		t.Errorf("while Projects is off it writes %v and says %q, %v", f.Names(), part.Missing, err)
 	}
 	s, was := moving(t)
 	part, err := teamData(t.Context(), accountdata.ParseID(was.team), f)
-	if err != nil || part.Projects != 1 || part.Issues != 3 || !maps.Equal(part.People, map[int64]string{alice: "Alice Archer", bob: "Bob Builder"}) {
+	if err != nil || part.Projects != 1 || part.Issues != 3 || part.Missing != "" || !maps.Equal(part.People, map[int64]string{alice: "Alice Archer", bob: "Bob Builder"}) {
 		t.Fatalf("wrote %+v, %v", part, err)
 	}
 	for _, want := range []string{`"issueKey":"CTX"`, `"name":"Launch"`, `"name":"Beta"`, "Bob's words", `"dueDate":"2027-01-10"`, "https://github.com/acme/app/pull/12", was.site, was.bobs, was.doc, was.task, b62(alice), b62(bob)} {
