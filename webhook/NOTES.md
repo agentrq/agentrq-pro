@@ -138,6 +138,8 @@ A workspace's **webhooks** are sent its events (`task.created`, `workspace.merge
     the server's transaction calls nobody; the host's client then refuses a
     private address. So nothing is sent to an imported address before that.
   - **No sentence names a URL**, which may hold a token: the server emails them.
+    The texts for the approval do (`agentText`): the supervisor's tool reads
+    URL and description, and AgentRQ shows those on the page alone.
   - **No table says what came in.** One made before the last file is not
     brought in again, nor one of the same workspace made in the same
     millisecond: a file's time is that of the export's start, and a webhook

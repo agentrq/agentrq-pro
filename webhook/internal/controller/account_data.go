@@ -92,7 +92,7 @@ func (c *controller) ImportAccountData(ctx context.Context, r Repository, in ent
 // planAccountData is what in brings in, each webhook held to the rules for a
 // typed one but the endpoint check, which turning it on makes: nothing here
 // calls an endpoint. No sentence holds a URL, which may carry a token: the
-// server emails them.
+// server emails them. Texts it only shows to whoever imports, and has a URL.
 func (c *controller) planAccountData(ctx context.Context, r Repository, in entity.AccountDataImport) ([]entity.StoredWebhook, addon.AccountDataResult, error) {
 	none := addon.AccountDataResult{}
 	rows, err := r.OwnWorkspaces(ctx, in.AccountID)
@@ -156,6 +156,7 @@ func (c *controller) planAccountData(ctx context.Context, r Repository, in entit
 			into = append(into, name)
 		}
 		out = append(out, stored)
+		result.Texts = append(result.Texts, agentText(stored.Webhook, ws.Name))
 		coming[ws.ID]++
 	}
 	if gone > 0 {
@@ -189,6 +190,12 @@ func (c *controller) refused(stored *entity.StoredWebhook, w entity.AccountWebho
 		return refusal.Message
 	}
 	return ""
+}
+
+// agentText is what the supervisor's tool answers of the webhook in the file's
+// words.
+func agentText(w entity.Webhook, workspace string) addon.DataText {
+	return addon.DataText{Label: "Webhooks, which your supervisor can read", Title: strconv.Quote(workspace), Text: strings.TrimSpace(w.URL + "\n" + w.Description)}
 }
 
 // nameOf names a webhook by its place in its workspace's list and what it is
