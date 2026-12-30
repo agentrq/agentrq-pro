@@ -7,11 +7,14 @@ package teamskill
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
 	"github.com/agentrq/agentrq-pro/teams/teamrepo"
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -92,6 +95,53 @@ func (c *controller) GitFiles(ctx context.Context, skillID int64) ([]addon.Skill
 			return nil, fmt.Errorf("load %s of team skill %d: %w", f.Path, skillID, err)
 		}
 		out = append(out, addon.SkillFile{Path: f.Path, Content: content})
+	}
+	return out, nil
+}
+
+func (c *controller) CheckTeamSkill(name string, files map[string]string) (string, string, error) {
+	canonical, err := c.rules.CanonicalName(name)
+	if err != nil {
+		return "", "", err
+	}
+	if most := c.rules.MaxFiles(); len(files) > most {
+		return "", "", fmt.Errorf("it has %d files, and a skill has at most %d", len(files), most)
+	}
+	for _, path := range slices.Sorted(maps.Keys(files)) {
+		if _, err := c.rules.CleanPath(path); err != nil {
+			return "", "", err
+		}
+		if err := c.rules.CheckContent(path, []byte(files[path])); err != nil {
+			return "", "", err
+		}
+	}
+	first, has := files[c.rules.FileName]
+	if !has {
+		return "", "", fmt.Errorf("it has no %s", c.rules.FileName)
+	}
+	about, err := c.rules.Parse([]byte(first), canonical)
+	if err != nil {
+		return "", "", err
+	}
+	if about.Name != canonical {
+		return "", "", fmt.Errorf("its %s is of another skill, %q", c.rules.FileName, about.Name)
+	}
+	return canonical, about.Description, nil
+}
+
+func (c *controller) StoreTeamSkill(ctx context.Context, files map[string]string) ([]teammodel.TeamSkillFile, error) {
+	now, id := time.Now().UTC(), c.nextID()
+	var out []teammodel.TeamSkillFile
+	for _, path := range slices.Sorted(maps.Keys(files)) {
+		if err := ctx.Err(); err != nil {
+			return out, err
+		}
+		// Under ids of its own: its skill has none yet.
+		row, err := c.storeSkillFile(teamrepo.Skill{ID: id, TeamWorkspaceID: id}, path, []byte(files[path]), now)
+		if err != nil {
+			return out, err
+		}
+		out = append(out, teammodel.TeamSkillFile(row))
 	}
 	return out, nil
 }

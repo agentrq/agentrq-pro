@@ -1327,6 +1327,7 @@ components:
             - team.renamed
             - team.deleted
             - team.exported
+            - team.imported
             - member.invited
             - member.removed
             - member.left

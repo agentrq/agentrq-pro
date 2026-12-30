@@ -30,6 +30,7 @@ import (
 	"github.com/agentrq/agentrq-pro/authn/internal/repository"
 	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
 	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
+	colleagues "github.com/agentrq/agentrq-pro/internal/organization"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addon/addontest"
 	"github.com/agentrq/agentrq/backend/addon/servertest"
@@ -580,6 +581,16 @@ func TestAccountsOfAnOrganization(t *testing.T) {
 			}
 			if _, _, err := AccountOf(s.DB(), 8); !errors.Is(err, ErrNoMembership) {
 				t.Errorf("an account of none: %v", err)
+			}
+			// The add-ons that do not import this one ask through a package both do.
+			if in, err := colleagues.Of(s.DB(), 7); err != nil || in != org {
+				t.Errorf("account 7 is in %d, %v", in, err)
+			}
+			if in, err := colleagues.Of(s.DB(), 8); err != nil || in != 8 {
+				t.Errorf("an account of none is in %d, %v", in, err)
+			}
+			if all, err := colleagues.Accounts(s.DB(), org); err != nil || !slices.Equal(all, []int64{7}) {
+				t.Errorf("of the organization are %v, %v", all, err)
 			}
 		})
 	})

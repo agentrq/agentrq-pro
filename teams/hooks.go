@@ -59,6 +59,11 @@ type Hooks struct {
 	// the team may, and whoever asked is one. While the add-on is off it writes
 	// nothing, and says so (Missing).
 	TeamData func(ctx context.Context, teamID int64, w addon.DataFileWriter) (teamentity.TeamDataPart, error)
+	// ImportTeamData brings the add-on's part of a team's file into the team, in
+	// tx, or without write says what it would and writes nothing. In a check a
+	// new team is not there yet. The file is whatever somebody uploaded; the rest
+	// of in is Teams' own, and says what of the account's the team sees.
+	ImportTeamData func(tx *gorm.DB, in teamentity.TeamDataPartImport, write bool) (teamentity.TeamDataPartImported, error)
 }
 
 // added are the hooks other add-ons added, in the order they added them.
@@ -136,6 +141,20 @@ func teamDataParts(ctx context.Context, teamID int64, w addon.DataFileWriter) (p
 		return err
 	})
 	return parts, err
+}
+
+// importTeamParts brings the parts of a team's file in that the added hooks
+// have, on tx.
+func importTeamParts(tx *gorm.DB) func(context.Context, teamentity.TeamDataPartImport, bool) ([]teamentity.TeamDataPartImported, error) {
+	return func(_ context.Context, in teamentity.TeamDataPartImport, write bool) (parts []teamentity.TeamDataPartImported, err error) {
+		type bring = func(*gorm.DB, teamentity.TeamDataPartImport, bool) (teamentity.TeamDataPartImported, error)
+		err = runHooks(func(h Hooks) bring { return h.ImportTeamData }, func(f bring) error {
+			part, err := f(tx, in, write)
+			parts = append(parts, part)
+			return err
+		})
+		return parts, err
+	}
 }
 
 // moveAccountID moves the rows of Teams, then those of the add-ons on it, by

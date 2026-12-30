@@ -5,6 +5,7 @@
 package authn
 
 import (
+	"errors"
 	"sync/atomic"
 
 	"gorm.io/gorm"
@@ -12,6 +13,7 @@ import (
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/authn/internal/handler"
 	"github.com/agentrq/agentrq-pro/authn/internal/repository"
+	colleagues "github.com/agentrq/agentrq-pro/internal/organization"
 )
 
 // What another add-on that builds on the organizations uses. It imports this
@@ -147,4 +149,16 @@ func Organizations(db *gorm.DB) *gorm.DB {
 // add-on's alone, and to be set at each start: a start begins with none.
 func OnOrganizationDeleted(f func(tx *gorm.DB, id int64) error) {
 	repository.OnOrganizationDeleted(f)
+}
+
+// organizations is how the other add-ons learn who is of one organization.
+var organizations = &colleagues.Reader{
+	Of: func(db *gorm.DB, account int64) (int64, error) {
+		_, id, err := AccountOf(db, account)
+		if errors.Is(err, ErrNoMembership) {
+			return 0, nil
+		}
+		return id, err
+	},
+	Accounts: repository.MemberAccounts,
 }

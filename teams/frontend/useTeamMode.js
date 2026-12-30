@@ -310,6 +310,7 @@ export function describeActivity(a = {}) {
     case 'pano.shared': return `${who} shared ${doc}`;
     case 'pano.unshared': return `${who} stopped sharing ${doc}`;
     case 'team.deleted': return `${who} deleted the team`;
+    case 'team.imported': return `${who} imported a file into the team`;
     case 'team.exported': return `${who} exported the team, with its members' email addresses`;
     default: return `${who}: ${a.action || 'a change'}`;
   }

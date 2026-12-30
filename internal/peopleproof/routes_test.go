@@ -330,8 +330,8 @@ var routes = map[string]route{
 	"GET /api/v1/teams/:teamId/activities":                   ids(tm),
 	// A team's own file: any member's to export.
 	"GET /api/v1/data/:kind/export":                                                         {ids: "=team", query: "of={team}"},
-	"GET /api/v1/data/:kind/import":                                                         {ids: "=team", query: "of={team}", same: "this server imports no team yet"},
-	"POST /api/v1/data/:kind/import":                                                        {ids: "=team", query: "of={team}", body: blank, same: "this server imports no team yet"},
+	"GET /api/v1/data/:kind/import":                                                         {ids: "=team", query: "of={team}", same: "a team's file says itself which team it is"},
+	"POST /api/v1/data/:kind/import":                                                        {ids: "=team", query: "of={team}", body: blank, same: "a team's file says itself which team it is"},
 	"POST /api/v1/invitations/preview":                                                      {body: `{"token":"not-a-token"}`},
 	"POST /api/v1/invitations/accept":                                                       {body: `{"token":"not-a-token"}`},
 	"POST /api/v1/invitations/:invitationId/accept":                                         {of: ofPerson, ids: "myTeamInvitation"},

@@ -171,6 +171,11 @@ func Memberships(db *gorm.DB) *gorm.DB {
 	return db.Model(&model.Member{}).Select("id", "organization_id", "user_id")
 }
 
+// MemberAccounts are the accounts of the organization's members, one each.
+func MemberAccounts(db *gorm.DB, organizationID int64) (all []int64, err error) {
+	return all, db.Model(&model.Member{}).Where("organization_id = ?", organizationID).Order("id").Pluck("id", &all).Error
+}
+
 // founders is the condition by which the membership as is its organization's
 // founder's: of a Personal one by its id, of any other by the mark.
 func founders(as string) string {

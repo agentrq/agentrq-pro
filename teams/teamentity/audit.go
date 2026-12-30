@@ -19,7 +19,9 @@ const (
 	AuditTeamDelete audit.Action = "team.delete"
 	// AuditTeamExport is a team's file, with its members' addresses, written
 	// for one of them.
-	AuditTeamExport            audit.Action = "team.export"
+	AuditTeamExport audit.Action = "team.export"
+	// AuditTeamImport is a team's file brought into a team, or not.
+	AuditTeamImport            audit.Action = "team.import"
 	AuditTeamMemberRemove      audit.Action = "team.member.remove"
 	AuditTeamLeave             audit.Action = "team.leave"
 	AuditTeamInvitationCreate  audit.Action = "team.invitation.create"

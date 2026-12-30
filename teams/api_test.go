@@ -184,6 +184,9 @@ func TestAddHooks(t *testing.T) {
 			TeamData: func(_ context.Context, teamID int64, w addon.DataFileWriter) (teamentity.TeamDataPart, error) {
 				return teamentity.TeamDataPart{Issues: 1}, errors.Join(w.Set(name, teamID), call(&gorm.DB{}, "TeamData", teamID))
 			},
+			ImportTeamData: func(tx *gorm.DB, in teamentity.TeamDataPartImport, write bool) (teamentity.TeamDataPartImported, error) {
+				return teamentity.TeamDataPartImported{Issues: 1}, call(tx, "ImportTeamData", in.TeamID, write)
+			},
 		}
 	}
 	AddHooks(recording("a", false))
@@ -221,6 +224,11 @@ func TestAddHooks(t *testing.T) {
 		t.Errorf("a part that fails: %v, written %v", err, f.Names())
 	}
 
+	calls = nil
+	if _, err := importTeamParts(tx)(t.Context(), teamentity.TeamDataPartImport{TeamID: 5}, true); !errors.Is(err, errRefused) || !slices.Equal(calls, []string{"a ImportTeamData[5 true]", "b ImportTeamData[5 true]"}) {
+		t.Errorf("a part that is not brought in: %v, calls %q", err, calls)
+	}
+
 	// With none failing, every one runs.
 	added.mu.Lock()
 	added.all = added.all[:2]
@@ -232,5 +240,8 @@ func TestAddHooks(t *testing.T) {
 	f = &accountdatatest.File{}
 	if parts, err := teamDataParts(t.Context(), 5, f); err != nil || len(parts) != 1 || parts[0].Issues != 1 || f.Data() != `{"a":5}` {
 		t.Errorf("the parts are %+v, %v, written %s", parts, err, f.Data())
+	}
+	if parts, err := importTeamParts(tx)(t.Context(), teamentity.TeamDataPartImport{}, false); err != nil || len(parts) != 1 || parts[0].Issues != 1 {
+		t.Errorf("the parts brought in are %+v, %v", parts, err)
 	}
 }

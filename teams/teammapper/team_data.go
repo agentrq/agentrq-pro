@@ -197,6 +197,61 @@ func ExportFailure(err error) string {
 	return "error"
 }
 
+// maxTeamRecords is how many objects and list items a team's file may hold: a
+// record of core's limit for a file holds a few.
+const maxTeamRecords = 1_000_000
+
+// fromDataPerson is somebody by the id the file gives them, nobody for one that
+// is none.
+func fromDataPerson(id string) int64 { return max(accountdata.ParseID(id), 0) }
+
+// FromDataFileImportToEntity reads a team's file being imported, an
+// *addon.Refusal when it is not one. An id that is none reads as -1.
+func FromDataFileImportToEntity(in addon.DataFileImport) (teamentity.TeamDataImport, error) {
+	var f struct {
+		Team       dataTeam            `json:"team"`
+		ExportedBy string              `json:"exportedBy"`
+		Members    []dataMember        `json:"members"`
+		Workspaces []dataTeamWorkspace `json:"teamWorkspaces"`
+		Shares     []dataShare         `json:"sharedWorkspaces"`
+		Docs       []dataDoc           `json:"sharedPanoDocs"`
+		Skills     []dataSkill         `json:"skills"`
+		People     []dataPerson        `json:"people"`
+	}
+	if err := accountdata.Read("team", in.Data, maxTeamRecords, &f); err != nil {
+		return teamentity.TeamDataImport{}, err
+	}
+	id := accountdata.ParseID
+	d := teamentity.TeamData{ID: id(f.Team.ID), Name: f.Team.Name, CreatedAt: f.Team.CreatedAt, Invitations: f.Team.OpenInvitations, ExportedBy: fromDataPerson(f.ExportedBy)}
+	for _, w := range f.Workspaces {
+		d.Workspaces = append(d.Workspaces, teamentity.TeamDataWorkspace{ID: id(w.ID), Name: w.Name, Mission: w.Mission, SelfLearningLoopNote: w.SelfLearningLoopNote, CreatedAt: w.CreatedAt, GitSync: w.GitSync})
+	}
+	for _, s := range f.Shares {
+		d.Shares = append(d.Shares, teamentity.TeamDataShare{ID: id(s.ID), WorkspaceID: id(s.WorkspaceID), Name: s.Name, TeamWorkspaceID: id(s.TeamWorkspaceID), Owner: fromDataPerson(s.Owner), CreatedAt: s.CreatedAt,
+			Parts: teamentity.SharedParts{Tasks: s.Tasks, Memory: s.Memory, AutoOptInSkills: s.AutoOptInSkills, TeamMission: s.TeamMission, TeamSelfLearningNote: s.TeamSelfLearningNote}})
+	}
+	for _, s := range f.Docs {
+		d.Docs = append(d.Docs, teamentity.TeamDataDoc{ID: id(s.ID), DocID: id(s.DocID), Owner: fromDataPerson(s.Owner), CreatedAt: s.CreatedAt})
+	}
+	for _, s := range f.Skills {
+		d.Skills = append(d.Skills, teamentity.TeamDataSkill{ID: id(s.ID), TeamWorkspaceID: id(s.TeamWorkspaceID), Name: s.Name, CreatedAt: s.CreatedAt, Files: s.Files})
+	}
+	for _, m := range f.Members {
+		d.Members = append(d.Members, teamentity.TeamDataMember{TeamDataPerson: teamentity.TeamDataPerson{ID: fromDataPerson(m.ID), Name: m.Name}, Email: m.Email, JoinedAt: m.JoinedAt})
+	}
+	for _, p := range f.People {
+		d.People = append(d.People, teamentity.TeamDataPerson{ID: fromDataPerson(p.ID), Name: p.Name})
+	}
+	return teamentity.TeamDataImport{AccountID: in.AccountID, Data: d, File: in.Data}, nil
+}
+
+// ToTeamImportedActivityModel is the record, under id, of a team's file brought
+// in by the account: how much of it, and nothing of it.
+func ToTeamImportedActivityModel(id int64, at time.Time, accountID int64, i teamentity.TeamDataImported) teammodel.TeamManagementActivity {
+	details, _ := json.Marshal(map[string]string{"projects": strconv.Itoa(i.Projects), "issues": strconv.Itoa(i.Issues)}) // strings only: it cannot fail
+	return teammodel.TeamManagementActivity{ID: id, CreatedAt: at, TeamID: i.TeamID, ActorUserID: accountID, Action: teammodel.TeamActivityTeamImported, Details: string(details)}
+}
+
 // notedTeams is how many teams an account's export links to one by one. All
 // notes are sent in one header, of which a proxy may take no more than 4 KB.
 const notedTeams = 3

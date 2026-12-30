@@ -65,7 +65,7 @@ var hookSlot = &projectrepo.HookSlot{}
 func init() {
 	addon.Register(AddOn)
 	hooks := projectrepo.TeamHooks(hookSlot)
-	hooks.TeamData = teamData
+	hooks.TeamData, hooks.ImportTeamData = teamData, importTeamData
 	teams.AddHooks(hooks)
 	limit.Register(projectrepo.Projects)
 }
@@ -128,7 +128,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		Events: live, Caller: h.Caller, Limiter: limits, Origin: h.Origin, Origins: h.Origins, Caps: projectconfig.IssueCaps(cfg)})
 	ws := workspacetools.TeamParts{Projects: projects, Issues: issues, Workspace: reach.NewWorkspace(projects, issues, repo)}
 	hookSlot.Set(projectrepo.HookHost{Caller: h.Caller, Notify: live})
-	exports.Store(data)
+	brings.Store(&bringer{data: data, store: account})
 	return addon.Parts{
 		Routes:                 projectapi.Routes(projects, issues, h.AccountID, h.Request),
 		Start:                  live.Follow,

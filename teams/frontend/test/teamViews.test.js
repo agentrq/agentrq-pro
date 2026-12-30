@@ -19,6 +19,8 @@ vi.mock('../../../agentrq/frontend/src/api', async (importOriginal) => ({
   fetchUser: vi.fn(),
   fetchWorkspaces: vi.fn(),
   exportDataFile: vi.fn(),
+  getDataFileImport: vi.fn(async () => null),
+  importDataFile: vi.fn(),
 }))
 vi.mock('../api', async (importOriginal) => ({
   ...(await importOriginal()),
@@ -190,7 +192,7 @@ describe('creating a team', () => {
     store.upsert({ id: 'tm0', name: 'Alpha', version: 1 });
     await nextTick();
     expect(text($('h1'))).toBe('Create a team');
-    expect($('h2')).toBe(null);
+    expect($('form h2')).toBe(null);
     await type($('#team-name'), '  Core ');
     await submit($('form'));
     expect(teamApi.createTeam).toHaveBeenCalledWith('Core');
@@ -198,6 +200,34 @@ describe('creating a team', () => {
     expect(rememberedTeam()).toBe('tm1');
     expect(router.currentRoute.value.fullPath).toBe('/teams/tm1/settings?tab=invitations');
     expect(document.querySelector('[data-test=team-settings]')).not.toBe(null);
+  });
+
+  it('imports one from a file, says the better order first, and lists it once it is there', async () => {
+    const counts = { schedules: [], activeTriggers: [], addOns: [{ label: 'Teams', count: 1 }], skipped: [], unchanged: 0 };
+    api.importDataFile.mockResolvedValueOnce({ status: 'checked', approval: 'a1', counts, notes: [] }).mockResolvedValueOnce({ status: 'queued' });
+    await mount('/team/new');
+    const part = $('[data-test="team-import"]');
+    expect(text(part)).toContain("It is best to import your account's data first, in Your Data, and then the team.");
+    expect(api.getDataFileImport).toHaveBeenCalledWith('team', '');
+    const file = new File(['x'], 'team.json.gz');
+    const input = $('[data-test="import-file"]');
+    Object.defineProperty(input, 'files', { value: [file] });
+    input.dispatchEvent(new Event('change'));
+    await flush();
+    expect(text($('[data-test="import-counts"]'))).toBe('Teams: 1');
+    teamApi.listTeams.mockResolvedValue({ teams: [{ id: 'tm9', name: 'Core' }] });
+    api.getDataFileImport.mockResolvedValue({ status: 'done', finishedAt: new Date().toISOString(), counts, reasons: [] });
+    // The page asks again in some seconds how the import is.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      $('[data-test="import-confirm"]').click();
+      await vi.advanceTimersByTimeAsync(10_000);
+    } finally {
+      vi.useRealTimers();
+    }
+    await flush();
+    expect(api.importDataFile).toHaveBeenLastCalledWith('team', '', file, { confirm: true, approval: 'a1' });
+    expect(store.getTeam('tm9')).toMatchObject({ name: 'Core' });
   });
 
   it('says why it could not', async () => {

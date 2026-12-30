@@ -412,16 +412,20 @@ func (s *site) askedAtTheDoor(o asking, theirs things, hidden []string) {
 	for row := range before {
 		// Making a set drops all but the latest invitations, and no action
 		// here names one.
-		if after[row] == 0 && !strings.HasPrefix(row, "telemetries ") && !strings.HasPrefix(row, "addon_authn_invitations ") {
+		if after[row] == 0 && !strings.HasPrefix(row, "telemetries ") && !summed(row) && !strings.HasPrefix(row, "addon_authn_invitations ") {
 			t.Errorf("a row of the founder's is gone or changed, of %s", table(row))
 		}
 	}
 	for row, n := range after {
-		if before[row] < n && !theirOwn(row, p.id, founder.id, organization, start) && !noted(row, p.id) {
+		if before[row] < n && !summed(row) && !theirOwn(row, p.id, founder.id, organization, start) && !noted(row, p.id) {
 			t.Errorf("a row is new among the founder's, of %s", table(row))
 		}
 	}
 }
+
+// summed is a row of the statistics of an hour, which the server writes on its
+// own once the hour is over.
+func summed(row string) bool { return table(row) == "hourly_telemetries" }
 
 // noted is the server's note of a call, or of one refused, under the caller's
 // own account with the workspace they named. No number anybody is shown counts
