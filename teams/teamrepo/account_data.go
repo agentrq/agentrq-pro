@@ -123,7 +123,7 @@ func (r *Repo) LockImportedTeams(ctx context.Context, accountID int64) error {
 
 // AccountState is what the account has that an import goes by.
 func (r *Repo) AccountState(ctx context.Context, accountID int64, now time.Time) (teammodel.AccountState, error) {
-	out := teammodel.AccountState{Imported: map[int64]int64{}, Left: map[int64]bool{}, Workspaces: map[int64]teammodel.OwnWorkspace{}, Docs: map[int64]bool{}}
+	out := teammodel.AccountState{Imported: map[int64]int64{}, Left: map[int64]bool{}, Workspaces: map[int64]teammodel.OwnWorkspace{}, Docs: map[int64]string{}, Names: map[int64]string{}}
 	db := func() *gorm.DB { return r.conn(ctx) }
 	mine := func() *gorm.DB {
 		return db().Model(&teammodel.TeamMember{}).Select("team_id").Where("user_id = ?", accountID)
@@ -134,7 +134,8 @@ func (r *Repo) AccountState(ctx context.Context, accountID int64, now time.Time)
 	var teams []int64
 	var from []teammodel.ImportedTeam
 	var workspaces []teammodel.OwnWorkspace
-	var docs []int64
+	var docs []PanoDoc
+	var named []teammodel.Team
 	err := all(
 		func() error { return mine().Scan(&teams).Error },
 		func() error { return db().Where("user_id = ?", accountID).Find(&from).Error },
@@ -142,17 +143,18 @@ func (r *Repo) AccountState(ctx context.Context, accountID int64, now time.Time)
 			return db().Select("id, team_id, name_key").Where("team_id IN (?)", imported()).Find(&out.TeamWorkspaces).Error
 		},
 		func() error {
-			return db().Select("team_id, workspace_id").Where("team_id IN (?)", imported()).Find(&out.Shares).Error
+			return db().Select("team_id, workspace_id, hide_tasks, hide_memory").Where("team_id IN (?)", imported()).Find(&out.Shares).Error
 		},
 		func() error {
 			return db().Select("team_id, doc_id").Where("team_id IN (?)", imported()).Find(&out.DocShares).Error
 		},
 		func() error {
-			return db().Model(&Workspace{}).Select("id, name, fork_of_id").Where("user_id = ?", accountID).Scan(&workspaces).Error
+			return db().Model(&Workspace{}).Select("id, name, fork_of_id, created_at").Where("user_id = ?", accountID).Scan(&workspaces).Error
 		},
 		func() error {
-			return db().Model(&PanoDoc{}).Where("user_id = ? AND expires_at > ?", accountID, now).Pluck("id", &docs).Error
+			return db().Select("id, title").Where("user_id = ? AND expires_at > ?", accountID, now).Find(&docs).Error
 		},
+		func() error { return db().Select("id, name").Where("id IN (?)", imported()).Find(&named).Error },
 	)
 	out.Teams = len(teams)
 	for _, t := range from {
@@ -165,8 +167,11 @@ func (r *Repo) AccountState(ctx context.Context, accountID int64, now time.Time)
 	for _, w := range workspaces {
 		out.Workspaces[w.ID] = w
 	}
-	for _, id := range docs {
-		out.Docs[id] = true
+	for _, d := range docs {
+		out.Docs[d.ID] = d.Title
+	}
+	for _, t := range named {
+		out.Names[t.ID] = t.Name
 	}
 	return out, err
 }

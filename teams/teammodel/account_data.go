@@ -42,17 +42,19 @@ type AccountState struct {
 	// Teams is how many it is in.
 	Teams int
 	// Imported are those of its earlier imports it is still in, by the id
-	// their file gave them. The next three are of these teams.
+	// their file gave them. The next four are of these teams.
 	Imported map[int64]int64
+	// Names are theirs here, by their id here.
+	Names map[int64]string
 	// Left are those it is in no more, gone ones too.
 	Left           map[int64]bool
 	TeamWorkspaces []TeamWorkspace
 	Shares         []WorkspaceShare
 	DocShares      []PanoDocShare
-	// Workspaces are its own, by id, and Docs those of its own that have not
-	// expired.
+	// Workspaces are its own, by id, and Docs the titles of those of its own
+	// that have not expired.
 	Workspaces map[int64]OwnWorkspace
-	Docs       map[int64]bool
+	Docs       map[int64]string
 }
 
 // OwnWorkspace is a workspace of the account's.
@@ -60,4 +62,6 @@ type OwnWorkspace struct {
 	ID       int64
 	Name     string
 	ForkOfID int64
+	// CreatedAt is the file's, for one that came in with an import.
+	CreatedAt time.Time
 }
