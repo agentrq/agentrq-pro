@@ -382,7 +382,7 @@ func TestServer_TriggersMoveWithTheirProjects(t *testing.T) {
 	}
 	event = text(s.ok(erin, "GET", "/events", ""), "events", 0, "id")
 	triggers := s.ok(erin, "GET", "/events/"+event+"/triggers", "")
-	if got := each(triggers, "targetId", "triggers"); !slices.Equal(got, []string{b62(project.ID)}) || project.Name != "Launch" || text(triggers, "triggers", 0, "body") != "after a deploy" {
+	if got := each(triggers, "targetId", "eventTriggers"); !slices.Equal(got, []string{b62(project.ID)}) || project.Name != "Launch" || text(triggers, "eventTriggers", 0, "body") != "after a deploy" {
 		t.Errorf("the triggers are %v, of the project %+v", triggers, project)
 	}
 }
