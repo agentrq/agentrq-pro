@@ -28,6 +28,7 @@
           <button v-else type="button" data-test="billing-portal" :class="SECONDARY_BUTTON" class="shrink-0" :disabled="busy" @click="leave(openPortal)">Manage subscription</button>
         </div>
         <p v-if="deletes && !confirming" role="alert" data-test="billing-deletes" class="p-3 rounded-sm bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/30 text-xs/5 text-red-700 dark:text-red-300 text-pretty">{{ deletes }}</p>
+        <TeamExports v-if="billing.closed && !billing.deletedAt && !confirming" />
         <div v-if="news" ref="said" role="status" data-test="billing-news" class="p-3 rounded-sm bg-gray-50 dark:bg-zinc-800/50 border border-line flex items-start gap-2.5">
           <svg v-if="news.good" class="w-4 h-5 shrink-0 text-emerald-700 dark:text-emerald-400" fill="none" viewBox="0 0 16 20" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5l3.5 3.5L13 6.5" /></svg>
           <!-- Beside each other where there is room, else the link under the words. -->
@@ -120,6 +121,7 @@ import { useNow } from '../now'
 import AmountForm from './AmountForm.vue'
 import ChangeDialog from './ChangeDialog.vue'
 import PlanOffers from './PlanOffers.vue'
+import TeamExports from './TeamExports.vue'
 
 // Stripe emails the receipt itself.
 const ON_ITS_WAY = 'Your payment is on its way, which can take a few days. Everything works meanwhile, and you get the receipt by email when it has arrived.'

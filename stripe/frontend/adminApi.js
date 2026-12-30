@@ -53,13 +53,29 @@ export const fetchCanceled = () => ask('/canceled', 'GET', null, 'Failed to load
 // others }, others being all other records. It can take seconds.
 export const fetchContents = (id) => ask(`/canceled/${id}/contents`, 'GET', null, 'It could not be counted. Try again.', false)
 
-// Who has the Free plan and when it ends: { organizations, endings: [{ endsAt,
-// organizations, untold }], mail }. mail is whether the server sends email, and
-// untold how many no email went to so far.
+const UNSURE = 'The server could not confirm it. Reload to see what is stored.'
+
+// Who has the Free plan, when it ends and when the data of whoever has no plan
+// then is deleted: { organizations, kept, endings: [{ endsAt, deletesAt,
+// organizations, untold }], ended, deleted, mail, selling }. kept are those that
+// are exempt, ended those whose plan has ended, by deletesAt, and deleted how many
+// had their data deleted. A deletesAt that is not there is never. untold is how
+// many no email went to so far. Only where the server sends email (mail) and a
+// plan is on sale (selling) can there be a date for the data.
 export const fetchFree = () => ask('/free', 'GET', null, 'Failed to load the end of Free')
-// Has it end at endsAt, or go on without one, for the organization, for those
-// that end at was, or for all. The answer has `changed` too: how many.
-export const endFree = ({ endsAt, organizationId, was }) => ask('/free', 'PUT', { endsAt, organizationId, was }, 'The server could not confirm it. Reload to see what is stored.')
-// The organizations on Free that whoever has the address is an admin of:
-// { organizations: [{ id, name, endsAt }] }.
+// Has it end at endsAt, and the data be deleted at deletesAt, or go on without
+// either, for the organization, for those that have the dates was and wasDeletes,
+// or for all. The answer has `changed` too: how many.
+export const endFree = ({ endsAt, deletesAt, organizationId, was, wasDeletes }) => ask('/free', 'PUT', { endsAt, deletesAt, organizationId, was, wasDeletes }, UNSURE)
+// Has the data be deleted at deletesAt, or stay, of those whose plan has ended
+// and that have the date was, or none. It answers as endFree does.
+export const deleteFree = ({ deletesAt, was }) => ask('/free/deletion', 'PUT', { deletesAt, was }, UNSURE)
+// Exempts an organization from both, with Free if it has no plan, or not any
+// more. It answers as endFree does.
+export const keepFree = (organizationId, keep) => ask('/free/keep', 'PUT', { organizationId, keep }, UNSURE)
+// 100 of those that have Free or had it, those first whose data is deleted first:
+// { organizations: [{ id, name, admins, status, kept, endsAt, deletesAt, deletedAt }], count }.
+export const fetchFreeOrganizations = (offset) => ask(`/free/organizations?offset=${offset}`, 'GET', null, 'Failed to load the organizations')
+// The organizations on Free, and those that could get it, that whoever has the
+// address is an admin of, as fetchFreeOrganizations has them.
 export const findFree = (email) => ask('/free/find', 'POST', { email }, 'The server could not look for it. Try again.')

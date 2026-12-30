@@ -17,6 +17,8 @@ describe('where an organization stands', () => {
     ['Free', { status: 'free', plan: { name: 'Free' } }, 'Free plan', 'You pay nothing for it.'],
     ['Free that ends', { status: 'free', plan: { name: 'Free' }, freeEndsAt: at }, 'Free plan', 'It ends on January 27, 2027.'],
     ['Free that ended', { status: 'freeEnded', closed: true }, 'No plan', 'Your free plan has ended. Choose a plan to go on working. Your data stays'],
+    ['Free that ended, with a date for the data', { status: 'freeEnded', closed: true, deletesAt: later }, 'No plan', /Choose a plan to go on working\.$/],
+    ['Free that ends, with a date for the data', { status: 'free', freeEndsAt: at, deletesAt: later, plan: { name: 'Free' } }, 'Free plan', /^It ends on January 27, 2027\. Choose a plan before then to go on working\. If you have none by February 10, 2027 at .+, your data is deleted from then on, and cannot be brought back\.$/],
     ['Free that ended, and open', { status: 'freeEnded' }, 'No plan', 'Your free plan has ended. Everything works without one for now. Your data stays'],
     ['trial', { ...active, status: 'trial' }, 'Pro plan', /^Trial until January 27, 2027 at \d+:\d\d.*\. To pay nothing, cancel before then under Manage subscription\.$/],
     ['active', active, 'Pro plan', 'Active, paid by the month.'],
@@ -39,6 +41,8 @@ describe('where an organization stands', () => {
 
   it('says when the data is deleted, only where it is', () => {
     expect(deletion({ status: 'ended', endedAt: at })).toBe('')
+    expect(deletion({ status: 'free', freeEndsAt: at, deletesAt: later })).toBe('') // the headline says it
+    expect(deletion({ status: 'freeEnded', deletesAt: later })).toMatch(/^Your data is deleted from February 10, 2027/)
     expect(deletion({ status: 'ended', endedAt: at, deletesAt: later })).toMatch(/^Your data is deleted from February 10, 2027 at \d.*cannot be brought back.*choose a plan before then.*Each person in your organization can also export their own data/)
     const gone = { status: 'ended', endedAt: at, deletedAt: later }
     expect(deletion(gone)).toMatch(/^Your data was deleted on February 10, 2027 at \d.*you start anew\.$/)
