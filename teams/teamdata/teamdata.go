@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -446,41 +447,81 @@ func (p *plan) fill(tp *teamPlan, t teamentity.AccountTeam, there map[string]int
 	}
 }
 
-// count is what the person approves. What other people see as soon as it is
-// shared is there by its name here, and the team's: the file may say another.
-// It is in a count, as the server shows all of those, and only so many
-// sentences.
+// count is what the person approves. Of a team that is here already, it names
+// what everybody in it reads as soon as it is shared, and the team, by their
+// names here, as the file may say others. Not only where somebody else is in
+// the team now: they may join before the import runs. It is in a count, as the
+// server shows all of those, and only so many sentences.
 func (p *plan) count() {
 	var teams, workspaces, shares, docs int
-	var seen []addon.AccountDataCount
+	seen, titles := map[int64][]string{}, map[int64][]string{}
 	for _, t := range p.teams {
+		workspaces += len(t.workspaces)
 		if t.isNew {
 			teams++
-		}
-		workspaces += len(t.workspaces)
-		name, peopled := p.state.Peopled[t.id]
-		if !peopled {
 			shares += len(t.shares)
 			docs += len(t.docs)
 			continue
 		}
-		var those, titles []string
 		for _, s := range t.shares {
-			those = append(those, fmt.Sprintf("%q with %s", p.state.Workspaces[s.WorkspaceID].Name, partsSeen(s)))
+			seen[t.id] = append(seen[t.id], fmt.Sprintf("%q with %s%s", p.state.Workspaces[s.WorkspaceID].Name, partsSeen(s), taken(s)))
+			seen[t.id] = append(seen[t.id], p.forksSeen(s, func(teammodel.OwnWorkspace) bool { return true })...)
 		}
 		for _, d := range t.docs {
-			titles = append(titles, strconv.Quote(p.state.Docs[d.DocID]))
+			titles[t.id] = append(titles[t.id], strconv.Quote(p.state.Docs[d.DocID]))
 		}
-		seen = append(seen,
-			addon.AccountDataCount{Label: fmt.Sprintf("Workspaces the others in the team %q will see (%s)", name, strings.Join(those, ", ")), N: len(those)},
-			addon.AccountDataCount{Label: fmt.Sprintf("Pano docs the others in the team %q will see (%s)", name, strings.Join(titles, ", ")), N: len(titles)})
 	}
-	all := append([]addon.AccountDataCount{{Label: "Teams", N: teams}, {Label: "Team workspaces", N: workspaces}, {Label: "Workspaces shared with a team", N: shares}, {Label: "Pano docs shared with a team", N: docs}}, seen...)
+	// A fork is read where its parent is shared, though nobody shares it.
+	came := map[int64]bool{}
+	for _, id := range p.in.Workspaces {
+		came[id] = true
+	}
+	for _, s := range p.state.Shares {
+		seen[s.TeamID] = append(seen[s.TeamID], p.forksSeen(s, func(w teammodel.OwnWorkspace) bool {
+			return came[w.ID] && !accountdata.Old(w.CreatedAt, p.in.Cutoff)
+		})...)
+	}
+	all := []addon.AccountDataCount{{Label: "Teams", N: teams}, {Label: "Team workspaces", N: workspaces}, {Label: "Workspaces shared with a team", N: shares}, {Label: "Pano docs shared with a team", N: docs}}
+	here := slices.AppendSeq(slices.Collect(maps.Keys(seen)), maps.Keys(titles))
+	slices.Sort(here)
+	for _, id := range slices.Compact(here) {
+		all = append(all,
+			addon.AccountDataCount{Label: fmt.Sprintf("Workspaces everybody in the team %q will see (%s)", p.state.Names[id], strings.Join(seen[id], "; ")), N: len(seen[id])},
+			addon.AccountDataCount{Label: fmt.Sprintf("Pano docs everybody in the team %q will see (%s)", p.state.Names[id], strings.Join(titles[id], "; ")), N: len(titles[id])})
+	}
 	for _, n := range all {
 		if n.N > 0 {
 			p.result.Counts = append(p.result.Counts, n)
 		}
 	}
+}
+
+// forksSeen names those of the forks of a shared workspace that are which.
+func (p *plan) forksSeen(s teammodel.WorkspaceShare, which func(teammodel.OwnWorkspace) bool) (out []string) {
+	for _, id := range slices.Sorted(maps.Keys(p.state.Workspaces)) {
+		if w := p.state.Workspaces[id]; w.ForkOfID == s.WorkspaceID && which(w) {
+			out = append(out, fmt.Sprintf("%q, a fork of %q, with %s", w.Name, p.state.Workspaces[s.WorkspaceID].Name, partsSeen(s)))
+		}
+	}
+	return out
+}
+
+// taken is what a shared workspace's agents take from the team, whose other
+// members write it; "" for nothing.
+func taken(s teammodel.WorkspaceShare) string {
+	var from []string
+	for _, part := range []struct {
+		own  bool
+		what string
+	}{{s.OwnMission, "mission"}, {s.OwnSelfLearningNote, "self-learning note"}, {s.ManualTeamSkills, "skills"}} {
+		if !part.own {
+			from = append(from, part.what)
+		}
+	}
+	if len(from) == 0 {
+		return ""
+	}
+	return ", its agents taking the team's " + strings.Join(from, ", ")
 }
 
 // partsSeen is what a team reads of a workspace shared with it.

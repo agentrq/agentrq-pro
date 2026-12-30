@@ -44,9 +44,8 @@ type AccountState struct {
 	// Imported are those of its earlier imports it is still in, by the id
 	// their file gave them. The next four are of these teams.
 	Imported map[int64]int64
-	// Peopled are the names of those with other people in them, who see what
-	// is shared with the team at once.
-	Peopled map[int64]string
+	// Names are theirs here, by their id here.
+	Names map[int64]string
 	// Left are those it is in no more, gone ones too.
 	Left           map[int64]bool
 	TeamWorkspaces []TeamWorkspace
@@ -63,4 +62,6 @@ type OwnWorkspace struct {
 	ID       int64
 	Name     string
 	ForkOfID int64
+	// CreatedAt is the file's, for one that came in with an import.
+	CreatedAt time.Time
 }
