@@ -33,7 +33,7 @@ const soon = () => new Date(Date.now() + 5 * 86400000).toISOString()
 
 // The server, as the page reads and changes it. `refuse[method path]` answers
 // that call with [status, error] instead.
-function server({ as = FAY, people = [FAY, BOB, CY], inviting = true, seats = 0, invitations = [], link = '', unnamed = false, name, seatsUnknown = false, ordered = 0 } = {}) {
+function server({ as = FAY, people = [FAY, BOB, CY], inviting = true, signUpsOff = false, seats = 0, invitations = [], link = '', unnamed = false, name, seatsUnknown = false, ordered = 0 } = {}) {
   const state = { people: [...people], invitations: [...invitations], refuse: {}, calls: [], name, unnamed }
   const organization = () => ({
     id: '70', name: state.name ?? (as === FAY ? 'Personal' : 'Fay'), plan: 'unknown', invitePeople: inviting,
@@ -48,6 +48,7 @@ function server({ as = FAY, people = [FAY, BOB, CY], inviting = true, seats = 0,
     const method = init?.method ?? 'GET'
     const path = url.replace('/api/v1', '')
     if (path === '/auth/user') return res(200, { id: as.userId, ...(as === FAY ? {} : { accountId: `${as.userId}0` }) })
+    if (path === '/auth/config') return signUpsOff === null ? res(500, { error: 'down' }) : res(200, { signUpsOff })
     state.calls.push(`${method} ${path}${init?.body ? ` ${init.body}` : ''}`)
     const refusal = state.refuse[`${method} ${path}`]
     if (refusal) return res(refusal[0], { error: refusal[1] })
@@ -130,6 +131,18 @@ afterEach(() => {
 })
 
 describe('what an admin sees', () => {
+  it('says above the address that only people with an account can join, while sign-ups are off', async () => {
+    await open({ signUpsOff: true })
+    expect(text('invite-sign-ups-off')).toEqual(['This server takes no new accounts. Only people who already have one can join.'])
+    expect(one('invite-form').firstElementChild).toBe(one('invite-sign-ups-off'))
+  })
+
+  it.each([false, null])('says nothing of it while they are on or that cannot be read (%s)', async (signUpsOff) => {
+    await open({ signUpsOff })
+    expect(one('invite-form')).toBeDefined()
+    expect(one('invite-sign-ups-off')).toBeUndefined()
+  })
+
   const invitations = [{ id: '30', email: 'ada@example.com', role: 'member', expiresAt: soon() }]
 
   it('lists the people with since when they are in, and the open invitations', async () => {

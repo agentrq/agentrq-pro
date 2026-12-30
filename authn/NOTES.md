@@ -153,7 +153,8 @@
   ask for any address. (With exactly one account free, signing up a second
   person still tells: the server counts a kept place only without an account.)
   An invitation made without room is `Unreserved`, or those
-  kept would lock each other out as they sign in.
+  kept would lock each other out as they sign in. With sign-ups off the server
+  answers `Seats` as full, so this same path keeps new ones from signing up.
 - **An answer by button passes `ownPage`**: it has no body, and a sibling host's
   page sends the session's cookie too.
 - **Addresses are compared by `FoldEmail`**, never `strings.ToLower`, by which

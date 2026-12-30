@@ -126,6 +126,10 @@ for 7 days.
   and can sign in once there is. The inviter is not told, as the answer would
   tell which addresses have an account. Revoke the invitation and invite again
   to hold an account that is free by now.
+- **With sign-ups closed** (`account.signUpsOff`), an open invitation from before
+  still lets its address sign up. One made since is for people who have an
+  account, and the form says so. **Resend** makes a new one, so it takes that
+  right from an address without an account.
 
 ### Limits
 

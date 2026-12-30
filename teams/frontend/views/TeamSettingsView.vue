@@ -66,6 +66,7 @@
             <!-- Invitations: the form, then those not yet answered. -->
             <section v-else-if="tab === 'invitations'" class="space-y-5">
               <form @submit.prevent="invite" data-test="invite-form" class="space-y-2">
+                <SignUpsOffNote />
                 <label :class="LABEL" for="invite-email">Invite by email</label>
                 <div class="flex flex-col sm:flex-row gap-2">
                   <input id="invite-email" ref="emailRef" v-model="inviteEmail" type="email" required placeholder="name@company.com" autocomplete="off"
@@ -193,6 +194,7 @@ import { teamWorkspacesOf } from '../useTeamTexts';
 import DeleteModal from '../../../agentrq/frontend/src/components/DeleteModal.vue';
 import { fetchUser } from '../../../agentrq/frontend/src/api';
 import ExportData from '../../../agentrq/frontend/src/components/ExportData.vue';
+import SignUpsOffNote from '../../../authn/frontend/components/SignUpsOffNote.vue';
 import InviteLinkModal from '../components/InviteLinkModal.vue';
 import OwnerAvatar from '../../../agentrq/frontend/src/components/OwnerAvatar.vue';
 import SettingsTabs from '../../../agentrq/frontend/src/components/SettingsTabs.vue';
