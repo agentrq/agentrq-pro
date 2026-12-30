@@ -293,6 +293,13 @@ func title(s string) (string, error) {
 	return s, nil
 }
 
+// Check is what is wrong with the fields as a person sends them, for what
+// writes an issue otherwise.
+func Check(f projectentity.IssueFields) error {
+	_, err := update(f)
+	return err
+}
+
 // update is the change the fields make, checked.
 func update(f projectentity.IssueFields) (projectrepo.IssueUpdate, error) {
 	var u projectrepo.IssueUpdate
@@ -875,7 +882,11 @@ const maxLinkTitle = 255
 
 // linkTitle is a link's title on one line, at most maxLinkTitle characters:
 // every run of spaces and control characters is one space.
-func linkTitle(s string) string {
+func linkTitle(s string) string { return OneLine(s) }
+
+// OneLine is s as a title is stored that is not refused: every run of spaces
+// and control characters is one space, and at most maxLinkTitle characters.
+func OneLine(s string) string {
 	s = strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
 	if utf8.RuneCountInString(s) > maxLinkTitle {
 		s = string([]rune(s)[:maxLinkTitle])

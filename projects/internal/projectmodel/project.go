@@ -246,7 +246,7 @@ func (ProjectWorkspace) TableName() string { return "addon_projects_project_work
 // Models are the add-on's tables.
 func Models() []any {
 	return []any{&Project{}, &ProjectMilestone{}, &ProjectLink{}, &ProjectWorkspace{}, &Issue{}, &IssueActivity{},
-		&IssueLink{}, &IssueBlocker{}, &IssueTask{}, &TeamKey{}}
+		&IssueLink{}, &IssueBlocker{}, &IssueTask{}, &TeamKey{}, &ImportedRow{}, &ImportedPerson{}}
 }
 
 // TeamRow is a team the user is in, with its issue key, "" while unset. No

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Every stored status and history action has a name of its own; an issue
@@ -79,6 +80,36 @@ func TestIssueStatusOfTasks(t *testing.T) {
 		slices.Reverse(statuses)
 		if got := IssueStatusOfTasks(statuses); got != want {
 			t.Errorf("tasks %v give their issue %v, want %v whatever their order", statuses, got, want)
+		}
+	}
+}
+
+// An issue follows its open task, else the one changed last, and a task that
+// expired still counts as completed.
+func TestTheTasksOfAnIssue(t *testing.T) {
+	at := time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC)
+	task := func(id int64, status string, after time.Duration) TaskOnIssue {
+		return TaskOnIssue{ID: id, Status: status, UpdatedAt: at.Add(after)}
+	}
+	for name, c := range map[string]struct {
+		tasks   []TaskOnIssue
+		expired int64
+		current int64
+		status  IssueStatus
+	}{
+		"none":                    {nil, 1, 0, IssueStatusUnknown},
+		"the open one":            {[]TaskOnIssue{task(1, "ongoing", 0), task(2, "rejected", time.Hour)}, 0, 1, IssueStatusOngoing},
+		"the last completed":      {[]TaskOnIssue{task(1, "completed", time.Hour), task(2, "completed", 0)}, 0, 1, IssueStatusCompleted},
+		"two at once":             {[]TaskOnIssue{task(1, "rejected", 0), task(2, "completed", 0)}, 0, 2, IssueStatusCompleted},
+		"one begun, one expired":  {[]TaskOnIssue{task(1, "notstarted", 0)}, 1, 1, IssueStatusOngoing},
+		"the last of three to go": {[]TaskOnIssue{task(1, "blocked", 0), task(2, "blocked", 2), task(3, "blocked", 1)}, 0, 2, IssueStatusBlocked},
+	} {
+		cur, ok := CurrentTask(c.tasks)
+		if cur.ID != c.current || ok != (len(c.tasks) > 0) {
+			t.Errorf("%s: follows %d, %v, want %d", name, cur.ID, ok, c.current)
+		}
+		if got := (Issue{ExpiredTasks: c.expired}).StatusOfTasks(c.tasks); got != c.status {
+			t.Errorf("%s: is %v, want %v", name, got, c.status)
 		}
 	}
 }

@@ -5,6 +5,8 @@
 package teams
 
 import (
+	"time"
+
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
@@ -43,6 +45,12 @@ func Members(tx *gorm.DB) *gorm.DB { return teamrepo.SelectMembers(tx) }
 
 // Teams selects every team: id and name.
 func Teams(tx *gorm.DB) *gorm.DB { return teamrepo.SelectTeams(tx) }
+
+// TeamsWithOthers selects the teams that somebody other than the account is in,
+// or holds an open invitation to at now: id and name.
+func TeamsWithOthers(tx *gorm.DB, accountID int64, now time.Time) *gorm.DB {
+	return teamrepo.SelectTeamsWithOthers(tx, accountID, now)
+}
 
 // WorkspaceShares selects every workspace shared with a team, as its owner
 // shared it (a fork is never shared: it follows its parent): team_id,

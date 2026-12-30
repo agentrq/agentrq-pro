@@ -21,6 +21,7 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/project"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectapi"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectconfig"
+	"github.com/agentrq/agentrq-pro/projects/internal/projectdata"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectevent"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectlive"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmapper"
@@ -109,6 +110,10 @@ func build(h addon.Host) (addon.Parts, error) {
 		return addon.Parts{}, err
 	}
 	repo := projectrepo.New(h.DB, h.Caller)
+	account := projectrepo.NewAccountStore(h.DB)
+	users := projectdata.WithImported(h.Users, account)
+	data := projectdata.New(projectdata.Params{Reader: account, Users: users, NextID: h.NextID, Origin: h.Origin, Origins: h.Origins,
+		Caps: projectconfig.ProjectCaps(cfg), Now: time.Now})
 	retries := again.NewGroup(nil)
 	live := projectlive.New(repo, projectlive.Host{Count: h.Count, Live: h.Live, Listening: h.Listening,
 		AnyListening: h.AnyListening, Events: h.Events, Retries: retries})
@@ -116,8 +121,8 @@ func build(h addon.Host) (addon.Parts, error) {
 		Origin: h.Origin, Origins: h.Origins, MaxLinksPerIssue: cfg.MaxLinksPerIssue, Retries: retries})
 	limits := createLimits{projects: ratelimit.NewBudget(cfg.MaxCreatesPerMinute), issues: ratelimit.NewBudget(cfg.MaxCreatesPerMinute)}
 	projects := project.New(project.Params{Repository: repo, NextID: h.NextID, Events: live, Caller: h.Caller,
-		Limiter: limits, Origin: h.Origin, Origins: h.Origins, Caps: projectconfig.ProjectCaps(cfg), Users: h.Users})
-	issues := issue.New(issue.Params{Repository: repo, CreateTask: h.CreateTask, Bodies: links, Agents: agentNames(h.AgentNames), Users: h.Users, NextID: h.NextID,
+		Limiter: limits, Origin: h.Origin, Origins: h.Origins, Caps: projectconfig.ProjectCaps(cfg), Users: users})
+	issues := issue.New(issue.Params{Repository: repo, CreateTask: h.CreateTask, Bodies: links, Agents: agentNames(h.AgentNames), Users: users, NextID: h.NextID,
 		Events: live, Caller: h.Caller, Limiter: limits, Origin: h.Origin, Origins: h.Origins, Caps: projectconfig.IssueCaps(cfg)})
 	ws := workspacetools.TeamParts{Projects: projects, Issues: issues, Workspace: reach.NewWorkspace(projects, issues, repo)}
 	hookSlot.Set(projectrepo.HookHost{Caller: h.Caller, Notify: live})
@@ -131,6 +136,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		SupervisorTools:        projectmcp.Tools(projectmcp.Parts{Projects: projects, Issues: issues, Account: reach.NewAccount(projects, issues, repo)}),
 		SupervisorInstructions: projectmcp.Instructions,
 		Triggers:               triggerTarget(repo, issues),
+		AccountData:            accountData(account, data),
 	}, nil
 }
 

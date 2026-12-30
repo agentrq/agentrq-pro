@@ -290,6 +290,19 @@ func checkDescription(d string) error {
 	return nil
 }
 
+// Check is what is wrong with the fields as a person sends them, for what
+// writes a project otherwise.
+func Check(f projectentity.ProjectFields) error {
+	_, err := projectColumns(f)
+	return err
+}
+
+// CheckMilestone is Check for a milestone's.
+func CheckMilestone(f projectentity.MilestoneFields) error {
+	_, err := milestoneColumns(f)
+	return err
+}
+
 // columns are the project columns the fields set, checked.
 func projectColumns(f projectentity.ProjectFields) (map[string]any, error) {
 	set := map[string]any{}
@@ -832,7 +845,9 @@ func (c *controller) UpdateProject(ctx context.Context, req projectentity.Update
 // writeProject sets a project's columns from ch.Version, as a member. A
 // status that makes it active again is counted against the team's active cap
 // (0 is none) under the team's lock, taken first. One taken out of the
-// archive needs a place in the user's organization. A lead must be in the
+// archive needs a place in the user's organization, whose row is held last: the
+// team's comes before it too, or an import that holds both waits for the
+// project's while this waits for the organization's. A lead must be in the
 // team, read under the same lock, so a removal cannot land between the check
 // and the write.
 func (c *controller) writeProject(ctx context.Context, ch projectrepo.ProjectChange, columns map[string]any) (out projectrepo.ProjectRow, err error) {
@@ -840,7 +855,7 @@ func (c *controller) writeProject(ctx context.Context, ch projectrepo.ProjectCha
 	reopens := setsStatus && slices.Contains(projectmodel.ActiveProjectStatuses, status)
 	lead, setsLead := columns["lead_user_id"].(int64)
 	err = c.repo.Transaction(ctx, func(tx projectrepo.Repository) error {
-		if reopens || setsLead && lead != 0 {
+		if setsStatus && status != projectmodel.ProjectStatusArchived || setsLead && lead != 0 {
 			if err := tx.LockTeam(ctx, ch.TeamID); err != nil {
 				return err
 			}
