@@ -14,9 +14,12 @@ import "github.com/agentrq/agentrq/backend/audit"
 // Everything done to a team or for its members is team.<action>, so one
 // prefix finds all of it.
 const (
-	AuditTeamCreate            audit.Action = "team.create"
-	AuditTeamRename            audit.Action = "team.rename"
-	AuditTeamDelete            audit.Action = "team.delete"
+	AuditTeamCreate audit.Action = "team.create"
+	AuditTeamRename audit.Action = "team.rename"
+	AuditTeamDelete audit.Action = "team.delete"
+	// AuditTeamExport is a team's file, with its members' addresses, written
+	// for one of them.
+	AuditTeamExport            audit.Action = "team.export"
 	AuditTeamMemberRemove      audit.Action = "team.member.remove"
 	AuditTeamLeave             audit.Action = "team.leave"
 	AuditTeamInvitationCreate  audit.Action = "team.invitation.create"

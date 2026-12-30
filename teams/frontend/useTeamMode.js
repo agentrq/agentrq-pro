@@ -236,7 +236,7 @@ export const isVersionConflict = (err) => err?.status === 409 && err?.conflict =
 export const CONFLICT_NOTICE = 'Someone changed this team, refreshed';
 
 /** The team settings page's tabs; `?tab=<tab>` opens it on one. */
-export const SETTINGS_TABS = ['members', 'invitations', 'activity', 'workspaces', 'danger'];
+export const SETTINGS_TABS = ['members', 'invitations', 'activity', 'workspaces', 'data', 'danger'];
 
 /** Team `teamId`'s settings page, on `tab` (its first when none). */
 export function teamSettings(teamId, tab = 'members') {
@@ -310,6 +310,7 @@ export function describeActivity(a = {}) {
     case 'pano.shared': return `${who} shared ${doc}`;
     case 'pano.unshared': return `${who} stopped sharing ${doc}`;
     case 'team.deleted': return `${who} deleted the team`;
+    case 'team.exported': return `${who} exported the team, with its members' email addresses`;
     default: return `${who}: ${a.action || 'a change'}`;
   }
 }

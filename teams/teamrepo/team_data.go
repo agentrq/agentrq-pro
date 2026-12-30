@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
@@ -23,24 +24,6 @@ func (r *Repo) In(tx *gorm.DB) (context.Context, *Repo) {
 	return tx.Statement.Context, &Repo{db: func(context.Context) *gorm.DB { return tx }, deps: r.deps}
 }
 
-// teamCount is how many of something a team has.
-type teamCount struct {
-	TeamID int64
-	N      int
-}
-
-func countByTeam(q *gorm.DB) (map[int64]int, error) {
-	var rows []teamCount
-	if err := q.Select("team_id, COUNT(*) AS n").Group("team_id").Scan(&rows).Error; err != nil {
-		return nil, err
-	}
-	out := make(map[int64]int, len(rows))
-	for _, row := range rows {
-		out[row.TeamID] = row.N
-	}
-	return out, nil
-}
-
 // all runs each step until one fails.
 func all(steps ...func() error) error {
 	for _, step := range steps {
@@ -51,50 +34,76 @@ func all(steps ...func() error) error {
 	return nil
 }
 
-// AccountTeams are the teams the account is in, and what its data export has
-// of them. Every read starts from its memberships, and those of shares are of
-// its own alone.
-func (r *Repo) AccountTeams(ctx context.Context, accountID int64, now time.Time) (teammodel.AccountTeams, error) {
-	var out teammodel.AccountTeams
-	db := func() *gorm.DB { return r.conn(ctx) }
-	// The teams are read once: one joined or left meanwhile is in every read
-	// or in none.
-	mine := []int64{}
+// TeamRows are the team with what is in it that its file holds, whoever's it
+// is: addon.ErrNotFound unless the account is in it.
+func (r *Repo) TeamRows(ctx context.Context, teamID, accountID int64, now time.Time) (teammodel.TeamRows, error) {
+	out := teammodel.TeamRows{Names: map[int64]string{}}
+	of := func() *gorm.DB { return r.conn(ctx).Where("team_id = ?", teamID).Order("id") }
+	var named []Workspace
 	err := all(
-		func() error {
-			in := db().Model(&teammodel.TeamMember{}).Select("team_id").Where("user_id = ?", accountID)
-			return db().Where("id IN (?)", in).Order("id").Find(&out.Teams).Error
-		},
-		func() error {
-			for _, t := range out.Teams {
-				mine = append(mine, t.ID)
-			}
-			return nil
-		},
+		func() error { _, err := Member(r.conn(ctx), teamID, accountID); return err },
 		func() (err error) {
-			out.Members, err = countByTeam(db().Model(&teammodel.TeamMember{}).Where("team_id IN ?", mine))
+			out.Team, err = first[teammodel.Team](r.conn(ctx).Where("id = ?", teamID))
 			return err
 		},
-		func() (err error) {
-			out.Invitations, err = countByTeam(db().Model(&teammodel.TeamInvitation{}).Where("team_id IN ? AND expires_at > ? AND "+PendingInvitation, mine, now))
+		func() error { return of().Find(&out.Members).Error },
+		func() error {
+			var n int64
+			err := r.conn(ctx).Model(&teammodel.TeamInvitation{}).Where("team_id = ? AND expires_at > ? AND "+PendingInvitation, teamID, now).Count(&n).Error
+			out.Invitations = int(n)
 			return err
 		},
-		func() error { return db().Where("team_id IN ?", mine).Order("id").Find(&out.Workspaces).Error },
+		func() error { return of().Find(&out.Workspaces).Error },
+		func() error { return of().Find(&out.Shares).Error },
 		func() error {
-			return db().Where("team_id IN ? AND user_id = ?", mine, accountID).Order("id").Find(&out.Shares).Error
+			shared := r.conn(ctx).Model(&teammodel.WorkspaceShare{}).Select("workspace_id").Where("team_id = ?", teamID)
+			return r.conn(ctx).Select("id, name").Where("id IN (?) AND archived_at IS NULL", shared).Find(&named).Error
+		},
+		func() error { return of().Find(&out.Docs).Error },
+		func() error {
+			in := r.conn(ctx).Model(&teammodel.TeamWorkspace{}).Select("id").Where("team_id = ?", teamID)
+			return r.conn(ctx).Where("team_workspace_id IN (?)", in).Order("team_workspace_id, name").Find(&out.Skills).Error
 		},
 		func() error {
-			return db().Where("team_id IN ? AND user_id = ?", mine, accountID).Order("id").Find(&out.Docs).Error
-		},
-		func() error {
-			in := db().Model(&teammodel.TeamWorkspace{}).Select("id").Where("team_id IN ?", mine)
-			return db().Select("id, team_workspace_id, name").Where("team_workspace_id IN (?)", in).Order("name, id").Find(&out.Skills).Error
-		},
-		func() error {
-			return db().Model(&teammodel.TeamWorkspaceGitSync{}).Where("team_id IN ?", mine).Order("id").Pluck("team_workspace_id", &out.GitSyncs).Error
+			return r.conn(ctx).Model(&teammodel.TeamWorkspaceGitSync{}).Where("team_id = ?", teamID).Order("id").Pluck("team_workspace_id", &out.GitSyncs).Error
 		},
 	)
+	for _, w := range named {
+		out.Names[w.ID] = w.Name
+	}
 	return out, err
+}
+
+// RecordExport stores the record of an export: addon.ErrNotFound when whoever
+// asked for it left the team meanwhile.
+func (r *Repo) RecordExport(ctx context.Context, act teammodel.TeamManagementActivity) error {
+	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		if _, err := Member(tx, act.TeamID, act.ActorUserID); err != nil {
+			return err
+		}
+		return Record(tx, act)
+	})
+}
+
+// AccountTeams are the teams the account is in, the oldest first.
+func (r *Repo) AccountTeams(ctx context.Context, accountID int64) ([]teammodel.Team, error) {
+	var out []teammodel.Team
+	mine := SelectMembers(r.conn(ctx)).Select("team_id").Where("user_id = ?", accountID)
+	return out, r.conn(ctx).Select("id, name").Where("id IN (?)", mine).Order("id").Find(&out).Error
+}
+
+// importBatch is how many rows of an import one statement stores.
+const importBatch = 500
+
+// KeepImportedWorkspaces stores what an account's workspaces were called in a
+// file it imports, as the last file has it.
+func (r *Repo) KeepImportedWorkspaces(ctx context.Context, rows []teammodel.ImportedWorkspace) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	return r.conn(ctx).Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "user_id"}, {Name: "file_workspace_id"}}, DoUpdates: clause.AssignmentColumns([]string{"workspace_id"}),
+	}).CreateInBatches(rows, importBatch).Error
 }
 
 // LockAccount holds the account's row until the transaction ends, as whoever

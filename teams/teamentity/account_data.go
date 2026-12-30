@@ -4,61 +4,23 @@
 
 package teamentity
 
-import "time"
-
-// AccountData is the Teams section of an account's data export.
+// AccountData is Teams' section of an account's file: the names of its teams.
+// Each team has a file of its own (TeamData).
 type AccountData struct {
 	Teams []AccountTeam
 }
 
-// AccountTeam is a team the account is in. Of the others in it, there is only
-// how many they are.
+// AccountTeam is a team the account is in.
 type AccountTeam struct {
-	ID           int64
-	Name         string
-	CreatedAt    time.Time
-	OtherMembers int
-	Invitations  int
-	Workspaces   []AccountTeamWorkspace
-	Shares       []AccountShare
-	Docs         []AccountDocShare
+	ID   int64
+	Name string
 }
 
-// AccountTeamWorkspace is a team workspace. Its skills are only named, as
-// their files are not exported, and of its Git Sync there is only whether it
-// has one.
-type AccountTeamWorkspace struct {
-	ID                   int64
-	Name                 string
-	Mission              string
-	SelfLearningLoopNote string
-	CreatedAt            time.Time
-	Skills               []string
-	GitSync              bool
-}
-
-// AccountShare is a workspace of the account's own that is shared with the
-// team.
-type AccountShare struct {
-	WorkspaceID     int64
-	TeamWorkspaceID int64
-	Parts           SharedParts
-	CreatedAt       time.Time
-}
-
-// AccountDocShare is a Pano doc of the account's own that is shared with the
-// team.
-type AccountDocShare struct {
-	DocID     int64
-	CreatedAt time.Time
-}
-
-// AccountDataImport is a section to bring into the account AccountID, the
-// session's. The rest is of the file, but for Workspaces: the account's, by
-// the ids the file gives them.
+// AccountDataImport is a section being imported by the account AccountID, the
+// session's: the names of its Teams, and Workspaces, the account's own by the
+// ids the file gives them.
 type AccountDataImport struct {
 	AccountID  int64
-	Data       AccountData
-	Cutoff     time.Time
+	Teams      []string
 	Workspaces map[int64]int64
 }

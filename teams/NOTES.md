@@ -15,7 +15,7 @@ AgentRQ, the `agentrq` submodule.
 - **Every team change starts with `changeTeam`** (`UPDATE teams SET version = version + 1 WHERE id = ? AND version = ?`), the version the client loaded. A mismatch is 409 `{conflict, version}`. The UPDATE also holds the row (Postgres's row lock, SQLite's write lock) until the transaction ends, so the membership and caps read after it see every change committed before. Accept and decline name no version (the invitee never loaded one) and use `bumpTeam`, which locks the same way.
 - **Membership a write depends on is read in the write's own transaction, after the lock, never before it.** Older changes read it in the repository; a change moved to its controller reads it through the `tx` of `Transaction`, after `tx.ChangeTeam`, and its plain writes (`SaveGitSync`, `SaveTeamWorkspaceTexts`) check nothing. `whileLocked` in `team_rules_test.go` proves a check sees a change committed while it waited.
 - **Every change writes its `addon_teams_management_activities` row in the change's own transaction**, so a refused or rolled-back change leaves none. Rows outlive the team on purpose: they are the record an outside permission system audits.
-- **Teams' audit actions are its own (`teamentity/audit.go`), named by the server's convention** ([docs/agents/audit.md](https://github.com/agentrq/agentrq/blob/main/docs/agents/audit.md)): `team.create`, `team.rename`, `team.delete`, `team.member.remove`, `team.leave`, `team.invitation.create`/`.revoke`/`.accept`/`.decline`/`.expire`, `team.workspace.update`, `team.workspace.skill.give`/`.import`/`.delete`, `team.workspace.skill.file.save`/`.delete`, `workspace.team_skill.update`, `team.workspace.git_sync.save`/`.delete`; each constant is `Audit` and every word in CamelCase. Sharing a workspace or a doc with a team, leaving a teammate's memory out and copying a teammate's task are a person's own choices: not audited. `teamentity/audit_test.go` holds the names and keeps the old ones and the dropped ones gone; core's `backend/audit` declares no team action.
+- **Teams' audit actions are its own (`teamentity/audit.go`), named by the server's convention** ([docs/agents/audit.md](https://github.com/agentrq/agentrq/blob/main/docs/agents/audit.md)): `team.create`, `team.rename`, `team.delete`, `team.export`, `team.member.remove`, `team.leave`, `team.invitation.create`/`.revoke`/`.accept`/`.decline`/`.expire`, `team.workspace.update`, `team.workspace.skill.give`/`.import`/`.delete`, `team.workspace.skill.file.save`/`.delete`, `workspace.team_skill.update`, `team.workspace.git_sync.save`/`.delete`; each constant is `Audit` and every word in CamelCase. Sharing a workspace or a doc with a team, leaving a teammate's memory out and copying a teammate's task are a person's own choices: not audited. `teamentity/audit_test.go` holds the names and keeps the old ones and the dropped ones gone; core's `backend/audit` declares no team action.
 - **An invitation is accepted only while its inviter is still in the team.** Checked at accept, so a removed inviter's invitations die without being revoked.
 - **The daily cap counts every invitation created in the last 24 hours, revoked and declined ones included.** Otherwise revoking would reset it.
 - **The per-account cap locks the inviter's `users` row too (`lockUser`, after `changeTeam`).** The team lock alone lets one account's parallel invites to two teams both pass it on Postgres.
@@ -96,48 +96,40 @@ account skills are in [AgentRQ's notes on skills](https://github.com/agentrq/age
 - **A new table of Teams, Projects or Webhooks says there what becomes of
   it**: `internal/accountid/emptied_test.go` fails until it does.
 
-## An account's export and import (`teamdata`)
+## A team's file, and an account's (`teamdata`)
 
-- **A section holds what any member reads, and of what is shared the
-  account's own alone.** `AccountTeams` starts every read from the account's
-  memberships and reads shares by its `user_id`. Of the others there is how
-  many they are: no name, address or id of theirs, nor of a workspace of
-  theirs. A team workspace's name, mission and note are the team's, and come
-  along though a teammate wrote them.
-- **Nobody comes in with a file.** The importer is the only member. Two members
-  who both import get two teams, which the check says.
-- **Check and Write make one plan** (`Controller.plan`), so what is approved is
-  what comes in. Check writes nothing, not even to count a limit
-  (`limit.Short`); Write takes each team's place with `limit.Take`.
-- **A team past a limit is left out with a sentence, not refused**: the tasks
-  and workspaces of the same file still come in. The oldest teams go first.
-- **`addon_teams_imported_teams` says which team a file's team became**, for a
-  later file, and for Projects through `AccountDataImport.NewID`. It is only
-  followed while the account is in that team: it gives no access.
-- **A team the account never brought in comes in whole, however old it is**:
-  it may have had no place before, or the account joined it since. So that row
-  outlives its team: a team deleted here does not come back.
-- **A later file adds what was made since the cutoff** to a team that came in,
-  and changes nothing there.
-- **What others see at once is named before it is approved** (`count`): a later
-  file may share with a team that has people by now, or by the time it runs. So
-  for every team that is here, the count says which workspaces and docs, with
-  their names here, which forks are read with them, also of a workspace shared
-  before, and what its agents take from the team. It is a count, not a sentence,
-  as the server stops after so many sentences, and an edited file could fill
-  them. The tasks that come into a workspace shared before are not told apart:
-  the server tells a section only of one task at a time (`HasTask`).
-- **Two workspaces of a file may be one here**, a fork of the supervisor and
-  it: one share comes of theirs, which lets the team read only what both did.
-- **The imported teams are held before a limit is counted**
-  (`LockImportedTeams`), in Check too, as it goes first in the import's
-  transaction: the organization's row is held after every team's.
-- **Only the account being gone is `addon.ErrNotFound`**: the server then tells
-  nobody. Anything else that went meanwhile is `ErrMeanwhile`, and the import
-  runs again.
-- **The section's JSON (`teammapper/account_data.go`) is read for years**: add
-  fields, never rename one, and raise `AccountDataVersion` when one changes its
-  meaning.
+- **A team has a file of its own**, a kind of AgentRQ's data files
+  (`addon.DataFile`, `team_data.go`): AgentRQ writes, sends and counts it. It
+  has all any member sees of the team, whoever's it is, so any member exports
+  it, and to anybody else the team is not found.
+- **Addresses are of those who are members now** (the list `members`). Whoever
+  left is a name in `people`; one whose account is gone is not even an id. Of
+  open invitations there is how many, as the address is of somebody who said
+  nothing yet.
+- **It names workspaces, tasks and docs by their ids and holds none of them**:
+  they are their owner's, in the owner's account file. An archived workspace's
+  name is left out, as the team does not see it. Nor is it in the file who opted
+  out of a skill, or where Git Sync pushes, only that it does.
+- **The file is written in portions**, a skill or a page of issues at a time.
+  An add-on on Teams writes its own lists into it (`Hooks.TeamData`) and says
+  whom it named. So `people` come last, and no list may have another's name.
+- **The team's activity says who exported it before anybody has the file**: an
+  export that cannot be recorded fails. The audit line (`team.export`) comes
+  from AgentRQ's `Exported`, with ids and counts, and a code for an error, whose
+  words may name a row.
+- **A skill whose file is lost stays out with a note**, looked for twice: one
+  saved meanwhile has a new file.
+- **An account's section has the names of its teams alone**, and is there for an
+  account in no team too: AgentRQ asks an add-on of an import only when the file
+  has its section, and Teams has to be told what the workspaces became.
+- **`addon_teams_imported_workspaces` keeps that**, for a team's file, which
+  names workspaces by their old ids and may come later. Each row is one
+  account's own, says nothing to anybody else, and goes with the workspace or
+  the account.
+- **`addon_teams_imported_teams` says which team a file's team became.** It gives
+  no access: it is only followed while the account is in that team.
+- **Both shapes (`teammapper`) are read for years**: add fields, never rename
+  one, and raise the version when one changes its meaning.
 
 ## People (`internal/people`)
 

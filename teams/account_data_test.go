@@ -17,8 +17,8 @@ import (
 
 	"github.com/agentrq/agentrq-pro/internal/accountdata"
 	"github.com/agentrq/agentrq-pro/internal/accountdata/accountdatatest"
-	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
+	"github.com/agentrq/agentrq-pro/teams/teamrepo"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -27,9 +27,9 @@ const erin = int64(482467435371298820)
 // moving is a server where Alice, who made everything by the server's own
 // routes, is in a team with Bob: her workspace site and her doc are shared
 // with it, and so is Bob's workspace.
-func moving(t *testing.T) (s *served, site, team string) {
+func moving(t *testing.T, parts func(*addon.Parts)) (s *served, site, team string) {
 	t.Helper()
-	s = serve(t, serving{empty: true})
+	s = serve(t, serving{empty: true, parts: parts})
 	s.AddUser(alice, "Alice")
 	s.AddUser(bob, "Bob Builder")
 	s.AddUser(dave, "Dave")
@@ -80,126 +80,6 @@ func field(v any, path ...any) (string, bool) {
 	return id, ok && id != ""
 }
 
-// An account's team goes to another, empty server with what is the account's
-// own in it, and with nobody and nothing of anybody else.
-func TestServer_ATeamMovesWithItsAccount(t *testing.T) {
-	old, site, team := moving(t)
-	status, file := accountdatatest.Export(old.Server, alice)
-	section := accountdatatest.Section(file, "teams")
-	if status != http.StatusOK || section == "" {
-		t.Fatalf("exported %d %s", status, file)
-	}
-	// A member reads the team workspaces of all, and the file has them: that
-	// Bob's shop is behind one it does not say.
-	if want, got := []string{"shop", "site"}, old.places(alice, team); !slices.Equal(got, want) || !strings.Contains(section, `"name":"shop"`) {
-		t.Errorf("Alice reads the team workspaces %v, want %v", got, want)
-	}
-	for _, others := range []string{"Bob Builder", "bobs-secret", shop(t, old), "carol@", "tokenhash", b62(bob), "daves-own"} {
-		if strings.Contains(section, others) {
-			t.Errorf("Alice's section holds %q: %s", others, section)
-		}
-	}
-	// Bob's has his own workspace, and not hers.
-	if _, bobs := accountdatatest.Export(old.Server, bob); strings.Contains(accountdatatest.Section(bobs, "teams"), site) {
-		t.Error("Bob's section holds a workspace of Alice's")
-	}
-	if _, none := accountdatatest.Export(old.Server, erin); accountdatatest.Section(none, "teams") != "" {
-		t.Error("somebody in no team has a section")
-	}
-
-	s := serve(t, serving{empty: true})
-	s.AddUser(erin, "Alice, moved")
-	// Another account there has the id of one in the file.
-	s.AddUser(bob, "Somebody else")
-	tables := []string{"addon_teams_teams", "addon_teams_members", "addon_teams_workspaces", "addon_teams_workspace_shares", "addon_teams_pano_doc_shares", "addon_teams_management_activities", "addon_teams_imported_teams"}
-	count := func() (out []int64) {
-		for _, table := range tables {
-			var n int64
-			if err := s.db.Table(table).Count(&n).Error; err != nil {
-				t.Fatal(err)
-			}
-			out = append(out, n)
-		}
-		return out
-	}
-	status, checked := accountdatatest.Upload(s.Server, erin, file, false)
-	if status != http.StatusOK || checked.Counts()["Teams"] != 1 || checked.Counts()["Workspaces shared with a team"] != 1 || checked.Counts()["Pano docs shared with a team"] != 1 {
-		t.Fatalf("checked: %d %+v", status, checked)
-	}
-	said := strings.Join(checked.Import.Counts.Skipped, "\n")
-	for _, want := range []string{"1 other member and 1 person with an open invitation", "no skill files: deploy", "there are two teams after it"} {
-		if !strings.Contains(said, want) {
-			t.Errorf("the check does not say %q:\n%s", want, said)
-		}
-	}
-	if n := count(); !slices.Equal(n, []int64{0, 0, 0, 0, 0, 0, 0}) {
-		t.Errorf("the check left %v rows", n)
-	}
-
-	done := accountdatatest.Import(s.Server, erin, file)
-	if done.Import.Status != "done" || strings.Join(done.Import.Counts.Skipped, "\n") != said {
-		t.Fatalf("imported: %+v", done)
-	}
-	teams := s.ok(erin, http.MethodGet, "/teams", "")
-	if names := each(teams, "name", "teams"); !slices.Equal(names, []string{"core"}) {
-		t.Fatalf("the teams are %v", teams)
-	}
-	id, _ := field(teams, "teams", 0, "id")
-	if id == team {
-		t.Error("the team kept an id of another server's")
-	}
-	if members := each(s.ok(erin, http.MethodGet, "/teams/"+id+"/members", ""), "userId", "members"); !slices.Equal(members, []string{b62(erin)}) {
-		t.Errorf("its members are %v", members)
-	}
-	if status, _ := s.Call(bob, http.MethodGet, "/teams/"+id, ""); status != http.StatusNotFound {
-		t.Errorf("an account with an id of the file's is answered %d", status)
-	}
-	var share teammodel.WorkspaceShare
-	var place teammodel.TeamWorkspace
-	if err := errors.Join(s.db.Take(&share).Error, s.db.Take(&place, "id = ?", share.TeamWorkspaceID).Error); err != nil {
-		t.Fatal(err)
-	}
-	if share.UserID != erin || b62(share.WorkspaceID) == site || share.HideTasks || !share.HideMemory || share.OwnMission || place.Name != "site" || place.Mission != "Alice's mission" {
-		t.Errorf("shared as %+v into %+v", share, place)
-	}
-	if tasks := each(s.ok(erin, http.MethodGet, "/teams/"+id+"/tasks", ""), "title", "tasks"); !slices.Equal(tasks, []string{"Alice's task"}) {
-		t.Errorf("the team reads the tasks %v", tasks)
-	}
-
-	// The same file again makes nothing.
-	was := count()
-	if status, again := accountdatatest.Upload(s.Server, erin, file, true); status != http.StatusUnprocessableEntity || !slices.Equal(count(), was) {
-		t.Errorf("again: %d %+v, %v rows, had %v", status, again, count(), was)
-	}
-	// A later one adds what is new to the team that came in.
-	lab := madeID(t, old.ok(alice, http.MethodPost, "/workspaces", `{"workspace":{"name":"lab"}}`))
-	version, _ := at(old.ok(alice, http.MethodGet, "/teams/"+team, ""), "version").(float64)
-	old.share(alice, lab, team, `{"version":`+quoted(int(version))+`,"tasks":true}`)
-	_, later := accountdatatest.Export(old.Server, alice)
-	if done := accountdatatest.Import(s.Server, erin, later); done.Import.Status != "done" || done.Counts()["Teams"] != 0 ||
-		done.Counts()[`Workspaces everybody in the team "core" will see ("lab" with its tasks and memory, its agents taking the team's mission, self-learning note, skills)`] != 1 {
-		t.Fatalf("a later file: %+v", done)
-	}
-	if n := count(); n[0] != 1 || n[1] != 1 || n[2] != was[2]+1 || n[3] != was[3]+1 || n[4] != was[4] || n[6] != 1 {
-		t.Errorf("a later file left %v rows, had %v", n, was)
-	}
-}
-
-// places are the names of the team's team workspaces whose texts the server
-// lets user read, in order.
-func (s *served) places(user int64, team string) (names []string) {
-	s.t.Helper()
-	var rows []teammodel.TeamWorkspace
-	if err := s.db.Where("team_id = ?", accountdata.ParseID(team)).Order("name").Find(&rows).Error; err != nil {
-		s.t.Fatal(err)
-	}
-	for _, w := range rows {
-		s.ok(user, http.MethodGet, "/teams/"+team+"/team-workspaces/"+b62(w.ID), "")
-		names = append(names, w.Name)
-	}
-	return names
-}
-
 // shop is the id of Bob's workspace that he shares.
 func shop(t *testing.T, s *served) string {
 	t.Helper()
@@ -222,84 +102,182 @@ func madeID(t *testing.T, v any) string {
 	return ""
 }
 
-// A person past the organization's limit is told which teams stay out before
-// they approve, and the rest of the file still comes in.
-func TestServer_AnImportKeepsToTheLimit(t *testing.T) {
-	old, _, _ := moving(t)
-	old.ok(alice, http.MethodPost, "/teams", `{"name":"second"}`)
-	_, file := accountdatatest.Export(old.Server, alice)
-	s := serve(t, serving{empty: true})
-	s.AddUser(erin, "Alice, moved")
-	t.Cleanup(func() { limit.Keep(nil) })
-	limit.Keep(func(tx *gorm.DB, account int64, _ []int64, k limit.Kind) (int64, int64, error) {
-		if k.Key != "teams" {
-			return 0, 0, nil
-		}
-		n, err := k.Count(tx, account)
-		return 1, max(n-1, 0), err
-	})
-	done := accountdatatest.Import(s.Server, erin, file)
-	if done.Import.Status != "done" || done.Counts()["Teams"] != 1 || done.Import.Counts.Tasks != 1 ||
-		!strings.Contains(strings.Join(done.Import.Counts.Skipped, "\n"), `team "second" is left out, with its projects: You have reached your limit of teams (1).`) {
-		t.Errorf("imported: %+v", done)
+// dataFile is the kind of file Teams owns, of the server serve starts with it.
+func dataFile(into *addon.Parts) func(*addon.Parts) { return func(p *addon.Parts) { *into = *p } }
+
+// movingWith is moving, with what Teams gave the server.
+func movingWith(t *testing.T) (s *served, site, team string, p *addon.Parts) {
+	t.Helper()
+	p = &addon.Parts{}
+	s, site, team = moving(t, dataFile(p))
+	return s, site, team, p
+}
+
+// A team's file has all of the team, whoever's it is, with the addresses of
+// its members, and nothing from outside of it.
+func TestServer_ATeamHasAFileOfItsOwn(t *testing.T) {
+	s, site, team, p := movingWith(t)
+	kind, id := p.DataFiles[0], accountdata.ParseID(team)
+	if len(p.DataFiles) != 1 || kind.Kind != "team" || kind.Version != 1 || kind.PerDay != 10 || kind.Name == "" || kind.Where == "" {
+		t.Fatalf("Teams' files are %+v", p.DataFiles)
 	}
-	// With more places, a file made since brings the team that had none. The
-	// one deleted here does not come back.
-	limit.Keep(nil)
-	list := s.ok(erin, http.MethodGet, "/teams", "")
-	id, _ := field(list, "teams", 0, "id")
-	version, _ := at(list, "teams", 0, "version").(float64)
-	s.ok(erin, http.MethodDelete, "/teams/"+id+"?version="+quoted(int(version)), "")
-	_, later := accountdatatest.Export(old.Server, alice)
-	done = accountdatatest.Import(s.Server, erin, later)
-	if names := each(s.ok(erin, http.MethodGet, "/teams", ""), "name", "teams"); !slices.Equal(names, []string{"second"}) ||
-		!strings.Contains(strings.Join(done.Import.Counts.Skipped, "\n"), `team "core" is left out: an earlier file brought it in, and you left or deleted it here`) {
-		t.Errorf("with more places, in %v: %+v", names, done)
+	var place teammodel.TeamWorkspace
+	if err := s.db.Take(&place, "name = ?", "site").Error; err != nil {
+		t.Fatal(err)
+	}
+	s.ok(bob, http.MethodPost, "/teams/"+team+"/team-workspaces/"+b62(place.ID)+"/skills", `{"content":`+quoted(md("ship", "The team's."))+`}`)
+
+	ctx, q := t.Context(), addon.DataFileQuery{AccountID: alice, PersonID: alice, Of: id}
+	if err := kind.MayExport(ctx, q); err != nil {
+		t.Errorf("a member may not export: %v", err)
+	}
+	for name, not := range map[string]addon.DataFileQuery{"somebody not in it": {AccountID: dave, PersonID: dave, Of: id}, "a team that is not": {AccountID: alice, PersonID: alice, Of: 404}} {
+		if err := kind.MayExport(ctx, not); !errors.Is(err, addon.ErrNotFound) {
+			t.Errorf("%s may export: %v", name, err)
+		}
+		f := &accountdatatest.File{}
+		if _, err := kind.Export(ctx, not, f); !errors.Is(err, addon.ErrNotFound) || len(f.Names()) != 0 {
+			t.Errorf("%s exports %s, %v", name, f.Data(), err)
+		}
+	}
+	f := &accountdatatest.File{}
+	notes, err := kind.Export(ctx, q, f)
+	if err != nil || len(notes) != 0 {
+		t.Fatalf("exported with %v, %v", notes, err)
+	}
+	for _, want := range []string{b62(alice), b62(bob), "alice@example.com", "bob builder@example.com", site, shop(t, s), "Alice's mission", "The team's.", "About deploy.", `"openInvitations":1`} {
+		if !strings.Contains(f.Data(), want) {
+			t.Errorf("the file does not have %q: %s", want, f.Data())
+		}
+	}
+	for _, others := range []string{"carol@", "tokenhash", "bobs-secret", "daves-own", b62(dave), "Alice's task", `"markdown"`} {
+		if strings.Contains(f.Data(), others) {
+			t.Errorf("the file has %q: %s", others, f.Data())
+		}
+	}
+
+	// By its route too, which whoever is not in the team does not find.
+	if status, file := accountdatatest.ExportKind(s.Server, alice, "team", team); status != http.StatusOK || !strings.HasPrefix(file, `{"kind":"team","version":1,`) || !strings.Contains(file, "bob builder@example.com") {
+		t.Errorf("the route answers %d %s", status, file)
+	}
+	if status, file := accountdatatest.ExportKind(s.Server, dave, "team", team); status != http.StatusNotFound || strings.Contains(file, "core") {
+		t.Errorf("the route answers somebody not in the team %d %s", status, file)
+	}
+
+	// Its members read of it in the team's activity, and the log has it.
+	acts := s.ok(bob, http.MethodGet, "/teams/"+team+"/activities", "")
+	if at(acts, "activities", 0, "action") != "team.exported" || at(acts, "activities", 0, "actor", "userId") != b62(alice) || at(acts, "activities", 0, "details", "addresses") != "2" {
+		t.Errorf("the team's activity is %v", acts)
+	}
+	s.FailDB(func(op string, tx *gorm.DB) error {
+		if op == "create" && tx.Statement.Table == "addon_teams_management_activities" {
+			return errors.New("row alice@example.com")
+		}
+		return nil
+	})
+	status, _ := accountdatatest.ExportKind(s.Server, alice, "team", team)
+	s.FailDB(nil)
+	if status != http.StatusInternalServerError {
+		t.Errorf("an export its team cannot be told of answers %d", status)
+	}
+	lines := slices.DeleteFunc(s.Log(), func(l map[string]any) bool { return l["action"] != "team.export" || l["reason"] == "not_found" })
+	if len(lines) != 2 || lines[0]["audit"] != 1.0 || lines[0]["user_id"] != b62(alice) || lines[0]["team_id"] != team || lines[0]["account_id"] != b62(alice) || lines[0]["sha256"] == "" || lines[0]["addresses"] != 2.0 || lines[0]["projects"] != 0.0 ||
+		lines[1]["outcome"] != "failure" || lines[1]["reason"] != "error" || strings.Contains(quoted(lines), "example.com") {
+		t.Errorf("logged %v", lines)
 	}
 }
 
-// Whatever fails in an import leaves nothing of it, and a file changed by hand
-// is refused with the reason.
-func TestServer_AnImportIsAllOrNothing(t *testing.T) {
-	old, _, _ := moving(t)
-	_, file := accountdatatest.Export(old.Server, alice)
-	var data *addon.AccountData
-	s := serve(t, serving{empty: true, parts: func(p *addon.Parts) { data = p.AccountData }})
-	s.AddUser(erin, "Alice, moved")
-	status, a := accountdatatest.Upload(s.Server, erin, accountdatatest.WithSection(file, "teams", `{"teams":[{"id":"x","name":"n"}]}`), true)
-	if status != http.StatusUnprocessableEntity || !slices.Equal(a.Error.Reasons, []string{`team "n" has no id AgentRQ made`}) {
-		t.Errorf("a file changed by hand: %d %+v", status, a)
+// A skill whose files are lost stays out, and the person is told.
+func TestServer_ATeamsFileSaysWhatIsMissing(t *testing.T) {
+	s, _, team, p := movingWith(t)
+	var place teammodel.TeamWorkspace
+	if err := s.db.Take(&place, "name = ?", "site").Error; err != nil {
+		t.Fatal(err)
 	}
+	s.ok(alice, http.MethodPost, "/teams/"+team+"/team-workspaces/"+b62(place.ID)+"/skills", `{"content":`+quoted(md("ship", "The team's."))+`}`)
+	var key string
+	if err := s.db.Model(&teamrepo.SkillFile{}).Where("skill_id IN (?)", s.db.Model(&teammodel.TeamSkill{}).Select("id").Where("name = ?", "ship")).Pluck("storage_id", &key).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.files.Delete(key); err != nil {
+		t.Fatal(err)
+	}
+	f := &accountdatatest.File{}
+	notes, err := p.DataFiles[0].Export(t.Context(), addon.DataFileQuery{AccountID: alice, Of: accountdata.ParseID(team)}, f)
+	if err != nil || len(notes) != 1 || !strings.Contains(notes[0].Text, `"ship"`) || f.Records()["skills"] != 1 {
+		t.Errorf("exported %v with %+v, %v", f.Records(), notes, err)
+	}
+}
+
+// Until a server imports teams, it takes none.
+func TestServer_NoTeamIsImportedYet(t *testing.T) {
+	_, _, _, p := movingWith(t)
+	kind, refused := p.DataFiles[0], new(addon.Refusal)
+	_, check := kind.Check(nil, addon.DataFileImport{})
+	_, write := kind.Write(nil, addon.DataFileImport{})
+	for name, err := range map[string]error{"may": kind.MayImport(t.Context(), addon.DataFileQuery{}), "check": check, "write": write} {
+		if !errors.As(err, &refused) || refused.Status != http.StatusNotImplemented {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// An account's file has its teams by name alone, says so before and after, and
+// what its workspaces were called is kept for the team's file.
+func TestServer_AnAccountsFileNamesItsTeams(t *testing.T) {
+	old, site, team, p := movingWith(t)
+	status, file := accountdatatest.Export(old.Server, alice)
+	if section := accountdatatest.Section(file, "teams"); status != http.StatusOK || section != `{"teams":[{"id":"`+team+`","name":"core"}]}` {
+		t.Fatalf("exported %d %s", status, section)
+	}
+	notes, err := p.ExportNotes(t.Context(), alice, alice)
+	if err != nil || len(notes) != 1 || !strings.Contains(notes[0].Text, `"core"`) || notes[0].Link != "/teams/"+team+"/settings?tab=data" {
+		t.Errorf("before the export it says %+v, %v", notes, err)
+	}
+	if notes, err := p.ExportNotes(t.Context(), erin, erin); err != nil || len(notes) != 0 {
+		t.Errorf("somebody in no team is told %+v, %v", notes, err)
+	}
+
+	s := serve(t, serving{empty: true})
+	s.AddUser(erin, "Alice, moved")
+	status, checked := accountdatatest.Upload(s.Server, erin, file, false)
+	if said := checked.Import.AddOnNotes; status != http.StatusOK || len(said) != 1 || !strings.Contains(said[0].Text, `1 team is in this file only by name: "core"`) {
+		t.Fatalf("checked: %d %+v", status, checked)
+	}
+	var kept []teammodel.ImportedWorkspace
+	if err := s.db.Find(&kept).Error; err != nil || len(kept) != 0 {
+		t.Errorf("the check kept %v, %v", kept, err)
+	}
+	if done := accountdatatest.Import(s.Server, erin, file); done.Import.Status != "done" {
+		t.Fatalf("imported: %+v", done)
+	}
+	id, _ := field(s.ok(erin, http.MethodGet, "/workspaces", ""), "workspaces", 0, "id")
+	if err := s.db.Find(&kept).Error; err != nil || len(kept) != 1 || kept[0] != (teammodel.ImportedWorkspace{UserID: erin, FileWorkspaceID: accountdata.ParseID(site), WorkspaceID: accountdata.ParseID(id)}) {
+		t.Errorf("kept %+v for the workspace %s, %v", kept, id, err)
+	}
+	if list := s.ok(erin, http.MethodGet, "/teams", ""); at(list, "teams", 0) != nil {
+		t.Errorf("a team came with the account: %v", list)
+	}
+}
+
+// A file changed by hand is refused with the reason, and what fails is an
+// error.
+func TestServer_AnAccountsSectionFails(t *testing.T) {
+	s, _, _, p := movingWith(t)
+	_, file := accountdatatest.Export(s.Server, alice)
+	s.AddUser(erin, "Erin")
 	if status, a := accountdatatest.Upload(s.Server, erin, accountdatatest.WithSection(file, "teams", `[]`), true); status != http.StatusUnprocessableEntity || !slices.Equal(a.Error.Reasons, []string{"the teams section cannot be read"}) {
 		t.Errorf("another shape: %d %+v", status, a)
 	}
-
-	in := addon.AccountDataImport{AccountID: erin, PersonID: erin, Version: 1, Data: json.RawMessage(accountdatatest.Section(file, "teams"))}
-	down := errors.New("down")
-	tables := []any{&teammodel.Team{}, &teammodel.TeamMember{}, &teammodel.ImportedTeam{}, &teammodel.TeamWorkspace{}, &teammodel.TeamManagementActivity{}}
-	for _, m := range tables {
-		s.FailDB(func(op string, tx *gorm.DB) error {
-			if name, ok := m.(interface{ TableName() string }); ok && op == "create" && tx.Statement.Table == name.TableName() {
-				return down
-			}
-			return nil
-		})
-		err := s.db.Transaction(func(tx *gorm.DB) error { _, err := data.Write(tx, in); return err })
-		s.FailDB(nil)
-		if !errors.Is(err, down) {
-			t.Errorf("%T failing: %v", m, err)
-		}
-		for _, left := range tables {
-			var n int64
-			if err := s.db.Model(left).Count(&n).Error; err != nil || n != 0 {
-				t.Errorf("%T failing left %d of %T, %v", m, n, left, err)
-			}
-		}
+	if _, err := p.AccountData.Write(s.db, addon.AccountDataImport{Data: json.RawMessage(`[]`)}); !errors.As(err, new(*addon.Refusal)) {
+		t.Errorf("written: %v", err)
 	}
-	s.FailDB(func(op string, tx *gorm.DB) error { return down })
-	_, err := data.Export(context.Background(), erin)
-	s.FailDB(nil)
-	if !errors.Is(err, down) {
-		t.Errorf("an export with no database: %v", err)
+	down := errors.New("down")
+	s.FailDB(func(string, *gorm.DB) error { return down })
+	defer s.FailDB(nil)
+	_, section := p.AccountData.Export(context.Background(), alice)
+	_, notes := p.ExportNotes(context.Background(), alice, alice)
+	if !errors.Is(section, down) || !errors.Is(notes, down) {
+		t.Errorf("with no database: %v, %v", section, notes)
 	}
 }

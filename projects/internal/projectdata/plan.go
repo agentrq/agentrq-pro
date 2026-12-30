@@ -29,7 +29,7 @@ type (
 	// teamPlan is a team of the file and what it is here.
 	teamPlan struct {
 		id       int64
-		file     projectentity.AccountTeam
+		file     projectentity.TeamData
 		key      string
 		last     int64
 		used     map[int64]bool // the numbers its issues have
@@ -42,7 +42,7 @@ type (
 		id int64
 		// name is the one it has here.
 		name  string
-		file  projectentity.AccountProject
+		file  projectentity.DataProject
 		isNew bool
 		// links are the keys of its links, workspaces those that work on it,
 		// and milestones the ids of its own.
@@ -59,7 +59,7 @@ type (
 		id, number int64
 		team       *teamPlan
 		project    int64
-		file       *projectentity.AccountIssue
+		file       *projectentity.DataIssue
 		// top is one that is no sub-issue.
 		top bool
 	}
@@ -70,16 +70,13 @@ type (
 		name string
 	}
 
-	// numbered is an issue by its number in a team of the file.
-	numbered struct{ team, number int64 }
-
 	// plan is an import being worked out.
 	plan struct {
 		c       *Controller
-		in      projectentity.AccountDataImport
+		in      projectentity.TeamDataImport
 		now     time.Time
 		writing bool
-		state   projectmodel.AccountState
+		state   projectmodel.ImportState
 		// tasksHere are the account's tasks on the issues, once writing.
 		tasksHere map[int64]projectmodel.TaskOnIssue
 		teamIDs   []int64
@@ -88,10 +85,10 @@ type (
 		// issues and links its links.
 		ids      map[int64]int64
 		issues   map[int64]*issuePlan
-		byNumber map[numbered]*issuePlan
+		byNumber map[int64]*issuePlan
 		links    map[int64]int64
 		people   map[person]int64
-		rows     projectmodel.AccountRows
+		rows     projectmodel.TeamRows
 		result   addon.AccountDataResult
 		// What does not come along, to be said once for all projects.
 		led, assigned, tasks, docs, others, capped int
@@ -106,25 +103,16 @@ func (p *plan) skip(format string, args ...any) {
 
 // plan works out what comes in: an *addon.Refusal of the file when it is not
 // one an export wrote.
-func (c *Controller) plan(ctx context.Context, r Repository, in projectentity.AccountDataImport, writing bool) (*plan, error) {
+func (c *Controller) plan(ctx context.Context, r Repository, in projectentity.TeamDataImport, writing bool) (*plan, error) {
 	if err := check(in.Data); err != nil {
 		return nil, err
 	}
 	p := &plan{
 		c: c, in: in, now: c.p.Now().UTC(), writing: writing, ids: map[int64]int64{}, issues: map[int64]*issuePlan{},
-		byNumber: map[numbered]*issuePlan{}, links: map[int64]int64{}, people: map[person]int64{},
+		byNumber: map[int64]*issuePlan{}, links: map[int64]int64{}, people: map[person]int64{},
 	}
-	// Teams says which of the file's teams stay out, with their projects.
-	for _, t := range in.Data.Teams {
-		if here, ok := in.Team(t.ID); ok {
-			p.teams = append(p.teams, &teamPlan{id: here, file: t, used: map[int64]bool{}})
-			p.teamIDs = append(p.teamIDs, here)
-		}
-	}
-	if len(p.teams) == 0 {
-		return p, nil
-	}
-	slices.Sort(p.teamIDs)
+	p.teams = []*teamPlan{{id: in.TeamID, file: in.Data, used: map[int64]bool{}}}
+	p.teamIDs = []int64{in.TeamID}
 	if err := p.read(ctx, r); err != nil {
 		return nil, err
 	}
@@ -152,7 +140,6 @@ func (c *Controller) plan(ctx context.Context, r Repository, in projectentity.Ac
 	if err := problems.Err(); err != nil {
 		return nil, err
 	}
-	p.aim()
 	p.say()
 	return p, nil
 }
@@ -162,7 +149,7 @@ func (p *plan) read(ctx context.Context, r Repository) (err error) {
 	if err := r.LockImportTeams(ctx, p.teamIDs); err != nil {
 		return err
 	}
-	if p.state, err = r.AccountState(ctx, p.in.AccountID, p.teamIDs, p.now); err != nil {
+	if p.state, err = r.ImportState(ctx, p.in.AccountID, p.teamIDs, p.now); err != nil {
 		return err
 	}
 	for _, o := range p.state.People {
@@ -220,7 +207,7 @@ func (p *plan) choose(ctx context.Context, r Repository) error {
 	places := 0 // how many of the coming ones count
 	for _, t := range p.teams {
 		files := slices.Clone(t.file.Projects)
-		slices.SortStableFunc(files, func(a, b projectentity.AccountProject) int {
+		slices.SortStableFunc(files, func(a, b projectentity.DataProject) int {
 			return cmp.Or(a.Made.At.Compare(b.Made.At), cmp.Compare(a.ID, b.ID))
 		})
 		for _, f := range files {
@@ -300,24 +287,6 @@ func (p *plan) leave(short int, why string) {
 	}
 }
 
-// aim says which project here each trigger of the file makes its issues in. The
-// server shows and writes them, and says that the others are left out. One into
-// an archived project comes too: archiving keeps a trigger.
-func (p *plan) aim() {
-	projects := map[int64]*projectPlan{}
-	for _, t := range p.teams {
-		for _, pr := range t.projects {
-			projects[pr.file.ID] = pr
-		}
-	}
-	p.result.Triggers = map[int64]addon.AccountDataTarget{}
-	for id, project := range p.in.Triggers {
-		if pr := projects[project]; pr != nil {
-			p.result.Triggers[id] = addon.AccountDataTarget{ID: pr.id, Name: pr.name}
-		}
-	}
-}
-
 // number gives the team's coming issues their ids and numbers: its number in
 // the file while no other issue has it here, the next free one otherwise.
 func (p *plan) number(t *teamPlan) {
@@ -335,17 +304,17 @@ func (p *plan) number(t *teamPlan) {
 	}
 	var taken []*issuePlan
 	for _, pr := range t.projects {
-		files := make([]*projectentity.AccountIssue, len(pr.file.Issues))
+		files := make([]*projectentity.DataIssue, len(pr.file.Issues))
 		for n := range files {
 			files[n] = &pr.file.Issues[n]
 		}
-		slices.SortFunc(files, func(a, b *projectentity.AccountIssue) int { return cmp.Compare(a.Number, b.Number) })
+		slices.SortFunc(files, func(a, b *projectentity.DataIssue) int { return cmp.Compare(a.Number, b.Number) })
 		for _, f := range files {
 			if id, was := p.state.Rows[projectmodel.TeamPlace{TeamID: t.id, ID: f.ID}]; was {
 				p.result.Unchanged++
 				if i, there := here[id]; there {
 					known := &issuePlan{id: id, number: i.Number, team: t, project: i.ProjectID, top: i.ParentID == 0}
-					p.issues[f.ID], p.byNumber[numbered{t.file.ID, f.Number}] = known, known
+					p.issues[f.ID], p.byNumber[f.Number] = known, known
 				}
 				continue
 			}
@@ -356,7 +325,7 @@ func (p *plan) number(t *teamPlan) {
 			pr.issues++
 			i := &issuePlan{id: p.c.p.NextID(), number: f.Number, team: t, project: pr.id, file: f, top: f.ParentID == 0}
 			pr.coming = append(pr.coming, i)
-			p.issues[f.ID], p.byNumber[numbered{t.file.ID, f.Number}] = i, i
+			p.issues[f.ID], p.byNumber[f.Number] = i, i
 			if t.used[f.Number] {
 				taken = append(taken, i)
 				continue
@@ -376,37 +345,41 @@ func (p *plan) number(t *teamPlan) {
 
 // by is who made something of the file in a team: the account, somebody by
 // their name alone, or nobody.
-func (p *plan) by(t *teamPlan, ref projectentity.PersonRef) int64 {
-	if ref == projectentity.RefAccount {
-		return p.in.AccountID
-	}
-	if ref <= projectentity.RefNobody || int(ref) > len(p.in.Data.People) {
+func (p *plan) by(t *teamPlan, id int64) int64 {
+	if id == 0 {
 		return 0
 	}
-	who := person{t.id, issue.OneLine(p.in.Data.People[ref-1])}
+	if id == p.in.Me {
+		return p.in.AccountID
+	}
+	who := person{t.id, issue.OneLine(p.in.Data.People[id])}
 	if who.name == "" {
 		return 0
 	}
-	id, has := p.people[who]
+	here, has := p.people[who]
 	if !has {
-		id = p.c.p.NextID()
-		p.people[who] = id
-		p.rows.People = append(p.rows.People, projectmodel.ImportedPerson{ID: id, TeamID: t.id, Name: who.name})
+		here = p.c.p.NextID()
+		p.people[who] = here
+		p.rows.People = append(p.rows.People, projectmodel.ImportedPerson{ID: here, TeamID: t.id, Name: who.name})
 	}
-	return id
+	return here
 }
 
-// member is ref where only a member can be: the account, or nobody, which
+// member is id where only a member can be: the account, or nobody, which
 // counts in left.
-func (p *plan) member(ref projectentity.PersonRef, left *int) int64 {
-	if ref == projectentity.RefAccount {
+func (p *plan) member(id int64, left *int) int64 {
+	switch id {
+	case 0:
+		return 0
+	case p.in.Me:
 		return p.in.AccountID
 	}
-	if ref != projectentity.RefNobody {
-		*left++
-	}
+	*left++
 	return 0
 }
+
+// mine is whether id is the account.
+func (p *plan) mine(id int64) bool { return id != 0 && id == p.in.Me }
 
 func (p *plan) at(t time.Time) time.Time { return accountdata.At(t, p.now) }
 
@@ -484,7 +457,7 @@ func (p *plan) fill(t *teamPlan, pr *projectPlan) {
 			CreatedByUserID: p.by(t, f.Made.By), CreatedByWorkspaceID: p.in.Workspaces[f.Made.WorkspaceID], Version: 1, CreatedAt: p.at(f.Made.At), UpdatedAt: p.at(f.UpdatedAt),
 		})
 		p.came(t, f.ID, pr.id)
-		if f.OtherWorkspaces > 0 {
+		if slices.ContainsFunc(f.Workspaces, func(w projectentity.DataWorkspace) bool { return !p.mine(w.Owner) }) {
 			p.others++
 		}
 	}
@@ -493,7 +466,7 @@ func (p *plan) fill(t *teamPlan, pr *projectPlan) {
 			continue
 		}
 		// A fork works for its parent, and two of the file may be one here.
-		id := p.state.Parents[p.in.Workspaces[w.ID]]
+		id := p.state.Parents[p.in.Workspaces[w.WorkspaceID]]
 		if id == 0 || pr.workspaces[id] || !p.shown(t, p.state.SharedWorkspaces, id) || !p.room(len(pr.workspaces), caps.MaxWorkspacesPerProject) {
 			continue
 		}
@@ -540,7 +513,7 @@ func (p *plan) fillIssue(t *teamPlan, pr *projectPlan, i *issuePlan) {
 		if !p.works(pr, task) {
 			if task.Done {
 				row.ExpiredTasks++
-			} else {
+			} else if p.mine(task.Owner) {
 				p.tasks++
 			}
 			continue
@@ -626,7 +599,7 @@ func (p *plan) milestone(pr *projectPlan, id int64) int64 {
 
 // works is whether the account's task goes on working on the project's issue:
 // it is here, on no issue, and in a workspace that works on the project.
-func (p *plan) works(pr *projectPlan, t projectentity.AccountIssueTask) bool {
+func (p *plan) works(pr *projectPlan, t projectentity.DataTask) bool {
 	if !p.in.HasTask(t.ID) || p.state.Worked[t.ID] {
 		return false
 	}
@@ -645,7 +618,7 @@ func (p *plan) value(t *teamPlan, a projectentity.IssueAction, v int64) int64 {
 	case projectentity.IssueActionPriorityChanged:
 		return int64(projectmapper.FromIssuePriorityEntityToModel(projectentity.IssuePriority(v)))
 	case projectentity.IssueActionAssigneeChanged:
-		return p.by(t, projectentity.PersonRef(v))
+		return p.by(t, v)
 	case projectentity.IssueActionTaskLinked, projectentity.IssueActionTaskUnlinked:
 		if p.in.HasTask(v) {
 			return v
@@ -664,7 +637,7 @@ func (p *plan) value(t *teamPlan, a projectentity.IssueAction, v int64) int64 {
 
 // linkTo is where a link of the file goes here, without who added it; false
 // for a doc that is not the account's here, or that the team is not shown.
-func (p *plan) linkTo(t *teamPlan, l projectentity.AccountLink) (projectmodel.IssueLink, bool) {
+func (p *plan) linkTo(t *teamPlan, l projectentity.DataLink) (projectmodel.IssueLink, bool) {
 	title := issue.OneLine(l.Title)
 	if l.DocID != 0 {
 		if !p.state.Docs[l.DocID] || !p.shown(t, p.state.SharedDocs, l.DocID) {
@@ -718,7 +691,7 @@ func (p *plan) moved(u string) string {
 	case linkclass.KindIssue:
 		_, digits, _ := strings.Cut(found.ID, "-")
 		number, _ := strconv.ParseInt(digits, 10, 64) // no issue has the 0 of an error
-		if i := p.byNumber[numbered{in, number}]; i != nil {
+		if i := p.byNumber[number]; i != nil && in == p.in.FileTeamID {
 			return p.c.origin + "/teams/" + monoflake.ID(i.team.id).String() + "/issues/" + projectmapper.IssueIdentifier(i.team.key, i.number)
 		}
 	}
@@ -756,22 +729,10 @@ func (p *plan) circle(t *teamPlan) bool {
 
 // say is what the person approves, and what does not come along.
 func (p *plan) say() {
-	p.result.IDs = map[int64]int64{}
-	var late []string
 	for _, t := range p.teams {
-		for _, pr := range t.projects {
-			p.result.IDs[pr.file.ID] = pr.id
-			if pr.isNew && accountdata.Old(pr.file.Made.At, p.in.Cutoff) {
-				late = append(late, strconv.Quote(pr.name))
-			}
-		}
 		if len(t.renamed) > 0 {
 			p.skip("some issue numbers are taken here: %s", accountdata.Names(t.renamed))
 		}
-	}
-	if len(late) > 0 {
-		// The server gives no trigger from before the last file.
-		p.skip("older than your last import, and in only now: %s. Triggers of that time that create issues there do not come along: make them again here", accountdata.Names(late))
 	}
 	p.count()
 	for _, s := range []struct {

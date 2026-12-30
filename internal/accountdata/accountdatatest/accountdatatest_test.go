@@ -8,10 +8,12 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq-pro/internal/accountdata"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addon/addontest"
 	"github.com/agentrq/agentrq/backend/addon/servertest"
@@ -32,8 +34,19 @@ func TestAnAccountMoves(t *testing.T) {
 			return addon.AccountDataResult{Counts: []addon.AccountDataCount{{Label: "Words", N: 1}}}, nil
 		}
 	}
+	may := func(_ context.Context, q addon.DataFileQuery) error {
+		if q.Of != 7 {
+			return addon.ErrNotFound
+		}
+		return nil
+	}
+	none := func(*gorm.DB, addon.DataFileImport) (addon.DataFileResult, error) { return addon.DataFileResult{}, nil }
+	book := addon.DataFile{Kind: "book", Version: 1, Name: "a book", Where: "on the shelf", PerDay: 5, MayExport: may, MayImport: may, Check: none, Write: none,
+		Export: func(_ context.Context, _ addon.DataFileQuery, w addon.DataFileWriter) ([]addon.DataNote, error) {
+			return nil, w.Set("title", "Emma")
+		}}
 	words := addon.AddOn{Name: "words", Block: "words", Defaults: []byte("enabled: false\n"), Build: func(addon.Host) (addon.Parts, error) {
-		return addon.Parts{AccountData: &addon.AccountData{Version: 1, Check: bring(false), Write: bring(true),
+		return addon.Parts{DataFiles: []addon.DataFile{book}, AccountData: &addon.AccountData{Version: 1, Check: bring(false), Write: bring(true),
 			Export: func(context.Context, int64) (json.RawMessage, error) { return json.RawMessage(`"hello"`), nil }}}, nil
 	}}
 	s := servertest.Start(t, servertest.Options{AddOns: []addon.AddOn{words, addontest.SignInAddOn(), addontest.AccountsAddOn()}})
@@ -43,6 +56,12 @@ func TestAnAccountMoves(t *testing.T) {
 	status, file := Export(s, alice)
 	if status != http.StatusOK || Section(file, "words") != `"hello"` || Section(file, "others") != "" {
 		t.Fatalf("exported %d %s", status, file)
+	}
+	if status, file := ExportKind(s, alice, "book", accountdata.FormatID(7)); status != http.StatusOK || !strings.Contains(file, `"title":"Emma"`) {
+		t.Errorf("a book: %d %s", status, file)
+	}
+	if status, _ := ExportKind(s, alice, "book", accountdata.FormatID(8)); status != http.StatusNotFound {
+		t.Errorf("a book that is not: %d", status)
 	}
 	if status, a := Upload(s, bob, WithSection(file, "words", `"bye"`), false); status != http.StatusUnprocessableEntity || len(a.Error.Reasons) != 1 {
 		t.Errorf("another word: %d %+v", status, a)

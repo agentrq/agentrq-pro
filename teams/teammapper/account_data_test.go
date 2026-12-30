@@ -8,61 +8,36 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
-	"strings"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
 
+	"github.com/agentrq/agentrq-pro/internal/accountdata"
 	"github.com/agentrq/agentrq-pro/teams/teamentity"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 )
 
-const (
-	idCore, idBackend, idSite, idDoc = int64(482467435371298801), int64(482467435371298802), int64(482467435371298803), int64(482467435371298804)
-)
-
-// What the rows say is what the importing server reads.
+// What the account's file says of its teams is what the importing server reads,
+// and an account in no team has a section too: only then is Teams told what its
+// workspaces were called.
 func TestAccountDataSurvivesTheFile(t *testing.T) {
-	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
-	d := FromAccountTeamsModelToEntity(teammodel.AccountTeams{
-		Teams: []teammodel.Team{{ID: idCore, Name: "core", CreatedAt: at}}, Members: map[int64]int{idCore: 3}, Invitations: map[int64]int{idCore: 2},
-		Workspaces: []teammodel.TeamWorkspace{{ID: idBackend, TeamID: idCore, Name: "Backend", Mission: "ship", SelfLearningLoopNote: "learn", CreatedAt: at}},
-		Shares:     []teammodel.WorkspaceShare{{TeamID: idCore, WorkspaceID: idSite, TeamWorkspaceID: idBackend, CreatedAt: at, HideMemory: true, OwnMission: true}},
-		Docs:       []teammodel.PanoDocShare{{TeamID: idCore, DocID: idDoc, CreatedAt: at}},
-		Skills:     []teammodel.TeamSkill{{TeamWorkspaceID: idBackend, Name: "deploy"}}, GitSyncs: []int64{idBackend},
-	})
-	want := teamentity.AccountData{Teams: []teamentity.AccountTeam{{
-		ID: idCore, Name: "core", CreatedAt: at, OtherMembers: 2, Invitations: 2,
-		Workspaces: []teamentity.AccountTeamWorkspace{{ID: idBackend, Name: "Backend", Mission: "ship", SelfLearningLoopNote: "learn", CreatedAt: at, Skills: []string{"deploy"}, GitSync: true}},
-		Shares:     []teamentity.AccountShare{{WorkspaceID: idSite, TeamWorkspaceID: idBackend, CreatedAt: at, Parts: teamentity.SharedParts{Tasks: true, AutoOptInSkills: true, TeamSelfLearningNote: true}}},
-		Docs:       []teamentity.AccountDocShare{{DocID: idDoc, CreatedAt: at}},
-	}}}
-	if !reflect.DeepEqual(d, want) {
-		t.Errorf("of the rows\n%+v\nwant\n%+v", d, want)
-	}
-	// The account left as the export counted.
-	if alone := FromAccountTeamsModelToEntity(teammodel.AccountTeams{Teams: []teammodel.Team{{ID: idCore}}}); alone.Teams[0].OtherMembers != 0 {
-		t.Errorf("a team nobody is in has %d others", alone.Teams[0].OtherMembers)
-	}
+	d := FromTeamModelsToAccountData([]teammodel.Team{{ID: idCore, Name: "core", Version: 7}})
 	section := FromAccountDataEntityToSection(d)
-	places := map[int64]int64{idSite: 7}
-	got, err := FromSectionToAccountDataImportEntity(addon.AccountDataImport{AccountID: 5, PersonID: 6, Data: section, Cutoff: at, Workspaces: places})
-	if err != nil || !reflect.DeepEqual(got, teamentity.AccountDataImport{AccountID: 5, Data: want, Cutoff: at, Workspaces: places}) {
+	if want := `{"teams":[{"id":"` + accountdata.FormatID(idCore) + `","name":"core"}]}`; string(section) != want {
+		t.Errorf("the section is %s, want %s", section, want)
+	}
+	places := map[int64]int64{idSite: 7, idDoc: 6}
+	got, err := FromSectionToAccountDataImportEntity(addon.AccountDataImport{AccountID: 5, PersonID: 6, Data: section, Workspaces: places})
+	if err != nil || !reflect.DeepEqual(got, teamentity.AccountDataImport{AccountID: 5, Teams: []string{"core"}, Workspaces: places}) {
 		t.Errorf("read back %+v, %v", got, err)
 	}
-	// The names a file has are for ever: an older one has to be read.
-	var raw any
-	if err := json.Unmarshal(section, &raw); err != nil {
-		t.Fatal(err)
+	if rows := ToImportedWorkspaceModels(got); !slices.Equal(rows, []teammodel.ImportedWorkspace{{UserID: 5, FileWorkspaceID: idSite, WorkspaceID: 7}, {UserID: 5, FileWorkspaceID: idDoc, WorkspaceID: 6}}) {
+		t.Errorf("keeps %+v", rows)
 	}
-	for _, name := range []string{`"teams"`, `"otherMembers":2`, `"openInvitations":2`, `"teamWorkspaces"`, `"sharedWorkspaces"`, `"sharedPanoDocs"`, `"skillNames":["deploy"]`, `"gitSync":true`, `"selfLearningLoopNote":"learn"`} {
-		if !strings.Contains(string(section), name) {
-			t.Errorf("the file has no %s: %s", name, section)
-		}
-	}
-	if FromAccountDataEntityToSection(teamentity.AccountData{}) != nil {
-		t.Error("an account in no team has a section")
+	if none := FromAccountDataEntityToSection(teamentity.AccountData{}); string(none) != `{"teams":[]}` {
+		t.Errorf("an account in no team has the section %s", none)
 	}
 	var refused *addon.Refusal
 	if _, err := FromSectionToAccountDataImportEntity(addon.AccountDataImport{Data: json.RawMessage(`[]`)}); !errors.As(err, &refused) {

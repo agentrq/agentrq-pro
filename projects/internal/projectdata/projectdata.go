@@ -2,13 +2,14 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
-// Package projectdata is Projects' section of an account's data export, and its
-// part in importing one. The rules:
+// Package projectdata is Projects' part of a team's file, and of importing one,
+// and its small section of an account's. The rules:
 //
-//   - A section holds the projects of the teams the account is in, which every
-//     member reads whole. Others in it are names, never ids.
+//   - A team's file holds all its projects, which every member reads whole, and
+//     the ids of everybody's workspaces and tasks on them, as every member sees
+//     them. Of a task there is no more.
 //   - What somebody else did stays theirs by name (ImportedPerson), and belongs
-//     to no account here. Whoever imports is who they were in the file.
+//     to no account here. Whoever imports is who Teams says they are in the file.
 //   - Check and Import make the same plan, so what a person approves is what
 //     comes in. Check writes nothing. Import goes by what the database has as
 //     well, as the teams' shares and the tasks are not there for Check.
@@ -37,7 +38,9 @@ import (
 type (
 	// Reader is what an export, and naming people, reads.
 	Reader interface {
-		AccountRows(ctx context.Context, accountID int64) (projectmodel.AccountRows, error)
+		TeamRows(ctx context.Context, teamID int64) (projectmodel.TeamRows, error)
+		IssueRows(ctx context.Context, teamID, after int64, limit int) (projectmodel.TeamRows, error)
+		AccountProjects(ctx context.Context, accountID int64) ([]projectmodel.Project, error)
 		PeopleReader
 	}
 
@@ -50,10 +53,10 @@ type (
 	// transaction.
 	Repository interface {
 		LockImportTeams(ctx context.Context, teamIDs []int64) error
-		AccountState(ctx context.Context, accountID int64, teamIDs []int64, now time.Time) (projectmodel.AccountState, error)
+		ImportState(ctx context.Context, accountID int64, teamIDs []int64, now time.Time) (projectmodel.ImportState, error)
 		OwnTasks(ctx context.Context, accountID int64, ids []int64) (map[int64]projectmodel.TaskOnIssue, error)
 		ProjectsWithoutPlace(ctx context.Context, accountID int64, teamIDs []int64, more int) (short int, why string, err error)
-		AddAccountRows(ctx context.Context, accountID int64, teamIDs []int64, rows projectmodel.AccountRows) error
+		AddImport(ctx context.Context, accountID int64, teamIDs []int64, rows projectmodel.TeamRows) error
 	}
 
 	// Params are what a Controller is made of.
@@ -69,7 +72,7 @@ type (
 		Now     func() time.Time
 	}
 
-	// Controller exports and imports the projects of an account's teams.
+	// Controller exports and imports a team's projects.
 	Controller struct {
 		p Params
 		// origin is the server's, and origins all of its own.
@@ -112,36 +115,76 @@ func WithImported(users people.Users, repo PeopleReader) people.Users {
 	}
 }
 
-// Export is what the account's file has of its teams' projects.
-func (c *Controller) Export(ctx context.Context, accountID int64) (projectentity.AccountData, error) {
-	rows, err := c.p.Reader.AccountRows(ctx, accountID)
+// issuePage is how many issues an export holds at a time.
+const issuePage = 200
+
+// Export writes the projects of a team, whoever asked being in it, which the
+// caller made sure of. One made while it writes is not in it, nor its issues.
+func (c *Controller) Export(ctx context.Context, teamID int64, w addon.DataFileWriter) (projectentity.TeamDataExported, error) {
+	out := projectentity.TeamDataExported{People: map[int64]string{}}
+	names := &projectmapper.TeamNames{Names: map[int64]string{}, OwnPage: c.ownPage, Named: out.People}
+	asked := map[int64]bool{0: true}
+	rows, err := c.p.Reader.TeamRows(ctx, teamID)
 	if err != nil {
-		return projectentity.AccountData{}, err
+		return out, err
 	}
-	names := map[int64]string{}
-	var everyone []people.Person
-	found := map[int64]*string{}
-	for _, id := range projectmapper.AccountPeople(rows) {
-		if found[id] == nil && id != 0 {
-			found[id] = new(string)
-			everyone = append(everyone, people.Person{ID: id, Name: found[id]})
+	if err := c.name(ctx, rows, names.Names, asked); err != nil {
+		return out, err
+	}
+	d := projectmapper.FromTeamRowsModelToEntity(rows, names)
+	if err := projectmapper.WriteTeamProjects(w, d); err != nil {
+		return out, err
+	}
+	out.Projects = len(d.Projects)
+	there := map[int64]bool{}
+	for _, p := range d.Projects {
+		there[p.ID] = true
+	}
+	for after, more := int64(0), true; more; {
+		rows, err := c.p.Reader.IssueRows(ctx, teamID, after, issuePage)
+		if err != nil {
+			return out, err
 		}
+		if more = len(rows.Issues) > 0; more {
+			after = rows.Issues[len(rows.Issues)-1].Number
+		}
+		if err := c.name(ctx, rows, names.Names, asked); err != nil {
+			return out, err
+		}
+		issues := slices.DeleteFunc(projectmapper.FromIssueRowsModelToEntity(rows, names), func(i projectentity.DataIssue) bool { return !there[i.ProjectID] })
+		// A team without any has the empty list.
+		if err := projectmapper.WriteTeamIssues(w, issues); err != nil {
+			return out, err
+		}
+		out.Issues += len(issues)
 	}
-	if err := c.p.Users.Name(ctx, everyone); err != nil {
-		return projectentity.AccountData{}, err
-	}
-	for id, name := range found {
-		names[id] = *name
-	}
-	return projectmapper.FromAccountRowsModelToEntity(rows, projectmapper.AccountNames{Account: accountID, Names: names, Workspaces: setOf(rows.Own), Tasks: setOf(rows.OwnTasks), OwnPage: c.ownPage}), nil
+	return out, nil
 }
 
-func setOf(ids []int64) map[int64]bool {
-	out := make(map[int64]bool, len(ids))
-	for _, id := range ids {
-		out[id] = true
+// name adds to names those of the people rows name who were not asked for
+// before. One who is gone has none.
+func (c *Controller) name(ctx context.Context, rows projectmodel.TeamRows, names map[int64]string, asked map[int64]bool) error {
+	var everyone []people.Person
+	found := map[int64]*addon.User{}
+	for _, id := range projectmapper.TeamPeople(rows) {
+		if !asked[id] {
+			asked[id], found[id] = true, &addon.User{}
+			everyone = append(everyone, people.Person{ID: id, Name: &found[id].Name, Email: &found[id].Email})
+		}
 	}
-	return out
+	if len(everyone) == 0 {
+		return nil
+	}
+	if err := c.p.Users.Name(ctx, everyone); err != nil {
+		return err
+	}
+	for id, u := range found {
+		// Somebody whose name is unknown has an address, and is still there.
+		if u.Name != "" || u.Email != "" {
+			names[id] = u.Name
+		}
+	}
+	return nil
 }
 
 // ownPage is whether u is a task's or an issue's page on this server.
@@ -160,7 +203,7 @@ func originOf(u string) string {
 }
 
 // Check is what Import would bring in. It writes nothing.
-func (c *Controller) Check(ctx context.Context, r Repository, in projectentity.AccountDataImport) (addon.AccountDataResult, error) {
+func (c *Controller) Check(ctx context.Context, r Repository, in projectentity.TeamDataImport) (addon.AccountDataResult, error) {
 	p, err := c.plan(ctx, r, in, false)
 	if err != nil {
 		return addon.AccountDataResult{}, err
@@ -170,13 +213,10 @@ func (c *Controller) Check(ctx context.Context, r Repository, in projectentity.A
 
 // Import brings the section into the account's teams, on r, the import's
 // transaction.
-func (c *Controller) Import(ctx context.Context, r Repository, in projectentity.AccountDataImport) (addon.AccountDataResult, error) {
+func (c *Controller) Import(ctx context.Context, r Repository, in projectentity.TeamDataImport) (addon.AccountDataResult, error) {
 	p, err := c.plan(ctx, r, in, true)
 	if err != nil {
 		return addon.AccountDataResult{}, err
 	}
-	if len(p.teamIDs) == 0 {
-		return p.result, nil
-	}
-	return p.result, r.AddAccountRows(ctx, in.AccountID, slices.Clone(p.teamIDs), p.rows)
+	return p.result, r.AddImport(ctx, in.AccountID, slices.Clone(p.teamIDs), p.rows)
 }

@@ -64,7 +64,9 @@ var hookSlot = &projectrepo.HookSlot{}
 // hook list: Teams, which this package imports, registered first.
 func init() {
 	addon.Register(AddOn)
-	teams.AddHooks(projectrepo.TeamHooks(hookSlot))
+	hooks := projectrepo.TeamHooks(hookSlot)
+	hooks.TeamData = teamData
+	teams.AddHooks(hooks)
 	limit.Register(projectrepo.Projects)
 }
 
@@ -110,7 +112,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		return addon.Parts{}, err
 	}
 	repo := projectrepo.New(h.DB, h.Caller)
-	account := projectrepo.NewAccountStore(h.DB)
+	account := projectrepo.NewDataStore(h.DB)
 	users := projectdata.WithImported(h.Users, account)
 	data := projectdata.New(projectdata.Params{Reader: account, Users: users, NextID: h.NextID, Origin: h.Origin, Origins: h.Origins,
 		Caps: projectconfig.ProjectCaps(cfg), Now: time.Now})
@@ -126,6 +128,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		Events: live, Caller: h.Caller, Limiter: limits, Origin: h.Origin, Origins: h.Origins, Caps: projectconfig.IssueCaps(cfg)})
 	ws := workspacetools.TeamParts{Projects: projects, Issues: issues, Workspace: reach.NewWorkspace(projects, issues, repo)}
 	hookSlot.Set(projectrepo.HookHost{Caller: h.Caller, Notify: live})
+	exports.Store(data)
 	return addon.Parts{
 		Routes:                 projectapi.Routes(projects, issues, h.AccountID, h.Request),
 		Start:                  live.Follow,

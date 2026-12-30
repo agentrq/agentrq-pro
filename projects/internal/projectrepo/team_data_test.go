@@ -22,13 +22,13 @@ import (
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 )
 
-func accountStore(db *gorm.DB) *AccountStore {
-	return NewAccountStore(func(context.Context) *gorm.DB { return db })
+func dataStore(db *gorm.DB) *DataStore {
+	return NewDataStore(func(context.Context) *gorm.DB { return db })
 }
 
-// accountTeam is what an import brings into team 1: a row of each table.
-func accountTeam() projectmodel.AccountRows {
-	return projectmodel.AccountRows{
+// importedTeam is what an import brings into team 1: a row of each table.
+func importedTeam() projectmodel.TeamRows {
+	return projectmodel.TeamRows{
 		Keys:       []projectmodel.TeamKey{{TeamID: 1, IssueKey: "ENG", LastNumber: 40}},
 		People:     []projectmodel.ImportedPerson{{ID: 900, TeamID: 1, Name: "Bob, before"}},
 		Projects:   []projectmodel.Project{{ID: 901, TeamID: 1, Name: "Moved", NameKey: "moved", Status: projectmodel.ProjectStatusOngoing, CreatedByUserID: 900, Version: 1}},
@@ -44,13 +44,13 @@ func accountTeam() projectmodel.AccountRows {
 	}
 }
 
-func addAccountTeam(db *gorm.DB) error {
+func addImport(db *gorm.DB) error {
 	return db.Transaction(func(tx *gorm.DB) error {
-		ctx, r := accountStore(db).In(tx)
+		ctx, r := dataStore(db).In(tx)
 		if err := r.LockImportTeams(ctx, []int64{1}); err != nil {
 			return err
 		}
-		return r.AddAccountRows(ctx, pjAlice, []int64{1}, accountTeam())
+		return r.AddImport(ctx, pjAlice, []int64{1}, importedTeam())
 	})
 }
 
@@ -66,11 +66,11 @@ func TestAnImportedTeamsProjects(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if err := addAccountTeam(g.db); err != nil {
+		if err := addImport(g.db); err != nil {
 			t.Fatal(err)
 		}
-		r := accountStore(g.db)
-		s, err := r.AccountState(ctx, pjAlice, []int64{1}, teamT0)
+		r := dataStore(g.db)
+		s, err := r.ImportState(ctx, pjAlice, []int64{1}, teamT0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -92,29 +92,49 @@ func TestAnImportedTeamsProjects(t *testing.T) {
 			t.Errorf("the tasks are %v, %v", got, err)
 		}
 
-		// An export has the projects of the account's teams, whoever's they
-		// are, and none of another team's.
+		// An export has the team's projects, with everybody's tasks, and none
+		// of another team's.
 		for _, row := range []any{&projectmodel.IssueTask{TaskID: 909, IssueID: 906, CreatedAt: teamT0},
-			&coremodel.Task{ID: 910, UserID: pjAlice, WorkspaceID: pjBackend, Title: "t", Status: "completed"}, &coremodel.Task{ID: 911, UserID: pjAlice, WorkspaceID: pjBackend, Title: "t", Status: "completed"},
-			&projectmodel.IssueActivity{TeamID: 1, IssueID: 905, Action: projectmodel.IssueActionTaskLinked, ToValue: 908}, &projectmodel.IssueActivity{TeamID: 1, IssueID: 905, Action: projectmodel.IssueActionTaskUnlinked, FromValue: 909},
-			// An id of another kind, that a task of hers has too.
-			&projectmodel.IssueActivity{TeamID: 1, IssueID: 905, Action: projectmodel.IssueActionLinkAdded, ToValue: 911},
+			&projectmodel.IssueActivity{TeamID: 1, IssueID: 905, Action: projectmodel.IssueActionTaskLinked, ToValue: 908},
 			&projectmodel.IssueLink{ID: 912, TeamID: 1, IssueID: 905, KeyHash: 6, URL: "https://b.example", FromTaskID: 910}} {
 			if err := g.db.Create(row).Error; err != nil {
 				t.Fatal(err)
 			}
 		}
-		out, err := r.AccountRows(ctx, pjAlice)
+		out, err := r.TeamRows(ctx, 1)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(out.Keys) != 1 || len(out.Projects) != 2 || len(out.Milestones) != 1 || len(out.Links) != 1 || len(out.Workspaces) != 2 || len(out.Issues) != 2 || out.Issues[0].Number != 39 || len(out.IssueLinks) != 2 || !slices.Equal(out.OwnTasks, []int64{908, 910}) || len(out.Blockers) != 1 ||
-			len(out.Activities) != 4 || len(out.Tasks) != 2 || out.Tasks[0].UserID != pjAlice || out.Tasks[0].WorkspaceID != pjBackend || out.Tasks[1].Status != "completed" ||
-			!slices.Equal(out.Own, []int64{pjBackend, pjFork, pjPrivate, pjHidden, pjArchived}) {
+		if len(out.Keys) != 1 || len(out.Projects) != 2 || len(out.Milestones) != 1 || len(out.Links) != 1 || len(out.Workspaces) != 2 || len(out.Issues) != 0 {
 			t.Errorf("exported %+v", out)
 		}
-		if out, err := r.AccountRows(ctx, pjCarol); err != nil || len(out.Projects) != 1 || out.Projects[0].ID != 950 || len(out.Issues)+len(out.Tasks) != 0 {
-			t.Errorf("Carol's are %+v, %v", out, err)
+		// The issues come a page at a time, each with what is on it alone.
+		first, err := r.IssueRows(ctx, 1, 0, 1)
+		if err != nil || len(first.Issues) != 1 || first.Issues[0].Number != 39 || len(first.IssueLinks) != 2 || len(first.Blockers) != 1 || len(first.Activities) != 2 ||
+			len(first.Tasks) != 1 || first.Tasks[0].UserID != pjAlice || first.Tasks[0].WorkspaceID != pjBackend {
+			t.Errorf("the first page is %+v, %v", first, err)
+		}
+		second, err := r.IssueRows(ctx, 1, 39, 5)
+		if err != nil || len(second.Issues) != 1 || second.Issues[0].Number != 40 || len(second.IssueLinks)+len(second.Blockers)+len(second.Activities) != 0 || len(second.Tasks) != 1 || second.Tasks[0].Status != "completed" {
+			t.Errorf("the second page is %+v, %v", second, err)
+		}
+		if end, err := r.IssueRows(ctx, 1, 40, 5); err != nil || len(end.Issues) != 0 {
+			t.Errorf("after the last, %+v, %v", end, err)
+		}
+		if out, err := r.TeamRows(ctx, 2); err != nil || len(out.Projects) != 1 || out.Projects[0].ID != 950 {
+			t.Errorf("the other team's are %+v, %v", out, err)
+		}
+
+		// An account knows the projects of its teams alone, and what those of a
+		// file became there.
+		if mine, err := r.AccountProjects(ctx, pjAlice); err != nil || len(mine) != 2 || mine[0].Name != "Moved" {
+			t.Errorf("the account's projects are %+v, %v", mine, err)
+		}
+		if here, err := r.ImportedProjects(ctx, pjAlice, []int64{1, 404}); err != nil || len(here) != 1 || here[1].ID != 901 || here[1].Name != "Moved" {
+			t.Errorf("the file's projects are %+v, %v", here, err)
+		}
+		if here, err := r.ImportedProjects(ctx, pjBob, []int64{404}); err != nil || len(here) != 0 {
+			t.Errorf("projects of no file are %+v, %v", here, err)
 		}
 
 		// They go with the team, and those of another stay.
@@ -134,7 +154,7 @@ func TestAnImportedTeamsProjects(t *testing.T) {
 func TestImportedProjectsTakePlaces(t *testing.T) {
 	forEachIssueDB(t, func(t *testing.T, g issueRig) {
 		t.Cleanup(func() { limit.Keep(nil) })
-		r := accountStore(g.db)
+		r := dataStore(g.db)
 		if short, why, err := r.ProjectsWithoutPlace(t.Context(), pjAlice, []int64{1}, 3); short != 0 || why != "" || err != nil {
 			t.Errorf("with no limit, %d %q %v", short, why, err)
 		}
@@ -147,16 +167,16 @@ func TestImportedProjectsTakePlaces(t *testing.T) {
 		if short, why, err := r.ProjectsWithoutPlace(t.Context(), pjAlice, []int64{1}, 3); short != 1 || why == "" || err != nil || !slices.Contains(asked, pjBob) || slices.Contains(asked, pjCarol) {
 			t.Errorf("past it, %d %q %v, of %v", short, why, err, asked)
 		}
-		if err := addAccountTeam(g.db); !errors.As(err, new(*addon.Refusal)) {
+		if err := addImport(g.db); !errors.As(err, new(*addon.Refusal)) {
 			t.Errorf("a full organization: %v", err)
 		}
 		// An archived project takes no place, however full it is.
-		archived := projectmodel.AccountRows{Projects: []projectmodel.Project{{ID: 960, TeamID: 1, Name: "Old", NameKey: "old", Status: projectmodel.ProjectStatusArchived, Version: 1}}}
-		if err := r.AddAccountRows(t.Context(), pjAlice, []int64{1}, archived); err != nil {
+		archived := projectmodel.TeamRows{Projects: []projectmodel.Project{{ID: 960, TeamID: 1, Name: "Old", NameKey: "old", Status: projectmodel.ProjectStatusArchived, Version: 1}}}
+		if err := r.AddImport(t.Context(), pjAlice, []int64{1}, archived); err != nil {
 			t.Errorf("an archived project in a full organization: %v", err)
 		}
 		with = limit.ErrMeanwhile
-		if err := addAccountTeam(g.db); !errors.Is(err, limit.ErrMeanwhile) || errors.As(err, new(*addon.Refusal)) {
+		if err := addImport(g.db); !errors.Is(err, limit.ErrMeanwhile) || errors.As(err, new(*addon.Refusal)) {
 			t.Errorf("a place taken meanwhile: %v", err)
 		}
 		if _, _, err := r.ProjectsWithoutPlace(t.Context(), pjAlice, []int64{1}, 3); !errors.Is(err, limit.ErrMeanwhile) {
@@ -166,43 +186,54 @@ func TestImportedProjectsTakePlaces(t *testing.T) {
 }
 
 // An import that brings nothing new writes nothing.
-func TestAddNoAccountRows(t *testing.T) {
+func TestAnImportOfNothing(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, _ testRepo) {
 		failTeamStatement(t, db, "create", "addon_projects_team_keys", 0)
-		if err := accountStore(db).AddAccountRows(t.Context(), pjAlice, []int64{1}, projectmodel.AccountRows{}); err != nil {
+		if err := dataStore(db).AddImport(t.Context(), pjAlice, []int64{1}, projectmodel.TeamRows{}); err != nil {
 			t.Error(err)
 		}
 	})
 }
 
 // More rows than one statement takes are all stored, and read again.
-func TestManyAccountRows(t *testing.T) {
+func TestManyTeamRows(t *testing.T) {
 	forEachIssueDB(t, func(t *testing.T, g issueRig) {
-		var rows projectmodel.AccountRows
+		var rows projectmodel.TeamRows
 		for n := range int64(2*importBatch + 1) {
 			rows.Issues = append(rows.Issues, projectmodel.Issue{ID: 10_000 + n, TeamID: 1, Number: 100 + n, ProjectID: g.p.ID, Title: fmt.Sprint(n), TitleKey: fmt.Sprint(n), CreatedAt: teamT0.Add(time.Duration(n) * time.Second)})
 		}
-		r := accountStore(g.db)
-		if err := r.AddAccountRows(t.Context(), pjAlice, []int64{1}, rows); err != nil {
+		r := dataStore(g.db)
+		if err := r.AddImport(t.Context(), pjAlice, []int64{1}, rows); err != nil {
 			t.Fatal(err)
 		}
-		if out, err := r.AccountRows(t.Context(), pjAlice); err != nil || len(out.Issues) != len(rows.Issues) {
-			t.Errorf("%d issues of %d, %v", len(out.Issues), len(rows.Issues), err)
+		read := 0
+		for after := int64(0); ; {
+			page, err := r.IssueRows(t.Context(), 1, after, 400)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(page.Issues) == 0 {
+				break
+			}
+			read, after = read+len(page.Issues), page.Issues[len(page.Issues)-1].Number
+		}
+		if read != len(rows.Issues) {
+			t.Errorf("%d issues of %d", read, len(rows.Issues))
 		}
 	})
 }
 
-func TestAccountDataFailsWithTheDatabase(t *testing.T) {
+func TestTeamDataFailsWithTheDatabase(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, _ testRepo) {
-		r := accountStore(db)
+		r := dataStore(db)
 		for _, kind := range []string{"query", "row"} {
 			failTeamStatement(t, db, kind, "addon_teams_members", 0)
 			failTeamStatement(t, db, kind, "addon_projects_projects", 0)
 			failTeamStatement(t, db, kind, "addon_projects_imported_people", 0)
 			failTeamStatement(t, db, kind, "tasks", 0)
 		}
-		_, rows := r.AccountRows(t.Context(), pjAlice)
-		_, state := r.AccountState(t.Context(), pjAlice, []int64{1}, teamT0)
+		_, rows := r.TeamRows(t.Context(), 1)
+		_, state := r.ImportState(t.Context(), pjAlice, []int64{1}, teamT0)
 		_, people := r.ImportedPeople(t.Context(), []int64{1})
 		_, tasks := r.OwnTasks(t.Context(), pjAlice, []int64{1})
 		_, _, places := r.ProjectsWithoutPlace(t.Context(), pjAlice, []int64{1}, 1)

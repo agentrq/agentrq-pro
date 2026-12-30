@@ -114,13 +114,15 @@ func build(h addon.Host) (addon.Parts, error) {
 		MaxInvitesPerUserPerDay: cfg.MaxInvitesPerUserPerDay,
 		MaxTeamsPerUser:         cfg.MaxTeamsPerUser,
 	})
-	data := teamdata.New(teamdata.Params{Reader: store, NextID: h.NextID, MaxTeamsPerUser: cfg.MaxTeamsPerUser, Now: time.Now})
+	data := teamdata.New(teamdata.Params{Reader: store, Users: h.Users, NextID: h.NextID, Now: time.Now, SkillFiles: skills.GitFiles, Parts: teamDataParts})
 	view := teamview.New(teamview.Params{Teams: teams, Tasks: reads, Reads: reads, Repository: store, Users: h.Users, Count: h.Count})
 
 	parts := teamparts.Parts(store, h.Users)
 	parts.WorkspaceSkills = teamparts.WorkspaceSkills(func() teamparts.TeamSkills { return skills })
 	parts.GitSync = teamparts.GitSync(store, skills.GitFiles, gitSyncPushed(h))
 	parts.AccountData = accountData(store, data)
+	parts.DataFiles = []addon.DataFile{teamFile(data)}
+	parts.ExportNotes = exportNotes(data)
 	parts.Routes = teamapi.Routes(teamapi.Params{
 		Teams: teams, View: view, Skills: skills, Git: git,
 		// A member is an account here, as is the owner of what is shared with a

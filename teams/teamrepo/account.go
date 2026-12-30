@@ -285,7 +285,7 @@ func deleteAccountRows(tx *gorm.DB, userID int64) error {
 // they are of: what it shared, chose and connected, the team log's lines that
 // name them, and the log of the teams it deleted, which nobody can read.
 func deleteOwnThings(tx *gorm.DB, userID int64) error {
-	for _, m := range []any{&teammodel.WorkspaceShare{}, &teammodel.PanoDocShare{}, &teammodel.TeamSkillChoice{}, &teammodel.TeamWorkspaceGitSync{}, &teammodel.MemoryExclusion{}, &teammodel.ImportedTeam{}} {
+	for _, m := range []any{&teammodel.WorkspaceShare{}, &teammodel.PanoDocShare{}, &teammodel.TeamSkillChoice{}, &teammodel.TeamWorkspaceGitSync{}, &teammodel.MemoryExclusion{}, &teammodel.ImportedTeam{}, &teammodel.ImportedWorkspace{}} {
 		if err := tx.Where("user_id = ?", userID).Delete(m).Error; err != nil {
 			return err
 		}

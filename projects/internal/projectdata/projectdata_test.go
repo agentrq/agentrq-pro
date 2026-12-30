@@ -18,8 +18,10 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 
+	"github.com/agentrq/agentrq-pro/internal/accountdata/accountdatatest"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectconfig"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectentity"
+	"github.com/agentrq/agentrq-pro/projects/internal/projectmapper"
 	"github.com/agentrq/agentrq-pro/projects/internal/projectmodel"
 )
 
@@ -29,6 +31,9 @@ const (
 	// 101, and 12, a fork of 10, is 102.
 	core = int64(50)
 	here = "https://new.example"
+	// Who the file names: the account, Bob, somebody whose name is blank, and
+	// Bob Builder.
+	aMe, aBob, aBlank, aBuilder = int64(500), int64(501), int64(502), int64(503)
 )
 
 var (
@@ -41,15 +46,17 @@ var (
 
 // store keeps what an import writes; the step named fails fails.
 type store struct {
-	state  projectmodel.AccountState
-	out    projectmodel.AccountRows
+	state  projectmodel.ImportState
+	out    projectmodel.TeamRows
+	issues []projectmodel.Issue
+	here   map[int64]projectmodel.Project
 	names  map[int64]string
 	tasks  map[int64]projectmodel.TaskOnIssue
 	short  int
 	fails  string
 	asked  []int64
 	places int
-	wrote  *projectmodel.AccountRows
+	wrote  *projectmodel.TeamRows
 }
 
 func (s *store) step(name string) error {
@@ -59,15 +66,31 @@ func (s *store) step(name string) error {
 	return nil
 }
 
-func (s *store) AccountRows(context.Context, int64) (projectmodel.AccountRows, error) {
+func (s *store) TeamRows(context.Context, int64) (projectmodel.TeamRows, error) {
 	return s.out, s.step("read")
+}
+func (s *store) IssueRows(_ context.Context, _, after int64, limit int) (projectmodel.TeamRows, error) {
+	var page projectmodel.TeamRows
+	for _, i := range s.issues {
+		if i.Number > after && len(page.Issues) < limit {
+			page.Issues = append(page.Issues, i)
+		}
+	}
+	return page, s.step("issues")
+}
+func (s *store) AccountProjects(context.Context, int64) ([]projectmodel.Project, error) {
+	return s.out.Projects, s.step("read")
+}
+func (s *store) ImportedProjects(_ context.Context, _ int64, ids []int64) (map[int64]projectmodel.Project, error) {
+	s.asked = append(s.asked, ids...)
+	return s.here, s.step("here")
 }
 func (s *store) ImportedPeople(_ context.Context, ids []int64) (map[int64]string, error) {
 	s.asked = append(s.asked, ids...)
 	return s.names, s.step("people")
 }
 func (s *store) LockImportTeams(context.Context, []int64) error { return s.step("lock") }
-func (s *store) AccountState(context.Context, int64, []int64, time.Time) (projectmodel.AccountState, error) {
+func (s *store) ImportState(context.Context, int64, []int64, time.Time) (projectmodel.ImportState, error) {
 	return s.state, s.step("state")
 }
 func (s *store) OwnTasks(_ context.Context, _ int64, ids []int64) (map[int64]projectmodel.TaskOnIssue, error) {
@@ -78,7 +101,7 @@ func (s *store) ProjectsWithoutPlace(_ context.Context, _ int64, _ []int64, more
 	s.places = more
 	return min(s.short, more), "Your limit is reached.", s.step("place")
 }
-func (s *store) AddAccountRows(_ context.Context, _ int64, _ []int64, rows projectmodel.AccountRows) error {
+func (s *store) AddImport(_ context.Context, _ int64, _ []int64, rows projectmodel.TeamRows) error {
 	s.wrote = &rows
 	return s.step("write")
 }
@@ -92,7 +115,7 @@ func having() *store {
 			72: {ID: 72, UserID: me, WorkspaceID: 101, Status: "blocked", UpdatedAt: before}, 73: {ID: 73, UserID: me, WorkspaceID: 100, Status: "completed", UpdatedAt: since},
 			74: {ID: 74, UserID: me, WorkspaceID: 100, Status: "rejected", UpdatedAt: since},
 		},
-		state: projectmodel.AccountState{
+		state: projectmodel.ImportState{
 			Keys: map[int64]projectmodel.TeamKey{}, Rows: map[projectmodel.TeamPlace]int64{}, Teams: map[int64]string{}, Peopled: map[int64]bool{}, Names: map[int64]string{100: "site", 101: "lab"},
 			Parents: map[int64]int64{100: 100, 101: 101, 102: 100}, Docs: map[int64]bool{30: true, 31: true}, Worked: map[int64]bool{},
 			SharedWorkspaces: map[projectmodel.TeamPlace]bool{place(100): true, place(101): true}, SharedDocs: map[projectmodel.TeamPlace]bool{place(30): true},
@@ -105,28 +128,28 @@ func controller(s *store, caps projectconfig.ProjectCapSettings) *Controller {
 	return New(Params{Reader: s, Users: WithImported(nil, s), NextID: func() int64 { id++; return id }, Origin: here + "/", Caps: caps, Now: func() time.Time { return now }})
 }
 
-func made(by projectentity.PersonRef) projectentity.AccountMade {
-	return projectentity.AccountMade{By: by, At: before}
+func made(by int64) projectentity.DataMade {
+	return projectentity.DataMade{By: by, At: before}
 }
 
-func aProject(id int64, name string, issues ...projectentity.AccountIssue) projectentity.AccountProject {
-	return projectentity.AccountProject{ID: id, Name: name, Color: "blue", Status: "ongoing", Priority: "none", Made: made(projectentity.RefAccount), UpdatedAt: before, Issues: issues}
+func aProject(id int64, name string, issues ...projectentity.DataIssue) projectentity.DataProject {
+	return projectentity.DataProject{ID: id, Name: name, Color: "blue", Status: "ongoing", Priority: "none", Made: made(aMe), UpdatedAt: before, Issues: issues}
 }
 
-func anIssue(id, number int64) projectentity.AccountIssue {
-	return projectentity.AccountIssue{ID: id, Number: number, Title: fmt.Sprintf("issue %d", id), Status: "backlog", Priority: "none", Made: made(projectentity.RefAccount), UpdatedAt: before}
+func anIssue(id, number int64) projectentity.DataIssue {
+	return projectentity.DataIssue{ID: id, Number: number, Title: fmt.Sprintf("issue %d", id), Status: "backlog", Priority: "none", Made: made(aMe), UpdatedAt: before}
 }
 
-func file(projects ...projectentity.AccountProject) projectentity.AccountDataImport {
-	return projectentity.AccountDataImport{
+func file(projects ...projectentity.DataProject) projectentity.TeamDataImport {
+	return projectentity.TeamDataImport{
 		AccountID: me, Workspaces: map[int64]int64{10: 100, 11: 101, 12: 102},
-		Data:    projectentity.AccountData{People: []string{"Bob", " ", "Bob\nBuilder"}, Teams: []projectentity.AccountTeam{{ID: 1, Key: "CTX", LastNumber: 9, Projects: projects}}},
-		Team:    func(id int64) (int64, bool) { return core, id == 1 },
+		TeamID: core, FileTeamID: 1, Me: aMe,
+		Data:    projectentity.TeamData{People: map[int64]string{aMe: "Alice", aBob: "Bob", aBlank: " ", aBuilder: "Bob\nBuilder"}, Key: "CTX", LastNumber: 9, Projects: projects},
 		HasTask: func(id int64) bool { return id >= 70 && id < 80 },
 	}
 }
 
-func run(t *testing.T, s *store, caps projectconfig.ProjectCapSettings, in projectentity.AccountDataImport) (addon.AccountDataResult, projectmodel.AccountRows) {
+func run(t *testing.T, s *store, caps projectconfig.ProjectCapSettings, in projectentity.TeamDataImport) (addon.AccountDataResult, projectmodel.TeamRows) {
 	t.Helper()
 	got, err := controller(s, caps).Import(t.Context(), s, in)
 	if err != nil {
@@ -181,31 +204,67 @@ func TestWithImported(t *testing.T) {
 	}
 }
 
-// An export names others and says no id of theirs, marks this server's own
-// pages, and fails with the database.
+// An export names everybody by their id, but who is gone, marks this server's
+// own pages, holds a page of issues at a time, asks for nobody twice, and fails
+// with the database or the file.
 func TestExport(t *testing.T) {
-	s := &store{names: map[int64]string{8: "Bob"}, out: projectmodel.AccountRows{
-		Keys: []projectmodel.TeamKey{{TeamID: core, IssueKey: "CTX", LastNumber: 1}}, Own: []int64{100},
+	s := &store{names: map[int64]string{me: "Alice", 8: "Bob"}, out: projectmodel.TeamRows{
+		Keys:     []projectmodel.TeamKey{{TeamID: core, IssueKey: "CTX", LastNumber: 1}},
 		Projects: []projectmodel.Project{{ID: 2, TeamID: core, Name: "p", LeadUserID: 8, CreatedByUserID: me, CreatedByWorkspaceID: 100}},
 		Links: []projectmodel.ProjectLink{
 			{ID: 3, ProjectID: 2, Kind: projectmodel.LinkKindIssue, URL: here + "/teams/x/issues/CTX-1", UserID: 8, ByWorkspaceID: 200},
 			{ID: 4, ProjectID: 2, Kind: projectmodel.LinkKindExternal, URL: "https://example.com/teams/x/issues/CTX-1", UserID: 9},
 		},
 	}}
-	d, err := controller(s, projectconfig.ProjectCapSettings{}).Export(t.Context(), me)
+	for n := range int64(issuePage + 5) {
+		s.issues = append(s.issues, projectmodel.Issue{ID: 1000 + n, ProjectID: 2, Number: n + 1, CreatorUserID: me})
+	}
+	// One on a project made since the projects were read.
+	s.issues = append(s.issues, projectmodel.Issue{ID: 5000, ProjectID: 404, Number: issuePage + 6, CreatorUserID: 9})
+	f := &accountdatatest.File{}
+	wrote, err := controller(s, projectconfig.ProjectCapSettings{}).Export(t.Context(), core, f)
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := d.Teams[0].Projects[0]
-	if !slices.Equal(d.People, []string{"Bob"}) || p.Lead != 1 || p.Made.By != projectentity.RefAccount || p.Made.WorkspaceID != 100 ||
-		!p.Links[0].Own || p.Links[0].Made.By != 1 || p.Links[0].Made.WorkspaceID != 0 || p.Links[1].Own || p.Links[1].Made.By != projectentity.RefNobody {
+	if wrote.Projects != 1 || wrote.Issues != issuePage+5 || !maps.Equal(wrote.People, map[int64]string{me: "Alice", 8: "Bob"}) || f.Most > issuePage {
+		t.Errorf("wrote %+v, %d at a time", wrote, f.Most)
+	}
+	slices.Sort(s.asked)
+	if !slices.Equal(s.asked, []int64{me, 8, 9}) {
+		t.Errorf("asked who %v are", s.asked)
+	}
+	d, err := projectmapper.ReadTeamData([]byte(f.Data()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := d.Projects[0]
+	if d.Key != "CTX" || p.Lead != 8 || p.Made.By != me || p.Made.WorkspaceID != 100 || len(p.Issues) != issuePage+5 ||
+		!p.Links[0].Own || p.Links[0].Made.By != 8 || p.Links[0].Made.WorkspaceID != 200 || p.Links[1].Own || p.Links[1].Made.By != 0 {
 		t.Errorf("exported %+v", d)
 	}
-	for _, step := range []string{"read", "people"} {
+	for _, step := range []string{"read", "issues", "people"} {
 		s.fails = step
-		if _, err := controller(s, projectconfig.ProjectCapSettings{}).Export(t.Context(), me); !errors.Is(err, errDown) {
+		if _, err := controller(s, projectconfig.ProjectCapSettings{}).Export(t.Context(), core, &accountdatatest.File{}); !errors.Is(err, errDown) {
 			t.Errorf("%s failing: %v", step, err)
 		}
+	}
+	s.fails = ""
+	for _, name := range []string{"projects", "issues"} {
+		if _, err := controller(s, projectconfig.ProjectCapSettings{}).Export(t.Context(), core, &accountdatatest.File{Failing: name, Fails: errDown}); !errors.Is(err, errDown) {
+			t.Errorf("writing the %s failing: %v", name, err)
+		}
+	}
+	// Somebody new on an issue who cannot be named.
+	s.issues[0].AssigneeUserID, s.names[77] = 77, "Dave"
+	c := controller(s, projectconfig.ProjectCapSettings{})
+	c.p.Users = func(ctx context.Context, ids []int64) (map[int64]addon.User, error) {
+		if slices.Contains(ids, 77) {
+			return nil, errDown
+		}
+		return WithImported(nil, s)(ctx, ids)
+	}
+	if _, err := c.Export(t.Context(), core, &accountdatatest.File{}); !errors.Is(err, errDown) {
+		t.Errorf("a name that cannot be read: %v", err)
 	}
 	if originOf("https://a.example:8443/x") != "https://a.example:8443" || originOf("://") != "" {
 		t.Error("the origin of a URL")
@@ -217,37 +276,38 @@ func TestExport(t *testing.T) {
 func TestImport(t *testing.T) {
 	at := func(tm time.Time) *time.Time { return &tm }
 	first, second, third := anIssue(20, 1), anIssue(21, 2), anIssue(22, 5)
-	first.Made, first.Assignee, first.Worker, first.HeldOver, first.StartedAt = made(1), 1, 1, "ongoing", at(before)
-	second.Title, second.Assignee, second.MilestoneID, second.DueDate = " Build ", projectentity.RefAccount, 15, "2027-01-02"
+	first.Made, first.Assignee, first.Worker, first.HeldOver, first.StartedAt = made(aBob), aBob, aBob, "ongoing", at(before)
+	second.Title, second.Assignee, second.MilestoneID, second.DueDate = " Build ", aMe, 15, "2027-01-02"
 	second.Made.WorkspaceID, second.DoneTasks = 10, 2
-	second.BlockedBy = []projectentity.AccountBlocker{{IssueID: 20, Made: made(3)}, {IssueID: 20}, {IssueID: 21}, {IssueID: 404}}
-	second.Tasks = []projectentity.AccountIssueTask{
-		{ID: 70, WorkspaceID: 10, Done: true, CreatedAt: before}, {ID: 71, WorkspaceID: 12, CreatedAt: before}, // of the fork, for its parent
-		{ID: 72, WorkspaceID: 11, CreatedAt: before},                                                           // its workspace does not work on the project
-		{ID: 90, WorkspaceID: 10, Done: true, CreatedAt: before}, {ID: 91, WorkspaceID: 10, CreatedAt: before}, // not here
+	second.BlockedBy = []projectentity.DataBlocker{{IssueID: 20, Made: made(aBuilder)}, {IssueID: 20}, {IssueID: 21}, {IssueID: 404}}
+	second.Tasks = []projectentity.DataTask{
+		{ID: 70, Owner: aMe, WorkspaceID: 10, Done: true, CreatedAt: before}, {ID: 71, Owner: aMe, WorkspaceID: 12, CreatedAt: before}, // of the fork, for its parent
+		{ID: 72, Owner: aMe, WorkspaceID: 11, CreatedAt: before},                                                                       // its workspace does not work on the project
+		{ID: 90, Owner: aMe, WorkspaceID: 10, Done: true, CreatedAt: before}, {ID: 91, Owner: aMe, WorkspaceID: 10, CreatedAt: before}, // not here
+		{ID: 92, Owner: aBob, WorkspaceID: 20, CreatedAt: before},
 	}
-	second.Links = []projectentity.AccountLink{
-		{ID: 80, URL: "https://example.com/a", Made: made(1), RemovedAt: at(before)}, {ID: 81, URL: "https://example.com/a", Made: made(1)},
-		{ID: 82, URL: "https://old.example/teams/" + monoflake.ID(1).String() + "/issues/CTX-1", Own: true, Auto: true, FromTaskID: 70, Title: "the first", Made: made(1)},
-		{ID: 83, DocID: 30, Made: made(projectentity.RefAccount)}, {ID: 84, DocID: 31}, {ID: 85, DocID: 32},
+	second.Links = []projectentity.DataLink{
+		{ID: 80, URL: "https://example.com/a", Made: made(aBob), RemovedAt: at(before)}, {ID: 81, URL: "https://example.com/a", Made: made(aBob)},
+		{ID: 82, URL: "https://old.example/teams/" + monoflake.ID(1).String() + "/issues/CTX-1", Own: true, Auto: true, FromTaskID: 70, Title: "the first", Made: made(aBob)},
+		{ID: 83, DocID: 30, Made: made(aMe)}, {ID: 84, DocID: 31}, {ID: 85, DocID: 32},
 	}
-	act := func(a projectentity.IssueAction, from, to int64) projectentity.AccountActivity {
-		return projectentity.AccountActivity{Action: a, Made: made(1), From: from, To: to}
+	act := func(a projectentity.IssueAction, from, to int64) projectentity.DataActivity {
+		return projectentity.DataActivity{Action: a, Made: made(aBob), From: from, To: to}
 	}
-	second.History = []projectentity.AccountActivity{
+	second.History = []projectentity.DataActivity{
 		act(projectentity.IssueActionCreated, 0, 0), act(projectentity.IssueActionStatusChanged, int64(projectentity.IssueStatusBacklog), int64(projectentity.IssueStatusCompleted)),
 		act(projectentity.IssueActionPriorityChanged, int64(projectentity.IssuePriorityNone), int64(projectentity.IssuePriorityHigh)),
-		act(projectentity.IssueActionAssigneeChanged, 1, -1), act(projectentity.IssueActionTaskLinked, 0, 70), act(projectentity.IssueActionTaskUnlinked, 90, 0),
+		act(projectentity.IssueActionAssigneeChanged, aBob, aMe), act(projectentity.IssueActionTaskLinked, 0, 70), act(projectentity.IssueActionTaskUnlinked, 90, 0),
 		act(projectentity.IssueActionLinkAdded, 0, 80), act(projectentity.IssueActionMilestoneChanged, 0, 15), act(projectentity.IssueActionParentChanged, 404, 20), act(projectentity.IssueActionUnknown, 1, 2),
 	}
 	third.ParentID, third.MilestoneID = 21, 404
 	deep := anIssue(23, 6)
 	deep.ParentID = 22 // a sub-issue has none of its own
 	p := aProject(2, " Launch ", third, second, first, deep)
-	p.Lead, p.Made, p.OtherWorkspaces, p.TargetDate = 1, made(1), 2, "2027-02-01"
-	p.Milestones = []projectentity.AccountMilestone{{ID: 15, Name: "Beta", TargetDate: "2027-01-15", CreatedAt: before, UpdatedAt: now.AddDate(1, 0, 0)}}
-	p.Workspaces = []projectentity.AccountWorkspace{{ID: 10, At: before}, {ID: 12, At: before}, {ID: 404, At: before}}
-	p.Links = []projectentity.AccountLink{{ID: 86, URL: "https://github.com/acme/app/pull/3", Made: made(2)}, {ID: 87, URL: "https://github.com/acme/app/pull/3/files"}}
+	p.Lead, p.Made, p.TargetDate = aBob, made(aBob), "2027-02-01"
+	p.Milestones = []projectentity.DataMilestone{{ID: 15, Name: "Beta", TargetDate: "2027-01-15", CreatedAt: before, UpdatedAt: now.AddDate(1, 0, 0)}}
+	p.Workspaces = []projectentity.DataWorkspace{{WorkspaceID: 10, Owner: aMe, At: before}, {WorkspaceID: 12, Owner: aMe, At: before}, {WorkspaceID: 404, Owner: aMe, At: before}, {WorkspaceID: 20, Owner: aBob, At: before}}
+	p.Links = []projectentity.DataLink{{ID: 86, URL: "https://github.com/acme/app/pull/3", Made: made(aBlank)}, {ID: 87, URL: "https://github.com/acme/app/pull/3/files"}}
 	in := file(p)
 
 	s := having()
@@ -259,9 +319,6 @@ func TestImport(t *testing.T) {
 	pr := rows.Projects[0]
 	if pr.Name != "Launch" || pr.NameKey != "launch" || pr.TeamID != core || pr.LeadUserID != 0 || pr.Status != projectmodel.ProjectStatusOngoing || pr.Color != projectmodel.ProjectColorBlue || pr.TargetDate == nil || !pr.CreatedAt.Equal(before) || pr.Version != 1 {
 		t.Errorf("the project is %+v", pr)
-	}
-	if got.IDs[2] != pr.ID || len(got.IDs) != 1 {
-		t.Errorf("the ids are %v", got.IDs)
 	}
 	who := map[int64]string{}
 	for _, o := range rows.People {
@@ -322,7 +379,7 @@ func TestImport(t *testing.T) {
 	if k := rows.Keys; len(k) != 1 || k[0] != (projectmodel.TeamKey{TeamID: core, IssueKey: "CTX", LastNumber: 9}) {
 		t.Errorf("the key is %+v", k)
 	}
-	if len(rows.Imported) != 6 || s.places != 1 || !slices.Equal(s.asked, []int64{70, 71, 72, 90, 91}) {
+	if len(rows.Imported) != 6 || s.places != 1 || !slices.Equal(s.asked, []int64{70, 71, 72, 90, 91, 92}) {
 		t.Errorf("noted %+v, asked for %d places and the tasks %v", rows.Imported, s.places, s.asked)
 	}
 }
@@ -330,10 +387,10 @@ func TestImport(t *testing.T) {
 // Check says what Import does, but for what is not there yet to look at.
 func TestCheckWritesNothing(t *testing.T) {
 	i := anIssue(20, 1)
-	i.Tasks = []projectentity.AccountIssueTask{{ID: 70, WorkspaceID: 10}, {ID: 71, WorkspaceID: 11}}
-	i.Links = []projectentity.AccountLink{{ID: 84, DocID: 31}}
+	i.Tasks = []projectentity.DataTask{{ID: 70, Owner: aMe, WorkspaceID: 10}, {ID: 71, Owner: aMe, WorkspaceID: 11}}
+	i.Links = []projectentity.DataLink{{ID: 84, DocID: 31}}
 	p := aProject(2, "Launch", i)
-	p.Workspaces = []projectentity.AccountWorkspace{{ID: 10, At: before}}
+	p.Workspaces = []projectentity.DataWorkspace{{WorkspaceID: 10, Owner: aMe, At: before}}
 	s := having()
 	s.state.SharedWorkspaces, s.state.SharedDocs = nil, nil
 	got, err := controller(s, projectconfig.ProjectCapSettings{}).Check(t.Context(), s, file(p))
@@ -344,32 +401,6 @@ func TestCheckWritesNothing(t *testing.T) {
 		t.Errorf("counted %s", c)
 	}
 	says(t, got, "1 open task of yours")
-	// Of teams that stay out, Teams says so.
-	in := file(p)
-	in.Team = func(int64) (int64, bool) { return 0, false }
-	if got, err := controller(s, projectconfig.ProjectCapSettings{}).Import(t.Context(), s, in); err != nil || len(got.Counts)+len(got.Skipped) != 0 || s.wrote != nil {
-		t.Errorf("no team: %+v, %v", got, err)
-	}
-}
-
-// A trigger goes where its project went, archived or not, and nowhere when that
-// stays out or is no project; the check names the same ones.
-func TestTriggersFollowTheirProjects(t *testing.T) {
-	kept, late := aProject(3, "Kept"), aProject(4, "Late")
-	kept.Status, late.Made.At = "archived", since
-	launch := aProject(2, " Launch ")
-	launch.Milestones = []projectentity.AccountMilestone{{ID: 15, Name: "Beta"}}
-	in := file(launch, kept, late)
-	in.Triggers = map[int64]int64{40: 2, 41: 3, 42: 4, 43: 15, 44: -1, 45: 2}
-	caps := projectconfig.ProjectCapSettings{MaxActiveProjectsPerTeam: 1}
-	got, rows := run(t, having(), caps, in)
-	want := map[int64]addon.AccountDataTarget{40: {ID: rows.Projects[0].ID, Name: "Launch"}, 41: {ID: rows.Projects[1].ID, Name: "Kept"}, 45: {ID: rows.Projects[0].ID, Name: "Launch"}}
-	if len(rows.Projects) != 2 || !maps.Equal(got.Triggers, want) {
-		t.Errorf("the triggers go to %v, want %v", got.Triggers, want)
-	}
-	if checked, err := controller(having(), caps).Check(t.Context(), having(), in); err != nil || !maps.Equal(checked.Triggers, want) {
-		t.Errorf("the check says %v, %v", checked.Triggers, err)
-	}
 }
 
 // A team here keeps its key, and an issue whose number is taken has the next.
@@ -381,7 +412,7 @@ func TestImportIntoATeamWithIssues(t *testing.T) {
 	s.state.Links = []projectmodel.ProjectLink{{ProjectID: 60, KeyHash: 1}, {ProjectID: 404}}
 	s.state.Workspaces = []projectmodel.ProjectWorkspace{{ProjectID: 60, WorkspaceID: 100}, {ProjectID: 404}}
 	in := file(aProject(2, "Launch", anIssue(20, 1), anIssue(21, 2)))
-	in.Data.Teams[0].LastNumber = 2
+	in.Data.LastNumber = 2
 	got, rows := run(t, s, projectconfig.ProjectCapSettings{}, in)
 	says(t, got, "the issues of the team CTX are ENG here", "some issue numbers are taken here: CTX-1 is now ENG-3")
 	if len(rows.Issues) != 2 || rows.Issues[0].Number != 3 || rows.Issues[1].Number != 2 || rows.Keys[0] != (projectmodel.TeamKey{TeamID: core, IssueKey: "ENG", LastNumber: 3}) {
@@ -403,25 +434,21 @@ func TestImportOfALaterFile(t *testing.T) {
 	s.state.Workspaces = []projectmodel.ProjectWorkspace{{ProjectID: 60, WorkspaceID: 100}}
 	s.state.People = []projectmodel.ImportedPerson{{ID: 800, TeamID: core, Name: "Bob"}}
 	fresh := anIssue(22, 3)
-	fresh.Made, fresh.ParentID, fresh.MilestoneID = made(1), 20, 15
-	fresh.BlockedBy = []projectentity.AccountBlocker{{IssueID: 20}, {IssueID: 21}}
+	fresh.Made, fresh.ParentID, fresh.MilestoneID = made(aBob), 20, 15
+	fresh.BlockedBy = []projectentity.DataBlocker{{IssueID: 20}, {IssueID: 21}}
 	p := aProject(2, "Launch", anIssue(20, 1), anIssue(21, 2), fresh)
-	p.OtherWorkspaces, p.Milestones = 1, []projectentity.AccountMilestone{{ID: 15, Name: "Beta"}, {ID: 16, Name: "Done"}}
-	p.Workspaces = []projectentity.AccountWorkspace{{ID: 10, At: before}, {ID: 11, At: since}}
-	old, late := made(1), made(1)
+	p.Milestones = []projectentity.DataMilestone{{ID: 15, Name: "Beta"}, {ID: 16, Name: "Done"}}
+	p.Workspaces = []projectentity.DataWorkspace{{WorkspaceID: 10, Owner: aMe, At: before}, {WorkspaceID: 11, Owner: aMe, At: since}}
+	old, late := made(aBob), made(aBob)
 	late.At = since
-	p.Links = []projectentity.AccountLink{{ID: 80, URL: "https://example.com/old", Made: old}, {ID: 81, URL: "https://example.com/new", Made: late}}
+	p.Links = []projectentity.DataLink{{ID: 80, URL: "https://example.com/old", Made: old}, {ID: 81, URL: "https://example.com/new", Made: late}}
 	in := file(p, aProject(3, "Gone"), aProject(5, "Room now"))
-	in.Cutoff, in.Triggers = cutoff, map[int64]int64{40: 2, 41: 3}
+	in.Cutoff = cutoff
 	got, rows := run(t, s, projectconfig.ProjectCapSettings{}, in)
-	// A trigger of it makes issues in the project here, by its name here.
-	if want := map[int64]addon.AccountDataTarget{40: {ID: 60, Name: "Launched"}}; !maps.Equal(got.Triggers, want) {
-		t.Errorf("the triggers go to %v, want %v", got.Triggers, want)
+	if c := counts(got); c != "Projects: 1, Milestones: 1, Issues: 1, Links on projects: 1, Workspaces on projects: 1" || got.Unchanged != 4 || s.places != 1 {
+		t.Errorf("counted %s, %d unchanged", c, got.Unchanged)
 	}
-	if c := counts(got); c != "Projects: 1, Milestones: 1, Issues: 1, Links on projects: 1, Workspaces on projects: 1" || got.Unchanged != 4 || got.IDs[2] != 60 || s.places != 1 {
-		t.Errorf("counted %s, %d unchanged, ids %v", c, got.Unchanged, got.IDs)
-	}
-	says(t, got, `project "Gone" is left out: an earlier file brought it in, and it was deleted here`, `older than your last import, and in only now: "Room now". Triggers of that time`)
+	says(t, got, `project "Gone" is left out: an earlier file brought it in, and it was deleted here`)
 	i := rows.Issues[0]
 	if i.ProjectID != 60 || i.ParentID != 61 || i.MilestoneID != 63 || i.CreatorUserID != 800 || len(rows.People) != 0 || len(rows.Keys) != 0 || len(rows.Blockers) != 1 || rows.Blockers[0].BlockerID != 61 || rows.Workspaces[0].WorkspaceID != 101 {
 		t.Errorf("a new issue is %+v of %+v", i, rows)
@@ -431,7 +458,7 @@ func TestImportOfALaterFile(t *testing.T) {
 // What is over a cap of the server, or the organization's limit, stays out,
 // and the oldest projects come first.
 func TestImportKeepsToTheCaps(t *testing.T) {
-	aged := func(id int64, name, status string, at time.Time) projectentity.AccountProject {
+	aged := func(id int64, name, status string, at time.Time) projectentity.DataProject {
 		p := aProject(id, name)
 		p.Status, p.Made.At = status, at
 		return p
@@ -451,12 +478,12 @@ func TestImportKeepsToTheCaps(t *testing.T) {
 	}
 
 	i, j := anIssue(20, 1), anIssue(21, 2)
-	i.Links = []projectentity.AccountLink{{ID: 80, URL: "https://example.com/a"}, {ID: 81, URL: "https://example.com/b"}}
-	j.BlockedBy = []projectentity.AccountBlocker{{IssueID: 20}, {IssueID: 22}}
+	i.Links = []projectentity.DataLink{{ID: 80, URL: "https://example.com/a"}, {ID: 81, URL: "https://example.com/b"}}
+	j.BlockedBy = []projectentity.DataBlocker{{IssueID: 20}, {IssueID: 22}}
 	p := aProject(2, "Launch", i, j, anIssue(22, 3), anIssue(23, 4))
-	p.Milestones = []projectentity.AccountMilestone{{ID: 15, Name: "Beta"}, {ID: 16, Name: "Done"}}
-	p.Workspaces = []projectentity.AccountWorkspace{{ID: 10}, {ID: 11}}
-	p.Links = []projectentity.AccountLink{{ID: 82, URL: "https://example.com/a"}, {ID: 83, URL: "https://example.com/b"}}
+	p.Milestones = []projectentity.DataMilestone{{ID: 15, Name: "Beta"}, {ID: 16, Name: "Done"}}
+	p.Workspaces = []projectentity.DataWorkspace{{WorkspaceID: 10, Owner: aMe}, {WorkspaceID: 11, Owner: aMe}}
+	p.Links = []projectentity.DataLink{{ID: 82, URL: "https://example.com/a"}, {ID: 83, URL: "https://example.com/b"}}
 	got, rows = run(t, having(), projectconfig.ProjectCapSettings{MaxIssuesPerProject: 3, MaxMilestonesPerProject: 1, MaxWorkspacesPerProject: 1, MaxLinksPerProject: 1, MaxLinksPerIssue: 1, MaxBlockersPerIssue: 1}, file(p))
 	says(t, got, "6 issues, milestones, links and workspaces are over what this server allows")
 	if len(rows.Issues) != 3 || len(rows.Milestones) != 1 || len(rows.Workspaces) != 1 || len(rows.Links) != 1 || len(rows.IssueLinks) != 1 || len(rows.Blockers) != 1 {
@@ -475,6 +502,7 @@ func TestLinksToTheOldServer(t *testing.T) {
 		old + "/teams/" + b62(1) + "/issues/CTX-1":                    here + "/teams/" + b62(core) + "/issues/CTX-1",
 		old + "/teams/" + b62(1) + "/issues/CTX-7":                    "",
 		old + "/teams/" + b62(1) + "/issues/CTX-99999999999999999999": "",
+		old + "/teams/" + b62(9) + "/issues/CTX-1":                    "",
 		old + "/settings": "",
 		// Marked by hand: a page of another site has no id of ours.
 		"https://github.com/acme/app/issues/3":        "",
@@ -483,7 +511,7 @@ func TestLinksToTheOldServer(t *testing.T) {
 		here + "/workspaces/" + b62(9) + "/tasks/bad": "",
 	} {
 		i := anIssue(20, 1)
-		i.Links = []projectentity.AccountLink{{ID: 80, URL: u, Own: true}}
+		i.Links = []projectentity.DataLink{{ID: 80, URL: u, Own: true}}
 		_, rows := run(t, having(), projectconfig.ProjectCapSettings{}, file(aProject(2, "Launch", i)))
 		if want == "" {
 			want = u
@@ -501,13 +529,13 @@ func TestLinksToTheOldServer(t *testing.T) {
 	s.state.Keys[core] = projectmodel.TeamKey{TeamID: core, IssueKey: "ENG", LastNumber: 4}
 	named := anIssue(20, 1)
 	page := old + "/teams/" + b62(1) + "/issues/CTX-1"
-	named.Links = []projectentity.AccountLink{{ID: 80, URL: page, Own: true, Title: "CTX-1"}, {ID: 81, URL: page + "?", Own: true, Title: "the first"}}
+	named.Links = []projectentity.DataLink{{ID: 80, URL: page, Own: true, Title: "CTX-1"}, {ID: 81, URL: page + "?", Own: true, Title: "the first"}}
 	if _, rows := run(t, s, projectconfig.ProjectCapSettings{}, file(aProject(2, "Launch", named))); rows.IssueLinks[0].Title != "ENG-1" {
 		t.Errorf("the link is %+v", rows.IssueLinks[0])
 	}
 	// A doc's page by its URL is no doc of the account's.
 	i := anIssue(20, 1)
-	i.Links = []projectentity.AccountLink{{ID: 80, URL: here + "/pano/" + b62(30)}}
+	i.Links = []projectentity.DataLink{{ID: 80, URL: here + "/pano/" + b62(30)}}
 	got, rows := run(t, having(), projectconfig.ProjectCapSettings{}, file(aProject(2, "Launch", i)))
 	says(t, got, "1 link to a Pano doc")
 	if len(rows.IssueLinks) != 0 {
@@ -516,7 +544,7 @@ func TestLinksToTheOldServer(t *testing.T) {
 	// A server that has no address keeps the old one.
 	s = having()
 	c := New(Params{Reader: s, NextID: func() int64 { return 1 }, Now: func() time.Time { return now }})
-	i.Links = []projectentity.AccountLink{{ID: 80, URL: old + "/teams/" + b62(1) + "/issues/CTX-1", Own: true}}
+	i.Links = []projectentity.DataLink{{ID: 80, URL: old + "/teams/" + b62(1) + "/issues/CTX-1", Own: true}}
 	if _, err := c.Import(t.Context(), s, file(aProject(2, "Launch", i))); err != nil || s.wrote.IssueLinks[0].URL != i.Links[0].URL {
 		t.Errorf("without an address: %+v, %v", s.wrote, err)
 	}
@@ -525,37 +553,37 @@ func TestLinksToTheOldServer(t *testing.T) {
 // A file no export wrote is refused, with every reason.
 func TestImportRefusesAFileOfNoExport(t *testing.T) {
 	long := strings.Repeat("x", 300)
-	anIssueWith := func(set func(i *projectentity.AccountIssue)) projectentity.AccountProject {
+	anIssueWith := func(set func(i *projectentity.DataIssue)) projectentity.DataProject {
 		i := anIssue(20, 1)
 		set(&i)
 		return aProject(2, "Launch", i)
 	}
-	with := func(set func(p *projectentity.AccountProject)) projectentity.AccountProject {
+	with := func(set func(p *projectentity.DataProject)) projectentity.DataProject {
 		p := aProject(2, "Launch")
 		set(&p)
 		return p
 	}
-	for want, p := range map[string]projectentity.AccountProject{
-		`project "Launch" has no id AgentRQ made`: with(func(p *projectentity.AccountProject) { p.ID = -1 }),
-		`": a project name is 1 to 128`:           with(func(p *projectentity.AccountProject) { p.Name = long }),
-		"color":                                   with(func(p *projectentity.AccountProject) { p.Color = "mauve" }),
-		`milestone ""`:                            with(func(p *projectentity.AccountProject) { p.Milestones = []projectentity.AccountMilestone{{ID: 15}} }),
+	for want, p := range map[string]projectentity.DataProject{
+		`project "Launch" has no id AgentRQ made`: with(func(p *projectentity.DataProject) { p.ID = -1 }),
+		`": a project name is 1 to 128`:           with(func(p *projectentity.DataProject) { p.Name = long }),
+		"color":                                   with(func(p *projectentity.DataProject) { p.Color = "mauve" }),
+		`milestone ""`:                            with(func(p *projectentity.DataProject) { p.Milestones = []projectentity.DataMilestone{{ID: 15}} }),
 		"appears twice":                           aProject(2, "Launch", anIssue(2, 1)),
-		"a link is a Pano doc or": with(func(p *projectentity.AccountProject) {
-			p.Links = []projectentity.AccountLink{{ID: 1, URL: "javascript:x"}}
+		"a link is a Pano doc or": with(func(p *projectentity.DataProject) {
+			p.Links = []projectentity.DataLink{{ID: 1, URL: "javascript:x"}}
 		}),
 		"no number of its own":                   aProject(2, "Launch", anIssue(20, 1), anIssue(21, 1)),
-		`issue "":`:                              anIssueWith(func(i *projectentity.AccountIssue) { i.Title = "" }),
-		"holds a NUL character":                  anIssueWith(func(i *projectentity.AccountIssue) { i.Description = "a\x00b" }),
-		"its tasks have no status AgentRQ knows": anIssueWith(func(i *projectentity.AccountIssue) { i.HeldOver = "napping" }),
-		"how many tasks were completed":          anIssueWith(func(i *projectentity.AccountIssue) { i.DoneTasks = -1 }),
-		`a link on issue "issue 20" has no id`:   anIssueWith(func(i *projectentity.AccountIssue) { i.Links = []projectentity.AccountLink{{DocID: 3}} }),
-		`a task on issue "issue 20" appears twice`: anIssueWith(func(i *projectentity.AccountIssue) {
-			i.Tasks = []projectentity.AccountIssueTask{{ID: 70}, {ID: 70}}
+		`issue "":`:                              anIssueWith(func(i *projectentity.DataIssue) { i.Title = "" }),
+		"holds a NUL character":                  anIssueWith(func(i *projectentity.DataIssue) { i.Description = "a\x00b" }),
+		"its tasks have no status AgentRQ knows": anIssueWith(func(i *projectentity.DataIssue) { i.HeldOver = "napping" }),
+		"how many tasks were completed":          anIssueWith(func(i *projectentity.DataIssue) { i.DoneTasks = -1 }),
+		`a link on issue "issue 20" has no id`:   anIssueWith(func(i *projectentity.DataIssue) { i.Links = []projectentity.DataLink{{DocID: 3}} }),
+		`a task on issue "issue 20" appears twice`: anIssueWith(func(i *projectentity.DataIssue) {
+			i.Tasks = []projectentity.DataTask{{ID: 70}, {ID: 70}}
 		}),
-		"wait on each other in a circle": func() projectentity.AccountProject {
+		"wait on each other in a circle": func() projectentity.DataProject {
 			a, b := anIssue(20, 1), anIssue(21, 2)
-			a.BlockedBy, b.BlockedBy = []projectentity.AccountBlocker{{IssueID: 21}}, []projectentity.AccountBlocker{{IssueID: 20}}
+			a.BlockedBy, b.BlockedBy = []projectentity.DataBlocker{{IssueID: 21}}, []projectentity.DataBlocker{{IssueID: 20}}
 			return aProject(2, "Launch", a, b)
 		}(),
 	} {
@@ -566,13 +594,12 @@ func TestImportRefusesAFileOfNoExport(t *testing.T) {
 			t.Errorf("want %q, got %v", want, err)
 		}
 	}
-	for want, set := range map[string]func(t *projectentity.AccountTeam){
-		"an issue key is 3 capital letters": func(t *projectentity.AccountTeam) { t.Key = "" },
-		"has no number for its next issue":  func(t *projectentity.AccountTeam) { t.LastNumber = maxNumber + 1 },
-		"has no id AgentRQ made":            func(t *projectentity.AccountTeam) { t.ID = 0 },
+	for want, set := range map[string]func(t *projectentity.TeamData){
+		"an issue key is 3 capital letters": func(t *projectentity.TeamData) { t.Key = "" },
+		"has no number for its next issue":  func(t *projectentity.TeamData) { t.LastNumber = maxNumber + 1 },
 	} {
 		s, in := having(), file(aProject(2, "Launch"))
-		set(&in.Data.Teams[0])
+		set(&in.Data)
 		_, err := controller(s, projectconfig.ProjectCapSettings{}).Check(t.Context(), s, in)
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("want %q, got %v", want, err)
@@ -580,7 +607,7 @@ func TestImportRefusesAFileOfNoExport(t *testing.T) {
 	}
 	// Issues that wait in a line, on two at once, are no circle.
 	a, b, c := anIssue(20, 1), anIssue(21, 2), anIssue(22, 3)
-	b.BlockedBy, c.BlockedBy = []projectentity.AccountBlocker{{IssueID: 20}}, []projectentity.AccountBlocker{{IssueID: 20}, {IssueID: 21}}
+	b.BlockedBy, c.BlockedBy = []projectentity.DataBlocker{{IssueID: 20}}, []projectentity.DataBlocker{{IssueID: 20}, {IssueID: 21}}
 	if _, rows := run(t, having(), projectconfig.ProjectCapSettings{}, file(aProject(2, "Launch", a, b, c))); len(rows.Blockers) != 3 {
 		t.Errorf("the blockers are %+v", rows.Blockers)
 	}
@@ -617,12 +644,12 @@ func TestAnImportedIssueFollowsItsTasks(t *testing.T) {
 		"no task came along, and its status stands": {"completed", "ongoing", nil, 0, completed, none},
 	} {
 		i := anIssue(20, 1)
-		i.Status, i.HeldOver, i.Worker, i.CompletedAt = c.status, c.over, 1, &before
+		i.Status, i.HeldOver, i.Worker, i.CompletedAt = c.status, c.over, aBob, &before
 		for _, id := range c.tasks {
-			i.Tasks = append(i.Tasks, projectentity.AccountIssueTask{ID: id, WorkspaceID: 10})
+			i.Tasks = append(i.Tasks, projectentity.DataTask{ID: id, Owner: aMe, WorkspaceID: 10})
 		}
 		p := aProject(2, "Launch", i)
-		p.Workspaces = []projectentity.AccountWorkspace{{ID: 10}}
+		p.Workspaces = []projectentity.DataWorkspace{{WorkspaceID: 10, Owner: aMe}}
 		_, rows := run(t, having(), projectconfig.ProjectCapSettings{}, file(p))
 		got := rows.Issues[0]
 		if got.TaskID != c.current || got.Status != c.is || got.HeldOverStatus != c.held || (got.WorkerUserID == me) != (c.current != 0) || (got.CompletedAt == nil) != (c.status == "ongoing" && c.is == blocked) {
@@ -635,9 +662,9 @@ func TestAnImportedIssueFollowsItsTasks(t *testing.T) {
 // own, and a milestone deleted here is on nothing.
 func TestImportedMilestones(t *testing.T) {
 	i := anIssue(20, 1)
-	i.History = []projectentity.AccountActivity{{Action: projectentity.IssueActionMilestoneChanged, From: 15, Made: made(0)}}
+	i.History = []projectentity.DataActivity{{Action: projectentity.IssueActionMilestoneChanged, From: 15, Made: made(0)}}
 	later := aProject(3, "Later")
-	later.Made.At, later.Milestones = since, []projectentity.AccountMilestone{{ID: 15, Name: "Beta"}}
+	later.Made.At, later.Milestones = since, []projectentity.DataMilestone{{ID: 15, Name: "Beta"}}
 	_, rows := run(t, having(), projectconfig.ProjectCapSettings{}, file(aProject(2, "Launch", i), later))
 	if len(rows.Milestones) != 1 || rows.Activities[0].FromValue != rows.Milestones[0].ID {
 		t.Errorf("the history is %+v of %+v", rows.Activities, rows.Milestones)
@@ -660,23 +687,21 @@ func TestImportedMilestones(t *testing.T) {
 // the check says what is not shared with a team that is here.
 func TestTheCheckNamesWhatOthersSee(t *testing.T) {
 	i := anIssue(20, 1)
-	i.Links = []projectentity.AccountLink{{ID: 80, DocID: 31}}
+	i.Links = []projectentity.DataLink{{ID: 80, DocID: 31}}
 	p, q := aProject(2, "Launch", i), aProject(3, "Another")
-	p.Milestones = []projectentity.AccountMilestone{{ID: 15, Name: "Beta"}}
-	p.Workspaces, q.Workspaces = []projectentity.AccountWorkspace{{ID: 10}, {ID: 11}}, []projectentity.AccountWorkspace{{ID: 10}}
-	p.Links = []projectentity.AccountLink{{ID: 81, URL: "https://example.com/a"}}
+	p.Milestones = []projectentity.DataMilestone{{ID: 15, Name: "Beta"}}
+	p.Workspaces, q.Workspaces = []projectentity.DataWorkspace{{WorkspaceID: 10, Owner: aMe}, {WorkspaceID: 11, Owner: aMe}}, []projectentity.DataWorkspace{{WorkspaceID: 10, Owner: aMe}}
+	p.Links = []projectentity.DataLink{{ID: 81, URL: "https://example.com/a"}}
 	s := having()
 	s.state.Teams[core], s.state.Peopled[core] = "Everybody", true
 	delete(s.state.SharedWorkspaces, projectmodel.TeamPlace{TeamID: core, ID: 101})
 	in := file(p, q)
-	in.Data.Teams = append(in.Data.Teams, projectentity.AccountTeam{ID: 5, Key: "OWN", Projects: []projectentity.AccountProject{aProject(6, "Mine alone")}})
-	in.Team = func(id int64) (int64, bool) { return map[int64]int64{1: core, 5: 55}[id], true }
 	got, err := controller(s, projectconfig.ProjectCapSettings{}).Check(t.Context(), s, in)
 	if err != nil {
 		t.Fatal(err)
 	}
 	const seen = ` everybody in the team "Everybody" will see`
-	want := `Projects: 1, Projects` + seen + ` ("Another", "Launch"): 2, Milestones` + seen + `: 1, Issues` + seen + `: 1, Links on projects` + seen + `: 1, Workspaces on projects` + seen + ` ("lab", "site"): 3`
+	want := `Projects` + seen + ` ("Another", "Launch"): 2, Milestones` + seen + `: 1, Issues` + seen + `: 1, Links on projects` + seen + `: 1, Workspaces on projects` + seen + ` ("lab", "site"): 3`
 	if c := counts(got); c != want {
 		t.Errorf("counted\n%s, want\n%s", c, want)
 	}

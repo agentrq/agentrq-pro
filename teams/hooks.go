@@ -15,6 +15,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq-pro/teams/internal/upkeep"
+	"github.com/agentrq/agentrq-pro/teams/teamentity"
 	"github.com/agentrq/agentrq-pro/teams/teamrepo"
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -53,6 +54,11 @@ type Hooks struct {
 	// runs again each time. One made with the add-ons linked is the
 	// server's addon.Hooks.AccountIDReset.
 	AccountIDReset func(tx *gorm.DB, oldID, newID int64) error
+	// TeamData writes the add-on's part of a team's file, in lists no other
+	// has. Unlike the others it follows no change: it reads what any member of
+	// the team may, and whoever asked is one. While the add-on is off it writes
+	// nothing.
+	TeamData func(ctx context.Context, teamID int64, w addon.DataFileWriter) (teamentity.TeamDataPart, error)
 }
 
 // added are the hooks other add-ons added, in the order they added them.
@@ -119,6 +125,17 @@ func hookDeps(lockUser func(tx *gorm.DB, userID int64) error) teamrepo.Deps {
 				func(f func(*gorm.DB, int64, int64) error) error { return f(tx, teamID, docID) })
 		},
 	}
+}
+
+// teamDataParts writes the parts of a team's file the added hooks give.
+func teamDataParts(ctx context.Context, teamID int64, w addon.DataFileWriter) (parts []teamentity.TeamDataPart, err error) {
+	type write = func(context.Context, int64, addon.DataFileWriter) (teamentity.TeamDataPart, error)
+	err = runHooks(func(h Hooks) write { return h.TeamData }, func(f write) error {
+		part, err := f(ctx, teamID, w)
+		parts = append(parts, part)
+		return err
+	})
+	return parts, err
 }
 
 // moveAccountID moves the rows of Teams, then those of the add-ons on it, by

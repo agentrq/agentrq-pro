@@ -1326,6 +1326,7 @@ components:
             - team.created
             - team.renamed
             - team.deleted
+            - team.exported
             - member.invited
             - member.removed
             - member.left
@@ -1352,7 +1353,7 @@ components:
         details:
           type: object
           additionalProperties: { type: string }
-          description: 'A rename''s `from` and `to`, a share''s `workspaceName` and its `tasks`, `skills` and `memory` (`on` or `off`), a deleted team''s `name`.'
+          description: 'A rename''s `from` and `to`, a share''s `workspaceName` and its `tasks`, `skills` and `memory` (`on` or `off`), a deleted team''s `name`, and how many `projects`, `issues` and `addresses` an exported team''s file has.'
         createdAt: { type: string, format: date-time }
     TeamConflictResponse:
       type: object

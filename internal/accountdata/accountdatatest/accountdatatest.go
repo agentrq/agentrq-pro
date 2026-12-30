@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"time"
 
@@ -23,7 +24,9 @@ import (
 type Answer struct {
 	Import struct {
 		Status string
-		Counts struct {
+		// Approval stands for what a check showed.
+		Approval string
+		Counts   struct {
 			Workspaces, Tasks, Unchanged int
 			Skipped                      []string
 			ActiveTriggers               []string
@@ -33,6 +36,8 @@ type Answer struct {
 			}
 		}
 		Reasons []string
+		// AddOnNotes are what the add-ons have to say of it.
+		AddOnNotes []struct{ Text string }
 	}
 	Error struct{ Reasons []string }
 }
@@ -49,7 +54,16 @@ func (a Answer) Counts() map[string]int {
 // Export is the file of user's data export, unpacked, or with a status other
 // than 200 what the server answered.
 func Export(s *servertest.Server, user int64) (int, string) {
-	status, raw := s.Call(user, http.MethodGet, "/account/export", "")
+	return download(s, user, "/account/export")
+}
+
+// ExportKind is the file of an add-on's own kind, of the thing of, as Export.
+func ExportKind(s *servertest.Server, user int64, kind, of string) (int, string) {
+	return download(s, user, "/data/"+kind+"/export?of="+of)
+}
+
+func download(s *servertest.Server, user int64, path string) (int, string) {
+	status, raw := s.Call(user, http.MethodGet, path, "")
 	if zr, err := gzip.NewReader(strings.NewReader(raw)); err == nil {
 		file, _ := io.ReadAll(zr)
 		raw = string(file)
@@ -71,17 +85,22 @@ func WithSection(file, name, data string) string {
 	return strings.Replace(file, Section(file, name), data, 1)
 }
 
-// Upload sends file as an import of user's: to be checked, or approved.
+// Upload sends file as an import of user's: to be checked, or approved, once a
+// check has shown what is approved.
 func Upload(s *servertest.Server, user int64, file string, approve bool) (int, Answer) {
+	if !approve {
+		return upload(s, user, file, "")
+	}
+	_, shown := upload(s, user, file, "")
+	return upload(s, user, file, "?confirm=true&approval="+url.QueryEscape(shown.Import.Approval))
+}
+
+func upload(s *servertest.Server, user int64, file, query string) (int, Answer) {
 	var body bytes.Buffer
 	zw := gzip.NewWriter(&body)
 	_, _ = zw.Write([]byte(file))
 	_ = zw.Close()
-	path := servertest.Origin + "/api/v1/account/import"
-	if approve {
-		path += "?confirm=true"
-	}
-	r := httptest.NewRequest(http.MethodPost, path, &body)
+	r := httptest.NewRequest(http.MethodPost, servertest.Origin+"/api/v1/account/import"+query, &body)
 	s.SignIn(r, user)
 	w := httptest.NewRecorder()
 	s.ServeHTTP(w, r)

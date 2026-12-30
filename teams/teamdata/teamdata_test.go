@@ -6,8 +6,10 @@ package teamdata
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"reflect"
 	"slices"
 	"strings"
@@ -16,447 +18,241 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 
+	"github.com/agentrq/agentrq-pro/internal/accountdata"
+	"github.com/agentrq/agentrq-pro/internal/accountdata/accountdatatest"
 	"github.com/agentrq/agentrq-pro/teams/teamentity"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
 )
 
-const me = int64(7)
+// Alice exports; Bob is in the team; Carol left it, and Gone has no account
+// any more.
+const (
+	alice, bob, carol, gone = int64(7), int64(8), int64(9), int64(10)
+	core                    = int64(1)
+)
 
 var (
 	errDown = errors.New("down")
 	now     = time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
-	before  = now.Add(-48 * time.Hour)
-	cutoff  = now.Add(-24 * time.Hour)
-	since   = now.Add(-time.Hour)
 )
 
-// store keeps what an import writes; the step named fails fails.
+// store is what the database has; the step named fails fails.
 type store struct {
-	state  teammodel.AccountState
-	short  int
-	fails  string
-	with   error // what fails fails with; errDown when nil
-	done   []string
-	teams  []teammodel.Team
-	first  []teammodel.TeamMember
-	from   []teammodel.ImportedTeam
-	spaces []teammodel.TeamWorkspace
-	shares []teammodel.WorkspaceShare
-	docs   []teammodel.PanoDocShare
-	acts   []teammodel.TeamManagementActivity
+	rows  teammodel.TeamRows
+	fails string
+	asked [2]int64
+	acts  []teammodel.TeamManagementActivity
+	kept  []teammodel.ImportedWorkspace
 }
 
 func (s *store) step(name string) error {
-	s.done = append(s.done, name)
 	if s.fails == name {
-		if s.with != nil {
-			return s.with
-		}
 		return errDown
 	}
 	return nil
 }
 
-func (s *store) AccountTeams(context.Context, int64, time.Time) (teammodel.AccountTeams, error) {
-	return teammodel.AccountTeams{Teams: []teammodel.Team{{ID: 1, Name: "core"}}, Members: map[int64]int{1: 1}}, s.step("read")
+func (s *store) GetTeamMember(_ context.Context, teamID, userID int64) (teammodel.TeamMember, error) {
+	if teamID != core || userID != alice {
+		return teammodel.TeamMember{}, addon.ErrNotFound
+	}
+	return teammodel.TeamMember{UserID: userID}, nil
 }
-func (s *store) LockAccount(context.Context, int64) error       { return s.step("lock") }
-func (s *store) LockImportedTeams(context.Context, int64) error { return s.step("hold") }
-func (s *store) AccountState(context.Context, int64, time.Time) (teammodel.AccountState, error) {
-	return s.state, s.step("state")
+func (s *store) TeamRows(_ context.Context, teamID, accountID int64, _ time.Time) (teammodel.TeamRows, error) {
+	s.asked = [2]int64{teamID, accountID}
+	return s.rows, s.step("read")
 }
-func (s *store) TeamsWithoutPlace(_ context.Context, _ int64, more int) (int, string, error) {
-	return min(s.short, more), "Your limit is reached.", s.step("place")
+func (s *store) RecordExport(_ context.Context, act teammodel.TeamManagementActivity) error {
+	s.acts = append(s.acts, act)
+	return s.step("record")
 }
-func (s *store) AddImportedTeam(_ context.Context, t teammodel.Team, m teammodel.TeamMember, f teammodel.ImportedTeam, a teammodel.TeamManagementActivity) error {
-	s.teams, s.first, s.from, s.acts = append(s.teams, t), append(s.first, m), append(s.from, f), append(s.acts, a)
-	return s.step("team")
+func (s *store) AccountTeams(context.Context, int64) ([]teammodel.Team, error) {
+	return []teammodel.Team{{ID: core, Name: "core"}}, s.step("teams")
 }
-func (s *store) AddToTeam(_ context.Context, id, account int64, _ time.Time) error {
-	return s.step(fmt.Sprintf("into %d of %d", id, account))
-}
-func (s *store) AddTeamWorkspace(_ context.Context, w teammodel.TeamWorkspace, a teammodel.TeamManagementActivity) error {
-	s.spaces, s.acts = append(s.spaces, w), append(s.acts, a)
-	return s.step("workspace")
-}
-func (s *store) AddShare(_ context.Context, w teammodel.WorkspaceShare, a teammodel.TeamManagementActivity) error {
-	s.shares, s.acts = append(s.shares, w), append(s.acts, a)
-	return s.step("share")
-}
-func (s *store) AddDocShare(_ context.Context, d teammodel.PanoDocShare, a teammodel.TeamManagementActivity) error {
-	s.docs, s.acts = append(s.docs, d), append(s.acts, a)
-	return s.step("doc")
+func (s *store) KeepImportedWorkspaces(_ context.Context, rows []teammodel.ImportedWorkspace) error {
+	s.kept = rows
+	return s.step("keep")
 }
 
-// having is a store of an account with the workspaces site and lab, a fork of
-// site, and a doc.
 func having() *store {
-	return &store{state: teammodel.AccountState{
-		Workspaces: map[int64]teammodel.OwnWorkspace{100: {ID: 100, Name: "site"}, 101: {ID: 101, Name: "lab"}, 102: {ID: 102, Name: "site-2", ForkOfID: 100}},
-		Docs:       map[int64]string{30: "Plan"},
+	return &store{rows: teammodel.TeamRows{
+		Team:    teammodel.Team{ID: core, Name: "core"},
+		Members: []teammodel.TeamMember{{UserID: alice, CreatedAt: now}, {UserID: bob, CreatedAt: now}, {UserID: gone}},
+		Shares:  []teammodel.WorkspaceShare{{ID: 1, WorkspaceID: 100, UserID: alice}, {ID: 2, WorkspaceID: 200, UserID: carol}, {ID: 3, WorkspaceID: 300, UserID: gone}},
+		Docs:    []teammodel.PanoDocShare{{ID: 4, DocID: 30, UserID: bob}, {ID: 5, DocID: 31, UserID: gone}},
+		Skills:  []teammodel.TeamSkill{{ID: 20, Name: "deploy"}, {ID: 21, Name: "lost"}, {ID: 22, Name: "deleted"}, {ID: 23, Name: "lint"}},
 	}}
 }
 
-func controller(s *store, most int) *Controller {
-	id := int64(1000)
-	return New(Params{Reader: s, MaxTeamsPerUser: most, Now: func() time.Time { return now }, NextID: func() int64 { id++; return id }})
-}
-
-// core is a team of the file, whose site and lab are 10 and 11 there.
-func core() teamentity.AccountTeam {
-	return teamentity.AccountTeam{
-		ID: 1, Name: " core ", CreatedAt: before, OtherMembers: 2, Invitations: 1,
-		Workspaces: []teamentity.AccountTeamWorkspace{
-			{ID: 20, Name: "Backend ", Mission: "ship", SelfLearningLoopNote: "learn", CreatedAt: before, Skills: []string{"deploy", "lint"}, GitSync: true},
-		},
-		Shares: []teamentity.AccountShare{{WorkspaceID: 10, TeamWorkspaceID: 20, CreatedAt: before, Parts: teamentity.SharedParts{Tasks: true}}},
-		Docs:   []teamentity.AccountDocShare{{DocID: 30, CreatedAt: before}},
-	}
-}
-
-func file(teams ...teamentity.AccountTeam) teamentity.AccountDataImport {
-	return teamentity.AccountDataImport{AccountID: me, Data: teamentity.AccountData{Teams: teams}, Workspaces: map[int64]int64{10: 100, 11: 101, 12: 102}}
-}
-
-func counts(r addon.AccountDataResult) string {
-	var out []string
-	for _, c := range r.Counts {
-		out = append(out, fmt.Sprintf("%s: %d", c.Label, c.N))
-	}
-	return strings.Join(out, ", ")
-}
-
-func says(t *testing.T, r addon.AccountDataResult, want ...string) {
-	t.Helper()
-	if len(r.Skipped) != len(want) {
-		t.Errorf("says %q, want %d of it", r.Skipped, len(want))
-		return
-	}
-	for i, w := range want {
-		if !strings.Contains(r.Skipped[i], w) {
-			t.Errorf("says %q, want %q", r.Skipped[i], w)
-		}
-	}
-}
-
-func TestExport(t *testing.T) {
-	s := having()
-	if d, err := controller(s, 0).Export(t.Context(), me); err != nil || len(d.Teams) != 1 || d.Teams[0].Name != "core" || d.Teams[0].OtherMembers != 0 {
-		t.Errorf("exported %+v, %v", d, err)
-	}
-	s.fails = "read"
-	if _, err := controller(s, 0).Export(t.Context(), me); !errors.Is(err, errDown) {
-		t.Errorf("with no answer: %v", err)
-	}
-}
-
-// A team comes in with the importer alone, and the check says the same without
-// writing.
-func TestATeamComesIn(t *testing.T) {
-	want := []string{
-		`team "core" comes in with you alone: invite again its 2 other members and 1 person with an open invitation`,
-		`team "core": its skills are left out, as an export has no skill files: deploy, lint`,
-		`team "core": set up Git Sync again for Backend`,
-		"if two members of a team both do, there are two teams after it",
-	}
-	s := having()
-	checked, err := controller(s, 0).Check(t.Context(), s, file(core()))
-	if err != nil || !slices.Equal(s.done, []string{"hold", "state", "place"}) {
-		t.Fatalf("checked with %v: %v", s.done, err)
-	}
-	s = having()
-	r, err := controller(s, 0).Import(t.Context(), s, file(core()))
-	if err != nil || !reflect.DeepEqual(r, checked) {
-		t.Fatalf("imported %+v, %v, and checked %+v", r, err, checked)
-	}
-	says(t, r, want...)
-	if got := counts(r); got != "Teams: 1, Team workspaces: 1, Workspaces shared with a team: 1, Pano docs shared with a team: 1" {
-		t.Error(got)
-	}
-	if !slices.Equal(s.done, []string{"lock", "hold", "state", "place", "team", "workspace", "share", "doc"}) {
-		t.Errorf("did %v", s.done)
-	}
-	team, member, place, share, doc := s.teams[0], s.first[0], s.spaces[0], s.shares[0], s.docs[0]
-	if team.Name != "core" || team.ID == 1 || !team.CreatedAt.Equal(before) || r.IDs[1] != team.ID || s.from[0] != (teammodel.ImportedTeam{UserID: me, FileTeamID: 1, TeamID: team.ID, CreatedAt: now}) {
-		t.Errorf("the team is %+v, from %+v", team, s.from[0])
-	}
-	if member.UserID != me || member.TeamID != team.ID || !member.CreatedAt.Equal(now) {
-		t.Errorf("its member is %+v", member)
-	}
-	if place.Name != "Backend" || place.NameKey != "backend" || place.Mission != "ship" || place.SelfLearningLoopNote != "learn" || place.TeamID != team.ID || place.ID == 20 {
-		t.Errorf("its team workspace is %+v", place)
-	}
-	if share.WorkspaceID != 100 || share.UserID != me || share.TeamID != team.ID || share.TeamWorkspaceID != place.ID || share.HideTasks || !share.HideMemory {
-		t.Errorf("the share is %+v", share)
-	}
-	if doc.DocID != 30 || doc.UserID != me || doc.TeamID != team.ID {
-		t.Errorf("the doc's share is %+v", doc)
-	}
-	if !strings.Contains(s.acts[2].Details, `"workspaceName":"site"`) {
-		t.Errorf("the share is recorded as %+v", s.acts[2])
-	}
-	ids := map[int64]bool{}
-	for _, a := range s.acts {
-		ids[a.ID] = true
-	}
-	if len(ids) != 4 {
-		t.Errorf("4 records have the ids %v", ids)
-	}
-}
-
-// What is not the account's here stays out: a workspace or doc it does not
-// have, and a fork. The same one twice comes in once.
-func TestOnlyTheAccountsOwnIsShared(t *testing.T) {
-	c := core()
-	c.OtherMembers, c.Invitations, c.Workspaces[0].Skills, c.Workspaces[0].GitSync = 0, 0, nil, false
-	c.Shares = append(c.Shares, c.Shares[0], teamentity.AccountShare{WorkspaceID: 12, TeamWorkspaceID: 20}, teamentity.AccountShare{WorkspaceID: 99, TeamWorkspaceID: 20})
-	c.Docs = append(c.Docs, c.Docs[0], teamentity.AccountDocShare{DocID: 31})
-	s := having()
-	r, err := controller(s, 0).Import(t.Context(), s, file(c))
-	if err != nil || counts(r) != "Teams: 1, Team workspaces: 1, Workspaces shared with a team: 1, Pano docs shared with a team: 1" || len(s.shares) != 1 || len(s.docs) != 1 {
-		t.Errorf("came in as %s, %v", counts(r), err)
-	}
-	says(t, r, "2 workspaces were shared with it before, and not here", "1 Pano doc was shared with it before, and not here")
-}
-
-// Two workspaces of a file may be one here. It is shared once, and with what
-// both let the team read.
-func TestTwoWorkspacesThatAreOneHere(t *testing.T) {
-	c := core()
-	c.Shares = []teamentity.AccountShare{
-		{WorkspaceID: 10, TeamWorkspaceID: 20, Parts: teamentity.SharedParts{Tasks: true, Memory: true}},
-		{WorkspaceID: 13, TeamWorkspaceID: 20, Parts: teamentity.SharedParts{Memory: true}},
-		{WorkspaceID: 14, TeamWorkspaceID: 20, Parts: teamentity.SharedParts{Tasks: true}},
-	}
-	for _, last := range []int{1, 2, 3} {
-		in := file(c)
-		in.Data.Teams[0].Shares = c.Shares[:last]
-		in.Workspaces[13], in.Workspaces[14] = 100, 100
-		s := having()
-		r, err := controller(s, 0).Import(t.Context(), s, in)
-		if err != nil || len(s.shares) != 1 || s.shares[0].WorkspaceID != 100 || s.shares[0].HideTasks != (last > 1) || s.shares[0].HideMemory != (last > 2) || r.Counts[2].N != 1 {
-			t.Errorf("%d of them: %+v, %v", last, s.shares, err)
-		}
-	}
-	// One that an earlier file shared is left as it is.
-	s := having()
-	s.state.Imported, s.state.Shares = map[int64]int64{1: 500}, []teammodel.WorkspaceShare{{TeamID: 500, WorkspaceID: 100}}
-	s.state.TeamWorkspaces = []teammodel.TeamWorkspace{{ID: 600, TeamID: 500, NameKey: "backend"}}
-	if _, err := controller(s, 0).Import(t.Context(), s, file(c)); err != nil || len(s.shares) != 0 {
-		t.Errorf("already shared: %+v, %v", s.shares, err)
-	}
-}
-
-// The oldest teams take the places there are, and the others are named with
-// the reason.
-func TestTheLimitsCount(t *testing.T) {
-	team := func(id int64, name string, at time.Time) teamentity.AccountTeam {
-		return teamentity.AccountTeam{ID: id, Name: name, CreatedAt: at}
-	}
-	all := file(team(3, "third", since), team(2, "second", before), team(1, "first", before))
-	names := func(s *store) (out []string) {
-		for _, t := range s.teams {
-			out = append(out, t.Name)
-		}
-		return out
-	}
-	for name, c := range map[string]struct {
-		most, in, short int
-		want            []string
-		says            []string
-	}{
-		"room for all":           {4, 1, 0, []string{"first", "second", "third"}, nil},
-		"the server's cap":       {3, 1, 0, []string{"first", "second"}, []string{`team "third" is left out, with its projects: a person may be in at most 3 teams`}},
-		"past the server's cap":  {3, 9, 0, nil, []string{"first", "second", "third"}},
-		"the organization's":     {0, 0, 2, []string{"first"}, []string{`team "second" is left out, with its projects: Your limit is reached.`, `team "third"`}},
-		"nothing left of either": {0, 0, 5, nil, []string{"first", "second", "third"}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			s := having()
-			s.state.Teams, s.short = c.in, c.short
-			r, err := controller(s, c.most).Import(t.Context(), s, all)
-			if err != nil || !slices.Equal(names(s), c.want) || len(r.IDs) != len(c.want) {
-				t.Errorf("%v came in, want %v: %v", names(s), c.want, err)
+// controller is one over s, whose files reads each skill's files.
+func controller(s *store, files func(id int64) ([]addon.SkillFile, error), parts func(w addon.DataFileWriter) ([]teamentity.TeamDataPart, error)) *Controller {
+	return New(Params{
+		Reader: s, Now: func() time.Time { return now }, NextID: func() int64 { return 1000 },
+		Users: func(_ context.Context, ids []int64) (map[int64]addon.User, error) {
+			out := map[int64]addon.User{}
+			for _, u := range []addon.User{{ID: alice, Name: "Alice", Email: "alice@x.io"}, {ID: bob, Email: "bob@x.io"}, {ID: carol, Name: "Carol", Email: "carol@x.io"}} {
+				if slices.Contains(ids, u.ID) {
+					out[u.ID] = u
+				}
 			}
-			says(t, r, c.says...)
-		})
-	}
+			return out, s.step("users")
+		},
+		SkillFiles: func(_ context.Context, id int64) ([]addon.SkillFile, error) { return files(id) },
+		Parts: func(_ context.Context, _ int64, w addon.DataFileWriter) ([]teamentity.TeamDataPart, error) {
+			return parts(w)
+		},
+	})
 }
 
-// A later file adds what was made since, and leaves the rest as it is.
-func TestALaterFile(t *testing.T) {
-	was := func() *store {
-		s := having()
-		s.state.Imported, s.state.Left = map[int64]int64{1: 500, 4: 501}, map[int64]bool{2: true}
-		s.state.Names = map[int64]string{500: "core", 501: "ops"}
-		s.state.TeamWorkspaces = []teammodel.TeamWorkspace{{ID: 600, TeamID: 500, NameKey: "backend"}, {ID: 601, TeamID: 501, NameKey: "docs"}}
-		s.state.Shares = []teammodel.WorkspaceShare{{TeamID: 500, WorkspaceID: 100}, {TeamID: 501, WorkspaceID: 101}}
-		s.state.DocShares = []teammodel.PanoDocShare{{TeamID: 500, DocID: 29}, {TeamID: 501, DocID: 30}}
-		return s
+func aSkill(id int64) ([]addon.SkillFile, error) {
+	switch id {
+	case 21:
+		return nil, fmt.Errorf("load: %w", fs.ErrNotExist)
+	case 22:
+		return nil, nil
 	}
-	in := file(core(), teamentity.AccountTeam{ID: 2, Name: "gone", CreatedAt: before}, teamentity.AccountTeam{ID: 3, Name: "new", CreatedAt: since})
-	in.Cutoff = cutoff
-	s := was()
-	r, err := controller(s, 0).Import(t.Context(), s, in)
-	if err != nil || counts(r) != "Teams: 1" || r.Unchanged != 2 || r.IDs[1] != 500 || r.IDs[2] != 0 || !slices.Equal(s.done, []string{"lock", "hold", "state", "place", "team"}) {
-		t.Errorf("came in as %+v by %v, %v", r, s.done, err)
-	}
-	says(t, r, `team "gone" is left out: an earlier file brought it in, and you left or deleted it here`)
-
-	more := core()
-	more.Workspaces = append(more.Workspaces, teamentity.AccountTeamWorkspace{ID: 21, Name: "Docs", CreatedAt: since}, teamentity.AccountTeamWorkspace{ID: 22, Name: "Old", CreatedAt: before})
-	more.Shares = append(more.Shares, teamentity.AccountShare{WorkspaceID: 11, TeamWorkspaceID: 20, CreatedAt: since}, teamentity.AccountShare{WorkspaceID: 10, TeamWorkspaceID: 21, CreatedAt: since},
-		teamentity.AccountShare{WorkspaceID: 11, TeamWorkspaceID: 22, CreatedAt: since})
-	more.Docs[0].CreatedAt = since
-	in = file(more)
-	in.Cutoff = cutoff
-	s = was()
-	r, err = controller(s, 0).Import(t.Context(), s, in)
-	if err != nil || counts(r) != `Team workspaces: 1, Workspaces everybody in the team "core" will see ("lab" with neither tasks nor memory): 1, Pano docs everybody in the team "core" will see ("Plan"): 1` || !slices.Equal(s.done, []string{"lock", "hold", "state", "into 500 of 7", "workspace", "share", "doc"}) {
-		t.Errorf("came in as %s by %v, %v", counts(r), s.done, err)
-	}
-	if s.spaces[0].NameKey != "docs" || s.spaces[0].TeamID != 500 || s.shares[0].TeamWorkspaceID != 600 || s.shares[0].WorkspaceID != 101 {
-		t.Errorf("added %+v and %+v", s.spaces, s.shares)
-	}
-	says(t, r, "1 workspace was shared with it before, and not here")
+	return []addon.SkillFile{{Path: "SKILL.md", Content: []byte(fmt.Sprint("skill ", id))}}, nil
 }
 
-// A file no export wrote is refused with everything that is wrong.
-func TestAFileThatIsNone(t *testing.T) {
-	bad := func(change func(*teamentity.AccountTeam)) teamentity.AccountTeam {
-		c := core()
-		change(&c)
-		return c
+func projects(w addon.DataFileWriter) ([]teamentity.TeamDataPart, error) {
+	return []teamentity.TeamDataPart{{Projects: 2, Issues: 5, People: map[int64]string{alice: "Alice", 40: "Dave, before"}}, {}}, w.Add("projects", 1, 2)
+}
+
+// A team's file has the addresses of its members alone, names whoever left, and
+// has not even the id of one who is gone.
+func TestExport(t *testing.T) {
+	s, f := having(), &accountdatatest.File{}
+	wrote, err := controller(s, aSkill, projects).Export(t.Context(), alice, core, f)
+	if err != nil {
+		t.Fatal(err)
 	}
-	long := strings.Repeat("ü", 129)
-	for want, teams := range map[string][]teamentity.AccountTeam{
-		"has no id AgentRQ made":                   {bad(func(c *teamentity.AccountTeam) { c.ID = -1 })},
-		"appears twice":                            {core(), core()},
-		"a team name is 1 to 128 characters":       {bad(func(c *teamentity.AccountTeam) { c.Name = long })},
-		"a team name is one line of text":          {bad(func(c *teamentity.AccountTeam) { c.Name = "a\x00b" })},
-		"has no id of its own":                     {bad(func(c *teamentity.AccountTeam) { c.Workspaces[0].ID = 0; c.Shares = nil })},
-		"the name of a team workspace is 1 to 128": {bad(func(c *teamentity.AccountTeam) { c.Workspaces[0].Name = long })},
-		"holds a NUL character":                    {bad(func(c *teamentity.AccountTeam) { c.Workspaces[0].Mission = "\x00" })},
-		`has two team workspaces named "backend"`: {bad(func(c *teamentity.AccountTeam) {
-			c.Workspaces = append(c.Workspaces, teamentity.AccountTeamWorkspace{ID: 21, Name: "backend"})
-		})},
-		"or where it shows there, is not in the file": {bad(func(c *teamentity.AccountTeam) { c.Shares[0].TeamWorkspaceID = 99 })},
-		"a Pano doc shared with it has no id":         {bad(func(c *teamentity.AccountTeam) { c.Docs[0].DocID = -1 })},
-	} {
-		s := having()
-		_, err := controller(s, 0).Check(t.Context(), s, file(teams...))
-		var refused *addon.Refusal
-		if !errors.As(err, &refused) || len(refused.Reasons) != 1 || !strings.Contains(refused.Reasons[0], want) || len(s.done) != 0 {
-			t.Errorf("want %q refused: %v", want, err)
+	if want := (teamentity.TeamDataExported{Projects: 2, Issues: 5, Addresses: 2, SkillsLost: []string{"lost"}}); !reflect.DeepEqual(wrote, want) || s.asked != [2]int64{core, alice} {
+		t.Errorf("wrote %+v of %v, want %+v", wrote, s.asked, want)
+	}
+	type person struct{ ID, Name, Email string }
+	var got struct {
+		ExportedBy       string
+		Members, People  []person
+		SharedWorkspaces []struct{ Owner string }
+		SharedPanoDocs   []struct{ Owner string }
+		Skills           []struct {
+			Name  string
+			Files map[string]string
 		}
 	}
+	if err := json.Unmarshal([]byte(f.Data()), &got); err != nil {
+		t.Fatal(err)
+	}
+	id := accountdata.FormatID
+	if got.ExportedBy != id(alice) || !slices.Equal(got.Members, []person{{id(alice), "Alice", "alice@x.io"}, {id(bob), "", "bob@x.io"}}) || !slices.Equal(got.People, []person{{id(carol), "Carol", ""}, {id(40), "Dave, before", ""}}) {
+		t.Errorf("the people are %+v and %+v, exported by %s", got.Members, got.People, got.ExportedBy)
+	}
+	if w, d := got.SharedWorkspaces, got.SharedPanoDocs; w[0].Owner != id(alice) || w[1].Owner != id(carol) || w[2].Owner != "" || d[0].Owner != id(bob) || d[1].Owner != "" {
+		t.Errorf("the workspaces are %+v, the docs %+v", w, d)
+	}
+	if len(got.Skills) != 2 || got.Skills[0].Files["SKILL.md"] != "skill 20" || got.Skills[1].Name != "lint" {
+		t.Errorf("the skills are %+v", got.Skills)
+	}
+	if strings.Contains(f.Data(), "carol@x.io") || strings.Contains(f.Data(), `"`+id(gone)+`"`) {
+		t.Errorf("the file has the address of who left, or the id of who is gone: %s", f.Data())
+	}
+	if len(s.acts) != 1 || s.acts[0].ActorUserID != alice || s.acts[0].TeamID != core || s.acts[0].Details != `{"addresses":"2","issues":"5","projects":"2"}` {
+		t.Errorf("recorded %+v", s.acts)
+	}
 }
 
-// Whatever fails ends the import with its error.
-func TestAStepThatFails(t *testing.T) {
-	for _, step := range []string{"lock", "hold", "state", "place", "team", "workspace", "share", "doc"} {
+// A file saved again while it is read is read again.
+func TestExportReadsASkillSavedMeanwhile(t *testing.T) {
+	tried := map[int64]int{}
+	wrote, err := controller(having(), func(id int64) ([]addon.SkillFile, error) {
+		if tried[id]++; tried[id] == 1 {
+			return nil, fs.ErrNotExist
+		}
+		return aSkill(20)
+	}, projects).Export(t.Context(), alice, core, &accountdatatest.File{})
+	if err != nil || len(wrote.SkillsLost) != 0 {
+		t.Errorf("lost %v, %v", wrote.SkillsLost, err)
+	}
+}
+
+// Whatever fails, there is no file, nor a record that says so.
+func TestExportFails(t *testing.T) {
+	for _, step := range []string{"read", "users", "record"} {
 		s := having()
 		s.fails = step
-		if _, err := controller(s, 0).Import(t.Context(), s, file(core())); !errors.Is(err, errDown) || s.done[len(s.done)-1] != step {
-			t.Errorf("%s: %v after %v", step, err, s.done)
+		if _, err := controller(s, aSkill, projects).Export(t.Context(), alice, core, &accountdatatest.File{}); !errors.Is(err, errDown) {
+			t.Errorf("%s failing: %v", step, err)
 		}
 	}
-	s := having()
-	s.state.Imported, s.fails = map[int64]int64{1: 500}, "into 500 of 7"
-	if _, err := controller(s, 0).Import(t.Context(), s, file(core())); !errors.Is(err, errDown) {
-		t.Errorf("a team that cannot be held: %v", err)
-	}
-}
-
-// The server tells nobody of an account that is gone, so nothing else that is
-// may read as one: the import runs again.
-func TestWhatWentMeanwhileIsNotTheAccount(t *testing.T) {
-	for step, account := range map[string]bool{"lock": true, "share": false, "doc": false} {
+	for name, c := range map[string]struct {
+		files func(int64) ([]addon.SkillFile, error)
+		parts func(addon.DataFileWriter) ([]teamentity.TeamDataPart, error)
+		file  accountdatatest.File
+	}{
+		"a store that is away": {files: func(int64) ([]addon.SkillFile, error) { return nil, errDown }, parts: projects},
+		"another add-on":       {files: aSkill, parts: func(addon.DataFileWriter) ([]teamentity.TeamDataPart, error) { return nil, errDown }},
+		"writing the team":     {files: aSkill, parts: projects, file: accountdatatest.File{Failing: "team", Fails: errDown}},
+		"writing the people":   {files: aSkill, parts: projects, file: accountdatatest.File{Failing: "people", Fails: errDown}},
+	} {
 		s := having()
-		s.fails, s.with = step, addon.ErrNotFound
-		_, err := controller(s, 0).Import(t.Context(), s, file(core()))
-		if errors.Is(err, addon.ErrNotFound) != account || errors.Is(err, ErrMeanwhile) == account {
-			t.Errorf("%s gone: %v", step, err)
+		if _, err := controller(s, c.files, c.parts).Export(t.Context(), alice, core, &c.file); !errors.Is(err, errDown) || len(s.acts) != 0 {
+			t.Errorf("%s failing: %v, recorded %v", name, err, s.acts)
 		}
 	}
-	if ErrMeanwhile.Error() != "what the import adds to changed meanwhile" {
-		t.Errorf("the error reads %q", ErrMeanwhile)
+	// Writing a skill, once the list has begun.
+	s := having()
+	if _, err := controller(s, aSkill, projects).Export(t.Context(), alice, core, &noSkill{}); !errors.Is(err, errDown) || len(s.acts) != 0 {
+		t.Errorf("writing a skill failing: %v, recorded %v", err, s.acts)
 	}
 }
 
-// A team no file brought in comes in whole, however old: it had no place
-// before, or the account joined it since.
-func TestAnOldTeamThatNeverCameIn(t *testing.T) {
-	in := file(core())
-	in.Cutoff = cutoff
-	s := having()
-	r, err := controller(s, 0).Import(t.Context(), s, in)
-	if err != nil || r.Unchanged != 0 || counts(r) != "Teams: 1, Team workspaces: 1, Workspaces shared with a team: 1, Pano docs shared with a team: 1" {
-		t.Errorf("came in as %s, %d unchanged, %v", counts(r), r.Unchanged, err)
+// noSkill takes everything but a skill.
+type noSkill struct{ accountdatatest.File }
+
+func (f *noSkill) Add(list string, records ...any) error {
+	if list == "skills" && len(records) > 0 {
+		return errDown
+	}
+	return f.File.Add(list, records...)
+}
+
+func TestMayExport(t *testing.T) {
+	c := controller(having(), nil, nil)
+	if err := c.MayExport(t.Context(), alice, core); err != nil {
+		t.Errorf("a member: %v", err)
+	}
+	if err := c.MayExport(t.Context(), bob, core); !errors.Is(err, addon.ErrNotFound) {
+		t.Errorf("somebody else: %v", err)
 	}
 }
 
-// A new team workspace alone is something a later file brings.
-func TestATeamWorkspaceAloneCounts(t *testing.T) {
-	c := core()
-	c.Workspaces = append(c.Workspaces, teamentity.AccountTeamWorkspace{ID: 21, Name: "Docs", CreatedAt: since})
-	in := file(c)
-	in.Cutoff = cutoff
+// The account's file names its teams, and an import of it says that each has a
+// file of its own, and keeps what the workspaces were called.
+func TestAccount(t *testing.T) {
 	s := having()
-	s.state.Imported = map[int64]int64{1: 500}
-	s.state.TeamWorkspaces = []teammodel.TeamWorkspace{{ID: 600, TeamID: 500, NameKey: "backend"}}
-	if r, err := controller(s, 0).Import(t.Context(), s, in); err != nil || counts(r) != "Team workspaces: 1" || len(s.spaces) != 1 {
-		t.Errorf("came in as %s, %v", counts(r), err)
+	c := controller(s, nil, nil)
+	if d, err := c.ExportAccount(t.Context(), alice); err != nil || !reflect.DeepEqual(d.Teams, []teamentity.AccountTeam{{ID: core, Name: "core"}}) {
+		t.Errorf("exported %+v, %v", d, err)
 	}
-}
-
-// What everybody in a team that is here sees as soon as it is shared is named,
-// by the names here and not the file's, forks and what its agents take from the
-// team too. It is also when nobody else is in the team yet.
-func TestWhatOthersWillSeeIsNamed(t *testing.T) {
-	c := core()
-	c.Name = "harmless"
-	c.Workspaces[0].CreatedAt = before
-	c.Shares = []teamentity.AccountShare{
-		{WorkspaceID: 10, TeamWorkspaceID: 20, CreatedAt: since, Parts: teamentity.SharedParts{Tasks: true, Memory: true, TeamMission: true, TeamSelfLearningNote: true, AutoOptInSkills: true}},
-		{WorkspaceID: 11, TeamWorkspaceID: 20, CreatedAt: since, Parts: teamentity.SharedParts{Memory: true}},
+	in := teamentity.AccountDataImport{AccountID: alice, Workspaces: map[int64]int64{10: 100}}
+	if r := c.CheckAccount(in); !reflect.DeepEqual(r, addon.AccountDataResult{}) {
+		t.Errorf("with no team it says %+v", r)
 	}
-	c.Docs[0].CreatedAt = since
-	in := file(c, teamentity.AccountTeam{ID: 3, Name: "new", CreatedAt: since})
-	in.Cutoff = cutoff
-	s := having()
-	s.state.Imported, s.state.Names = map[int64]int64{1: 500}, map[int64]string{500: "Everybody"}
-	s.state.TeamWorkspaces = []teammodel.TeamWorkspace{{ID: 600, TeamID: 500, NameKey: "backend"}}
-	want := `Teams: 1, Workspaces everybody in the team "Everybody" will see ("site" with its tasks and memory, its agents taking the team's mission, self-learning note, skills; ` +
-		`"site-2", a fork of "site", with its tasks and memory; "lab" with its memory): 3, Pano docs everybody in the team "Everybody" will see ("Plan"): 1`
-	checked, err := controller(s, 0).Check(t.Context(), s, in)
-	if err != nil || counts(checked) != want {
-		t.Errorf("the check says %s, %v", counts(checked), err)
-	}
-	if r, err := controller(s, 0).Import(t.Context(), s, in); err != nil || counts(r) != want || len(s.shares) != 2 {
-		t.Errorf("came in as %s, %v", counts(r), err)
-	}
-	for want, share := range map[string]teammodel.WorkspaceShare{"its tasks": {HideMemory: true}, "neither tasks nor memory": {HideTasks: true, HideMemory: true}} {
-		if got := partsSeen(share); got != want {
-			t.Errorf("%+v is seen with %s, want %s", share, got, want)
+	for want, teams := range map[string][]string{"1 team is in this file only by name: \"core\". Each has": {"core"}, "2 teams are in this file only by name: \"core\", \"ops\". Each has": {"core", "ops"}} {
+		in.Teams = teams
+		if r := c.CheckAccount(in); len(r.Notes) != 1 || !strings.HasPrefix(r.Notes[0].Text, want) || r.Skipped != nil {
+			t.Errorf("of %v it says %+v", teams, r)
 		}
 	}
-}
-
-// A fork that comes in is read by the teams its parent is shared with already,
-// so it is named, though the file shares nothing.
-func TestAForkOfASharedWorkspaceIsNamed(t *testing.T) {
-	in := file()
-	in.Cutoff = cutoff
-	in.Workspaces = map[int64]int64{10: 100, 12: 102, 13: 103}
-	s := having()
-	s.state.Imported, s.state.Names = map[int64]int64{1: 500}, map[int64]string{500: "Everybody", 501: "Others"}
-	s.state.Shares = []teammodel.WorkspaceShare{{TeamID: 500, WorkspaceID: 100, HideMemory: true}}
-	for id, at := range map[int64]time.Time{102: since, 103: before, 104: since} { // new, there before, and made here
-		s.state.Workspaces[id] = teammodel.OwnWorkspace{ID: id, Name: fmt.Sprint("fork ", id), ForkOfID: 100, CreatedAt: at}
+	if r, err := c.ImportAccount(t.Context(), s, in); err != nil || !reflect.DeepEqual(r, c.CheckAccount(in)) || !slices.Equal(s.kept, []teammodel.ImportedWorkspace{{UserID: alice, FileWorkspaceID: 10, WorkspaceID: 100}}) {
+		t.Errorf("imported %+v, %v, kept %v", r, err, s.kept)
 	}
-	r, err := controller(s, 0).Check(t.Context(), s, in)
-	if want := `Workspaces everybody in the team "Everybody" will see ("fork 102", a fork of "site", with its tasks): 1`; err != nil || counts(r) != want {
-		t.Errorf("the check says %s, %v", counts(r), err)
+	s.fails = "keep"
+	if _, err := c.ImportAccount(t.Context(), s, in); !errors.Is(err, errDown) {
+		t.Errorf("with no database: %v", err)
+	}
+	s.fails = "teams"
+	if _, err := c.ExportAccount(t.Context(), alice); !errors.Is(err, errDown) {
+		t.Errorf("an export with no database: %v", err)
 	}
 }
