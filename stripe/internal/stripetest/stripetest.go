@@ -516,6 +516,16 @@ func (s *Stripe) answer(r *http.Request) (int, []byte) {
 		body, _ := json.Marshal(map[string]any{"object": "list", "data": paid, "has_more": false})
 		return http.StatusOK, body
 	}
+	if r.URL.Path == "/v1/invoices" && r.URL.Query().Get("status") == "open" {
+		open := []map[string]any{}
+		for _, sub := range s.held[r.URL.Query().Get("customer")] {
+			if sub.OnItsWay || slices.ContainsFunc(sub.Paid, func(one Invoice) bool { return one.PaidAt == 0 && !one.Void }) {
+				open = append(open, map[string]any{"object": "invoice", "id": "in_of_" + sub.ID, "status": "open"})
+			}
+		}
+		body, _ := json.Marshal(map[string]any{"object": "list", "data": open, "has_more": false})
+		return http.StatusOK, body
+	}
 	if r.URL.Path != "/v1/subscriptions" || r.URL.Query().Get("status") != "all" {
 		return wrong(http.StatusBadRequest, "not_pretended")
 	}

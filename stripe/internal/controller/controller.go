@@ -158,10 +158,10 @@ type (
 		FindFree(ctx context.Context, email string) ([]entity.FreeOrganization, error)
 		EndFree(ctx context.Context, e entity.EndFree) (int64, error)
 		// FreeOrganizations are those that have the Free plan or had it, those
-		// whose data is deleted first, from offset on. DeleteFree sets the date for
+		// whose data is deleted first, up to most, 0 for a hundred. DeleteFree sets the date for
 		// the data of those whose plan has ended, or takes it back, and is for how
 		// many. KeepFree exempts one from it all, and is whether that is new.
-		FreeOrganizations(ctx context.Context, offset int) (entity.FreeOrganizations, error)
+		FreeOrganizations(ctx context.Context, most int) (entity.FreeOrganizations, error)
 		DeleteFree(ctx context.Context, d entity.DeleteFree) (int64, error)
 		KeepFree(ctx context.Context, k entity.KeepFree) (bool, error)
 		// Canceled is whose subscription ended, and when their data is deleted.
@@ -423,7 +423,7 @@ func (c *controller) saveReading(ctx context.Context, s entity.Subscription, use
 	row := mapper.ReadingToModel(s, nextReading(s, now))
 	// They go on with a subscription that was made in Stripe by hand. Once that
 	// is over the end before it counts again, and nothing told of it may.
-	goesOn := s.Status == entity.StatusEnded && s.UnknownPrice && !s.Canceled.EndedAt.IsZero()
+	goesOn := (s.Status == entity.StatusEnded || s.Status == entity.StatusFreeEnded) && s.UnknownPrice && !s.Canceled.EndedAt.IsZero()
 	if userID == 0 && claim == 0 && !resumed && !goesOn && ordered == 0 {
 		return c.Repository.SaveReading(ctx, row)
 	}

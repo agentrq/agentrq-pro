@@ -369,7 +369,12 @@ func (c *controller) deleteData(ctx context.Context, s entity.Subscription, clai
 		r.waiting++
 		is.Canceled.DueAt = s.Canceled.DueAt
 		return c.keepCanceled(ctx, is, now.Add(later), claim)
-	case !c.settled(is, b):
+	}
+	settled, err := c.settled(ctx, is, b)
+	switch {
+	case err != nil:
+		return errors.Join(noAnswer(err), c.keepCanceled(ctx, is, now.Add(later), claim))
+	case !settled:
 		zlog.Warn().Int64("organization_id", s.OrganizationID).Msg("[stripe] Stripe does not say clearly that the subscription of this organization is over and nothing of it can be paid, so its data is not deleted; it is asked again in an hour")
 		return c.keepCanceled(ctx, is, now.Add(later), claim)
 	case !is.PayableUntil.Add(clocks).Before(now):
@@ -424,12 +429,20 @@ func (c *controller) deleteData(ctx context.Context, s entity.Subscription, clai
 // settled is whether Stripe says with b that nothing of s runs or can be paid.
 // Of a subscription that ended it names this very end: not when it knows of none
 // any more, or of another one that may yet be paid, such as one made there by
-// hand. After Free there may never have been one, nor a customer to ask about.
-func (c *controller) settled(s entity.Subscription, b entity.Bought) bool {
+// hand. After Free there may never have been one, nor a customer to ask about,
+// and Stripe is asked whether any invoice is left to pay.
+func (c *controller) settled(ctx context.Context, s entity.Subscription, b entity.Bought) (bool, error) {
 	if s.IsCanceled() {
-		return b.Status == entity.StatusEnded && b.ID == s.SubscriptionID && b.EndedAt.Equal(s.EndedAt) && !b.OthersOpen
+		return b.Status == entity.StatusEnded && b.ID == s.SubscriptionID && b.EndedAt.Equal(s.EndedAt) && !b.OthersOpen, nil
 	}
-	return s.CustomerID == "" || c.readable(s) && (b.ID == "" || b.Over) && !b.OthersOpen && !b.Owes
+	if s.CustomerID == "" {
+		return true, nil
+	}
+	if !c.readable(s) || b.ID != "" && !b.Over || b.OthersOpen {
+		return false, nil
+	}
+	owes, err := c.Service.Owes(ctx, s.CustomerID)
+	return err == nil && !owes, err
 }
 
 // itsTurn is beginDeletion, for one after the end of Free with some patience:

@@ -51,6 +51,9 @@ type (
 		// ended. ErrNoAnswer when Stripe did not say, and ErrAway when it
 		// could not be asked at all.
 		Subscriptions(ctx context.Context, customerID string) ([]Subscription, error)
+		// Owes is whether any invoice of the customer is still open, also one
+		// of a subscription that is over. Its errors are Subscriptions'.
+		Owes(ctx context.Context, customerID string) (bool, error)
 		// Customer is whose event a webhook tells of, once its signature is
 		// checked; "" for one that is about no customer. ErrForged for one
 		// that Stripe did not sign, or that is not of this key's mode.
@@ -238,6 +241,18 @@ func (s *service) Subscriptions(ctx context.Context, customerID string) ([]Subsc
 	return out, nil
 }
 
+func (s *service) Owes(ctx context.Context, customerID string) (bool, error) {
+	params := &stripe.InvoiceListParams{Customer: stripe.String(customerID), Status: stripe.String(string(stripe.InvoiceStatusOpen))}
+	params.Limit = stripe.Int64(1)
+	for _, err := range s.client.V1Invoices.List(ctx, params).All(ctx) {
+		if err != nil {
+			return false, noAnswer(err)
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
 // statuses are Stripe's that this release knows.
 var statuses = map[stripe.SubscriptionStatus]Status{
 	stripe.SubscriptionStatusIncomplete:        StatusNotBegun,
@@ -280,7 +295,6 @@ func subscription(sub *stripe.Subscription) Subscription {
 	// While a change waits for its payment, that is told of it. An invoice that
 	// Stripe emails is open until somebody pays it.
 	out.OnItsWay = sub.Status == stripe.SubscriptionStatusActive && sub.CollectionMethod == stripe.SubscriptionCollectionMethodChargeAutomatically && sub.PendingUpdate == nil && sub.LatestInvoice != nil && sub.LatestInvoice.Status == stripe.InvoiceStatusOpen
-	out.Owes = sub.LatestInvoice != nil && sub.LatestInvoice.Status == stripe.InvoiceStatusOpen
 	if sub.PendingUpdate != nil && sub.LatestInvoice != nil {
 		out.PendingUntil, out.InvoiceID = unix(sub.PendingUpdate.ExpiresAt), sub.LatestInvoice.ID
 	}

@@ -161,7 +161,7 @@ func BoughtToEntity(subs []service.Subscription) []entity.Bought {
 	for i, s := range subs {
 		out[i] = entity.Bought{
 			ID: s.ID, Status: bought[s.Status], Items: paidToEntity(s.Items), Trial: s.Trial,
-			BeganAt: s.BeganAt, EndedAt: s.EndedAt, PaidFrom: s.PaidFrom, PaidUntil: s.PaidUntil, EndsAt: s.EndsAt, TrialEnded: s.TrialEnded, Managed: s.Managed, Discounted: s.Discounted, Currency: s.Currency, OnItsWay: s.OnItsWay, Over: s.Over, Owes: s.Owes,
+			BeganAt: s.BeganAt, EndedAt: s.EndedAt, PaidFrom: s.PaidFrom, PaidUntil: s.PaidUntil, EndsAt: s.EndsAt, TrialEnded: s.TrialEnded, Managed: s.Managed, Discounted: s.Discounted, Currency: s.Currency, OnItsWay: s.OnItsWay, Over: s.Over,
 			ScheduleID: s.ScheduleID, ScheduleMade: s.ScheduleMade, Ours: s.Ours, Next: paidToEntity(s.Next), NextFrom: s.NextFrom,
 			PendingUntil: s.PendingUntil, InvoiceID: s.InvoiceID,
 		}

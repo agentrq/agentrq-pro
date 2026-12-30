@@ -49,11 +49,11 @@ func (b *broken) ListFreeDeletions(ctx context.Context) ([]model.FreeDeletion, e
 	return b.Repository.ListFreeDeletions(ctx)
 }
 
-func (b *broken) ListFree(ctx context.Context, offset, most int) ([]model.FreeOrganization, int64, error) {
+func (b *broken) ListFree(ctx context.Context, most int) ([]model.FreeOrganization, int64, error) {
 	if err := b.fail("ListFree"); err != nil {
 		return nil, 0, err
 	}
-	return b.Repository.ListFree(ctx, offset, most)
+	return b.Repository.ListFree(ctx, most)
 }
 
 func (b *broken) SaveFreeDeletion(ctx context.Context, was, deletesAt *time.Time, now time.Time) (int64, error) {

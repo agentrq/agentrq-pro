@@ -35,8 +35,6 @@ type Subscription struct {
 	BeganAt, EndedAt time.Time
 	// Over is whether it can never run again.
 	Over bool
-	// Owes is whether its newest invoice is still open, also once it is over.
-	Owes bool
 	// Refused is one that was cancelled here as never to have been.
 	Refused bool
 	// PaidUntil is when the next payment is due, or the trial ends, PaidFrom

@@ -19,7 +19,7 @@
       </li>
     </ul>
     <p v-if="error" role="alert" data-test="free-list-error" class="mt-3" :class="ERROR">{{ error }}</p>
-    <div v-if="busy || error || rows.length < count" class="mt-3 flex items-center gap-4">
+    <div v-if="busy || error || !all && rows.length < count" class="mt-3 flex items-center gap-4">
       <button type="button" data-test="free-list-more" :disabled="busy" :class="SECONDARY_BUTTON" @click="more">{{ busy ? 'Loading…' : error ? 'Try again' : 'Show more' }}</button>
       <span v-if="count" class="text-xs/5 text-quiet tabular-nums">{{ rows.length.toLocaleString('en-US') }} of {{ plural(count, 'organization') }}</span>
     </div>
@@ -36,20 +36,25 @@ import { freeSays } from '../plans'
 const emit = defineEmits(['signed-out'])
 const organizations = ref([])
 const count = ref(0)
+// Whether asking for more brought none, however many the server counts.
+const all = ref(false)
 const busy = ref(false)
 const error = ref('')
 const rows = computed(() => organizations.value.map((o) => ({ ...o, ...freeSays(o) })))
 
+const PAGE = 100
+
+// Reads the list anew, with more of it.
 async function more() {
+  const had = organizations.value.length
   busy.value = true
   error.value = ''
   try {
-    const page = await fetchFreeOrganizations(organizations.value.length)
+    const page = await fetchFreeOrganizations(had + PAGE)
     if (!page) return emit('signed-out')
-    // One that moved since the last page is not shown twice.
-    const has = new Set(organizations.value.map((o) => o.id))
-    organizations.value.push(...page.organizations.filter((o) => !has.has(o.id)))
-    count.value = page.organizations.length ? page.count : organizations.value.length
+    organizations.value = page.organizations
+    count.value = page.count
+    all.value = page.organizations.length <= had
   } catch (e) {
     error.value = e.message
   } finally {

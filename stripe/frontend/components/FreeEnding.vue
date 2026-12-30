@@ -166,7 +166,8 @@ const deletable = computed(() => free.value.mail && free.value.selling)
 const cannot = computed(() => (free.value.mail ? 'It stays: no plan is on sale, so nobody could keep it by choosing one.' : 'It stays: this server sends no email, and nothing is deleted that nobody was told of.'))
 // One that is near may stay where only the other date changes.
 const soonest = computed(() => local(Math.min(Date.now() + WEEK, who.value === 'date' ? new Date(moved.value.endsAt) : Infinity)))
-const earliest = computed(() => [local(Date.now() + 2 * WEEK), over.value ? '' : at.value].sort().at(-1))
+const least = computed(() => Math.min(Date.now() + 2 * WEEK, who.value === 'date' && moved.value.deletesAt ? new Date(moved.value.deletesAt) : Infinity))
+const earliest = computed(() => [local(least.value), over.value ? '' : at.value].sort().at(-1))
 const ready = computed(() => (over.value || at.value) && (data.value === 'stays' || goneAt.value))
 // How many lose their data as it is set now.
 const going = computed(() => [...free.value.endings, ...free.value.ended].reduce((n, e) => n + (e.deletesAt ? e.organizations : 0), 0))

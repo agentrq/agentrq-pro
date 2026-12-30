@@ -96,8 +96,8 @@ func TestFreeRequests(t *testing.T) {
 		}
 	}
 	for v, want := range map[string]int{"": 0, "100": 100, "-1": -1, "x": -1} {
-		if got, ok := OffsetToEntity(v); ok != (want >= 0) || ok && got != want {
-			t.Errorf("%q leaves out %d, %v", v, got, ok)
+		if got, ok := MostToEntity(v); ok != (want >= 0) || ok && got != want {
+			t.Errorf("%q asks for %d, %v", v, got, ok)
 		}
 	}
 }

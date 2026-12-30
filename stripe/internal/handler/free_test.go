@@ -48,8 +48,8 @@ func (f *fake) KeepFree(_ context.Context, k entity.KeepFree) (bool, error) {
 	return k.Keep, f.err
 }
 
-func (f *fake) FreeOrganizations(_ context.Context, offset int) (entity.FreeOrganizations, error) {
-	f.body = fmt.Sprintf("list from %d", offset)
+func (f *fake) FreeOrganizations(_ context.Context, most int) (entity.FreeOrganizations, error) {
+	f.body = fmt.Sprintf("list %d", most)
 	return entity.FreeOrganizations{Organizations: []entity.FreeOrganization{{ID: 1, Name: "Acme", Status: entity.StatusFree, EndsAt: ends}}, Count: 101}, f.err
 }
 
@@ -90,10 +90,10 @@ func TestFree(t *testing.T) {
 		{"PUT", "/free", `{`, "", nil, 400, "", `not valid JSON`},
 		{"PUT", "/free", `{}`, "", entity.WrongError{Field: "endsAt", Text: "Later."}, 400, "end 0 at 0 was 0", `"field":"endsAt"`},
 		{"POST", "/free/find", `{"email":"ada@example.com"}`, "", nil, 200, "find ada@example.com", found + "}"},
-		{"GET", "/free/organizations", "", "", nil, 200, "list from 0", found + `,"count":101}`},
-		{"GET", "/free/organizations?offset=100", "", "", nil, 200, "list from 100", found},
-		{"GET", "/free/organizations?offset=-1", "", "", nil, 400, "", `"field":"offset"`},
-		{"GET", "/free/organizations", "", "", errors.New("down"), 500, "list from 0", `"code":500`},
+		{"GET", "/free/organizations", "", "", nil, 200, "list 0", found + `,"count":101}`},
+		{"GET", "/free/organizations?most=200", "", "", nil, 200, "list 200", found},
+		{"GET", "/free/organizations?most=-1", "", "", nil, 400, "", `"field":"most"`},
+		{"GET", "/free/organizations", "", "", errors.New("down"), 500, "list 0", `"code":500`},
 		{"PUT", "/free/deletion", `{"deletesAt":"2023-11-14T22:13:20Z"}`, "", nil, 200, "delete at 1700000000 was 0", plan + `,"changed":2}`},
 		{"PUT", "/free/deletion", `{"was":"2023-11-14T22:13:20Z"}`, "", entity.WrongError{Field: "deletesAt", Text: "Later."}, 400, "delete at 0 was 1700000000", `"field":"deletesAt"`},
 		{"PUT", "/free/deletion", `{`, "", nil, 400, "", `not valid JSON`},

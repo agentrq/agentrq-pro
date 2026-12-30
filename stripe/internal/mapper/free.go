@@ -174,8 +174,9 @@ func KeepFreeRequestToEntity(body []byte) (entity.KeepFree, bool) {
 	return entity.KeepFree{OrganizationID: id, Keep: *v.Keep}, ok
 }
 
-// OffsetToEntity is how many a request leaves out, and false for no number.
-func OffsetToEntity(v string) (int, bool) {
+// MostToEntity is how many a request asks for, 0 for as many as there are at
+// first, and false for no number.
+func MostToEntity(v string) (int, bool) {
 	if v == "" {
 		return 0, true
 	}

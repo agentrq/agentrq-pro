@@ -227,6 +227,28 @@ func TestFreeDeletionIsRefused(t *testing.T) {
 	}
 }
 
+// The end moves by itself while the date for the data is near, which stays. Only
+// of those that have it: nobody else gets one so near.
+func TestFreeEndMovesWithTheDeletionNear(t *testing.T) {
+	w := sold(t, 1, 2)
+	ends, gone := now.Add(20*day), now.Add(27*day)
+	w.end(t, entity.EndFree{EndsAt: ends, DeletesAt: gone, OrganizationID: 1})
+	w.after(t, 0)
+	w.at = now.Add(15 * day)
+	moved := now.Add(23 * day)
+	var wrong entity.WrongError
+	if _, err := w.EndFree(ctx, entity.EndFree{EndsAt: moved, DeletesAt: gone, WasDeletes: gone}); !errors.As(err, &wrong) || wrong.Field != "deletesAt" {
+		t.Errorf("for all: %v", err)
+	}
+	if n := w.end(t, entity.EndFree{EndsAt: moved, DeletesAt: gone, Was: ends, WasDeletes: gone}); n != 1 {
+		t.Errorf("moved for %d", n)
+	}
+	w.after(t, 15*day)
+	if got := w.row(t, 1); !got.FreeEndsAt.Equal(moved) || !got.FreeDeletesAt.Equal(gone) || !got.FreeDeletesTold.Equal(gone) {
+		t.Errorf("it ends at %v, and the data goes at %v, told %v", got.FreeEndsAt, got.FreeDeletesAt, got.FreeDeletesTold)
+	}
+}
+
 // The date for the data can be set, moved and taken back by itself, also when the
 // end is near: each is told, and the end stands.
 func TestFreeDeletionMoves(t *testing.T) {
@@ -355,6 +377,51 @@ func TestFreeDeletionWithoutAnAnswer(t *testing.T) {
 	}
 }
 
+// Without email nobody hears of a date, whatever falls due: they are told of it
+// once there is email again, and have the full time from then on.
+func TestFreeDeletionIsUntoldWithoutEmail(t *testing.T) {
+	w := sold(t, 1)
+	w.end(t, entity.EndFree{EndsAt: theEnd})
+	w.after(t, 0)
+	soon := theEnd.Add(day)
+	w.end(t, entity.EndFree{EndsAt: theEnd, DeletesAt: soon, Was: theEnd})
+	w.noMail = true
+	for _, d := range []time.Duration{26 * day, 32 * day, 33 * day} {
+		if got := w.after(t, d); len(got) != 0 {
+			t.Errorf("after %v: %q", d, got)
+		}
+		if got := w.row(t, 1); got.FreeDeletesTold != nil || got.CanceledDeletesAt != nil {
+			t.Errorf("after %v it counts as told: %v, %v", d, got.FreeDeletesTold, got.CanceledDeletesAt)
+		}
+	}
+	w.noMail = false
+	w.tells(t, 60*day, freeOver)
+	w.deletes(t, fullHour(now.Add(60*day+keeps)))
+}
+
+// They went on with a subscription that was made in Stripe by hand after Free.
+// Once that is over they are told anew, with the full time.
+func TestFreeDeletionAfterAHandMadeSubscription(t *testing.T) {
+	w := leaving(t, 1)
+	must(t, w.db.Model(&model.Subscription{}).Where("organization_id = 1").UpdateColumns(map[string]any{"customer_id": "cus_1", "stripe_account": stripetest.Account + " sandbox"}).Error)
+	theirs := sub("active")
+	theirs.ID, theirs.Price = "sub_hand", "price_hand"
+	w.stripe.Hold("cus_1", theirs)
+	w.at = now.Add(35 * day)
+	if s, err := w.Refresh(ctx, 1); err != nil || !s.UnknownPrice {
+		t.Fatalf("read as %+v, %v", s, err)
+	}
+	w.stripe.Hold("cus_1")
+	at := thenGone.Add(-day).Sub(now)
+	w.at = now.Add(at)
+	if s, err := w.Refresh(ctx, 1); err != nil || !s.IsFreeOver() {
+		t.Fatalf("then as %+v, %v", s, err)
+	}
+	w.tells(t, at, freeOver)
+	w.spared(t, "on the old day", thenGone.Sub(now))
+	w.deletes(t, fullHour(now.Add(at+keeps)))
+}
+
 // After the end the date is set, moved and taken back for all that have the same
 // one, and each time they have two weeks.
 func TestDeleteFree(t *testing.T) {
@@ -427,20 +494,22 @@ func TestFreeDeletionSpares(t *testing.T) {
 		w.stripe.Hold("cus_1", subs...)
 	}
 	owes := over
-	owes.OnItsWay = true
+	// Behind the newest one, which nobody has to pay.
+	owes.Paid = []stripetest.Invoice{{At: 9, Void: true}, {At: 8}, {At: 7, PaidAt: 7}}
 	for why, tc := range map[string]struct {
 		change func(w *world)
 		// clear has it go an hour later; nil where it never does.
 		clear func(w *world)
 	}{
-		"they have a plan":       {func(w *world) { bought(w, sub("active")) }, nil},
-		"they are on a trial":    {func(w *world) { bought(w, sub("trialing")) }, nil},
-		"a payment is late":      {func(w *world) { bought(w, sub("past_due")) }, nil},
-		"it is unpaid":           {func(w *world) { bought(w, sub("unpaid")) }, nil},
-		"another product's runs": {func(w *world) { s := sub("active"); s.Foreign = true; bought(w, s) }, nil},
-		"one is unfinished":      {func(w *world) { bought(w, sub("incomplete")) }, func(w *world) { w.stripe.Hold("cus_1") }},
-		"an invoice is open":     {func(w *world) { bought(w, owes) }, nil},
-		"Stripe is away":         {func(w *world) { bought(w); w.stripe.Fail(500) }, func(w *world) { w.stripe.Fail(0) }},
+		"they have a plan":          {func(w *world) { bought(w, sub("active")) }, nil},
+		"they are on a trial":       {func(w *world) { bought(w, sub("trialing")) }, nil},
+		"a payment is late":         {func(w *world) { bought(w, sub("past_due")) }, nil},
+		"it is unpaid":              {func(w *world) { bought(w, sub("unpaid")) }, nil},
+		"another product's runs":    {func(w *world) { s := sub("active"); s.Foreign = true; bought(w, s) }, nil},
+		"one is unfinished":         {func(w *world) { bought(w, sub("incomplete")) }, func(w *world) { w.stripe.Hold("cus_1") }},
+		"an invoice is open":        {func(w *world) { bought(w, owes) }, nil},
+		"the invoices are not read": {func(w *world) { bought(w, over); w.stripe.BreakRead("/v1/invoices", 503) }, func(*world) {}},
+		"Stripe is away":            {func(w *world) { bought(w); w.stripe.Fail(500) }, func(w *world) { w.stripe.Fail(0) }},
 		"another account's": {func(w *world) {
 			bought(w)
 			must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET stripe_account = 'acct_other'").Error)
@@ -682,8 +751,8 @@ func TestFreeOrganizations(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("%+v, %v", got, err)
 	}
-	if got, err := w.FreeOrganizations(ctx, 2); err != nil || got.Count != 3 || len(got.Organizations) != 1 || got.Organizations[0].ID != 3 {
-		t.Errorf("the rest: %+v, %v", got, err)
+	if got, err := w.FreeOrganizations(ctx, 2); err != nil || got.Count != 3 || len(got.Organizations) != 2 || got.Organizations[1].ID != 1 {
+		t.Errorf("the first two: %+v, %v", got, err)
 	}
 	for _, fails := range []string{"ListFree", "ListAdminsOf"} {
 		w.repo.fails = fails

@@ -84,13 +84,13 @@ func (p Params) keepFree(c fiber.Ctx) error {
 
 // freeOrganizations answers who has the Free plan or had it.
 func (p Params) freeOrganizations(c fiber.Ctx) error {
-	offset, ok := mapper.OffsetToEntity(c.Query("offset"))
+	most, ok := mapper.MostToEntity(c.Query("most"))
 	if !ok {
-		return refused(c, http.StatusBadRequest, "Say how many to leave out as a whole number.", "offset")
+		return refused(c, http.StatusBadRequest, "Say how many as a whole number.", "most")
 	}
 	ctx, cancel := p.Request(c)
 	defer cancel()
-	list, err := p.Controller.FreeOrganizations(ctx, offset)
+	list, err := p.Controller.FreeOrganizations(ctx, most)
 	if err != nil {
 		return failed(c, err)
 	}

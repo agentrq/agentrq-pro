@@ -171,8 +171,6 @@ type Bought struct {
 	// Over is whether it can never run again, and OthersOpen whether another
 	// one of the same customer still can, at whatever price.
 	Over, OthersOpen bool
-	// Owes is whether an invoice of any of them is still open.
-	Owes bool
 	// ScheduleID is Stripe's of its changes to come, made at ScheduleMade, and
 	// Next what is paid from NextFrom on; NextFrom is zero for no change. Ours
 	// is whether nothing that was set up in Stripe by hand is lost with the

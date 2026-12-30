@@ -201,10 +201,10 @@ type (
 		ListFreeDeletions(ctx context.Context) ([]model.FreeDeletion, error)
 		// ListFreeOf are the organizations on the Free plan, and those that could
 		// get it, that a person is an admin of. ListFree are those that have it or
-		// had it, those whose data is deleted first, from offset on and up to most,
-		// and how many there are in all.
+		// had it, those whose data is deleted first, up to most, and how
+		// many there are in all.
 		ListFreeOf(ctx context.Context, userID int64) ([]model.FreeOrganization, error)
-		ListFree(ctx context.Context, offset, most int) ([]model.FreeOrganization, int64, error)
+		ListFree(ctx context.Context, most int) ([]model.FreeOrganization, int64, error)
 		// SaveFreeEnd has the Free plan of those that which names, without those
 		// that are exempt, get dates, and is for how many that is new. It is seen
 		// to at now.

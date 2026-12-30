@@ -5,6 +5,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -40,9 +41,9 @@ const (
 	day, week = 24 * time.Hour, 7 * 24 * time.Hour
 	// saveTime is how long a server that stops takes to keep what it told.
 	saveTime = 2 * time.Second
-	// mostFree is how many of those that have or had the Free plan an admin sees
-	// at once.
-	mostFree = 100
+	// leastFree is how many of those that have or had the Free plan an admin sees
+	// at first, and mostFree at most.
+	leastFree, mostFree = 100, 10_000
 )
 
 var (
@@ -83,8 +84,8 @@ func (c *controller) FreePlan(ctx context.Context) (entity.FreePlan, error) {
 	return out, nil
 }
 
-func (c *controller) FreeOrganizations(ctx context.Context, offset int) (entity.FreeOrganizations, error) {
-	rows, n, err := c.Repository.ListFree(ctx, offset, mostFree)
+func (c *controller) FreeOrganizations(ctx context.Context, most int) (entity.FreeOrganizations, error) {
+	rows, n, err := c.Repository.ListFree(ctx, min(cmp.Or(most, leastFree), mostFree))
 	if err != nil {
 		return entity.FreeOrganizations{}, err
 	}
@@ -146,8 +147,12 @@ func (c *controller) EndFree(ctx context.Context, e entity.EndFree) (int64, erro
 	if !e.EndsAt.IsZero() && !e.EndsAt.Equal(e.Was) && e.EndsAt.Before(now.Add(week)) {
 		return 0, entity.WrongError{Field: "endsAt", Text: "Pick a time at least 7 days from now, so that everybody hears of it before."}
 	}
-	if err := c.checkDeletion(ctx, e.DeletesAt, now); err != nil {
-		return 0, err
+	// So may a date for the data that stays where only the end changes: it is of
+	// those alone that have it.
+	if e.Was.IsZero() || !e.DeletesAt.Equal(e.WasDeletes) {
+		if err := c.checkDeletion(ctx, e.DeletesAt, now); err != nil {
+			return 0, err
+		}
 	}
 	if !e.DeletesAt.IsZero() && e.DeletesAt.Before(e.EndsAt) {
 		return 0, entity.WrongError{Field: "deletesAt", Text: "Pick a time that is not before the end of the plan."}
@@ -197,11 +202,11 @@ func (c *controller) checkDeletion(ctx context.Context, at, now time.Time) error
 func (c *controller) DeleteFree(ctx context.Context, d entity.DeleteFree) (int64, error) {
 	now := c.Now()
 	d.DeletesAt, d.Was = d.DeletesAt.UTC().Truncate(time.Second), d.Was.UTC()
-	if err := c.checkDeletion(ctx, d.DeletesAt, now); err != nil {
-		return 0, err
-	}
 	if d.DeletesAt.Equal(d.Was) {
 		return 0, nil
+	}
+	if err := c.checkDeletion(ctx, d.DeletesAt, now); err != nil {
+		return 0, err
 	}
 	n, err := c.Repository.SaveFreeDeletion(ctx, mapper.TimeToModel(d.Was), mapper.TimeToModel(d.DeletesAt), now)
 	if err != nil || n == 0 {
@@ -583,7 +588,8 @@ func stepFree(s entity.Subscription, now time.Time, mail bool) (_ entity.Subscri
 	if says == nil && mail && undated(s) {
 		says = endsFirst // It names both dates.
 	}
-	if says != nil {
+	if says != nil && mail {
+		// Without email nobody hears of the date, and it stays untold.
 		s = dateData(s, now)
 	}
 	switch s.FreeTold {

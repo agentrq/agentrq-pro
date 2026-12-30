@@ -65,6 +65,13 @@
 - **Those of Free do not wait for the 10 a day** (`itsTurn`): 840 with one date
   would take three months. At most `mostAfterFree` go in each `soon`, on all
   servers, and who waits is not asked about at Stripe until it is their turn.
+- **Whether an invoice is open is asked of the customer, not of the newest
+  one** (`Service.Owes`): an unpaid one can stand behind a later draft. It is
+  asked after Free alone: Stripe leaves the last one of a subscription open that
+  it gave up on, and those would never be deleted.
+- **The list of who loses their data is read whole, never by an offset**
+  (`ListFree`): whoever was deleted goes to its end, and a page would skip those
+  that moved up.
 - **`free_kept` stands above every date**: no date for all reaches such an
   organization, and what they bought later and cancelled deletes nothing of
   theirs either. An admin gives them Free again then: it does not come back by

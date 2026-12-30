@@ -319,6 +319,19 @@ describe('the end of Free', () => {
     expect(document.querySelector('[aria-label="Their data"] input:disabled, [aria-label="Their data"] button:disabled')).toBeTruthy()
   })
 
+  it('lets a date for the data stay that is near, as the end moves', async () => {
+    const ends = midnight(ahead(5)), gone = midnight(ahead(9))
+    free.endings = [{ endsAt: ends, deletesAt: gone, organizations: 3, untold: 0 }]
+    await open()
+    await click('free-move')
+    const field = document.querySelector('#free-gone input[type="date"]')
+    expect([field.min <= shown(ahead(9)), field.min > shown(ahead(7))]).toEqual([true, true])
+    await setDate(ahead(8))
+    await submit()
+    await click('free-confirm')
+    expect(sent('PUT /free')).toEqual([{ endsAt: midnight(ahead(8)), deletesAt: gone, was: ends, wasDeletes: gone }])
+  })
+
   it('says what is wrong with the date for the data at its field', async () => {
     await open()
     await setDate(ahead(8))
@@ -417,35 +430,36 @@ describe('the end of Free', () => {
     const o = (id, more) => ({ id, name: `Name ${id}`, admins: [`${id}@example.com`], status: 'free', kept: false, ...more })
     list = { count: 5, organizations: [o('a', { endsAt: '2027-02-01T12:00:00Z', deletesAt: '2027-02-15T12:00:00Z' }), o('b', { status: 'freeEnded', admins: ['b@example.com', 'c@example.com'] }), o('c', { kept: true })] }
     await open()
-    expect(sent('GET /free/organizations?offset=0')).toEqual([])
+    expect(sent('GET /free/organizations?most=100')).toEqual([])
     await click('free-show')
     const rows = () => all('free-row').map((_, i) => text('free-row', i))
     expect(rows()).toEqual([
       'Name aa@example.comFree until Feb 1, 2027Deleted from Feb 15, 2027 on', 'Name bb@example.com and 1 moreFree has endedIts data stays', 'Name cc@example.comKeeps Free for goodIts data stays',
     ])
     expect(text('free-list')).toContain('3 of 5 organizations')
-    // One that is on both pages is there once.
-    over['GET /free/organizations?offset=3'] = () => json({ count: 5, organizations: [o('c', { kept: true }), o('d'), o('e', { status: 'freeEnded', deletedAt: '2027-02-15T12:00:00Z' })] })
+    // It is read anew, with more: the first one's data was deleted meanwhile.
+    over['GET /free/organizations?most=103'] = () => json({ count: 5, organizations: [o('b', { status: 'freeEnded' }), o('c', { kept: true }), o('f'), o('d'), o('e', { status: 'freeEnded', deletedAt: '2027-02-15T12:00:00Z' })] })
     await click('free-list-more')
+    expect(rows().map((r) => r.slice(0, 6))).toEqual(['Name b', 'Name c', 'Name f', 'Name d', 'Name e'])
     expect(rows().slice(3)).toEqual(['Name dd@example.comFree, no endIts data stays', 'Name ee@example.comFree has endedDeleted on Feb 15, 2027'])
     expect(all('free-list-more')).toEqual([])
-    // It is read anew after a change.
+    // So it is after a change, from the first on.
     await setDate(ahead(30))
     await submit()
     await click('free-confirm')
     expect(rows()).toHaveLength(3)
     // Fewer than were counted: there is no more to ask for.
-    over['GET /free/organizations?offset=3'] = () => json({ count: 5, organizations: [] })
+    over['GET /free/organizations?most=103'] = () => json({ count: 5, organizations: list.organizations })
     await click('free-list-more')
     expect(all('free-list-more')).toEqual([])
   })
 
   it('can ask for the list again', async () => {
-    over['GET /free/organizations?offset=0'] = refusal(500, 'down')
+    over['GET /free/organizations?most=100'] = refusal(500, 'down')
     await open()
     await click('free-show')
     expect(text('free-list-error')).toBe('Failed to load the organizations')
-    delete over['GET /free/organizations?offset=0']
+    delete over['GET /free/organizations?most=100']
     await click('free-list-more')
     expect(all('free-list-error')).toEqual([])
   })
@@ -468,7 +482,7 @@ describe('the end of Free', () => {
   it.each([
     ['GET /free', async () => {}],
     ['POST /free/find', async () => { await whom('One'); await find('ada@example.com') }],
-    ['GET /free/organizations?offset=0', async () => { await click('free-show') }],
+    ['GET /free/organizations?most=100', async () => { await click('free-show') }],
     ['PUT /free', async () => { await setDate(ahead(30)); await submit(); await click('free-confirm') }],
   ])('leaves for the sign-in when %s says that nobody is signed in', async (request, act) => {
     over[request] = () => json({}, 401)

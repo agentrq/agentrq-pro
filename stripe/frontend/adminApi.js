@@ -73,9 +73,11 @@ export const deleteFree = ({ deletesAt, was }) => ask('/free/deletion', 'PUT', {
 // Exempts an organization from both, with Free if it has no plan, or not any
 // more. It answers as endFree does.
 export const keepFree = (organizationId, keep) => ask('/free/keep', 'PUT', { organizationId, keep }, UNSURE)
-// 100 of those that have Free or had it, those first whose data is deleted first:
+// Up to `most` of those that have Free or had it, those first whose data is deleted
+// first. It is the whole list each time, not a page of it: whose data was deleted
+// goes to its end, and a page would miss those that moved up. It has
 // { organizations: [{ id, name, admins, status, kept, endsAt, deletesAt, deletedAt }], count }.
-export const fetchFreeOrganizations = (offset) => ask(`/free/organizations?offset=${offset}`, 'GET', null, 'Failed to load the organizations')
+export const fetchFreeOrganizations = (most) => ask(`/free/organizations?most=${most}`, 'GET', null, 'Failed to load the organizations')
 // The organizations on Free, and those that could get it, that whoever has the
 // address is an admin of, as fetchFreeOrganizations has them.
 export const findFree = (email) => ask('/free/find', 'POST', { email }, 'The server could not look for it. Try again.')

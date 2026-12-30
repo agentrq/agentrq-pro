@@ -40,9 +40,21 @@ describe('the exports of teams without a plan', () => {
     expect(asked.filter((url) => url.includes('export'))).toEqual(['/api/v1/data/team/export?of=t2'])
   })
 
+  // Nobody is to believe that there is nothing to export.
+  it.each([500, undefined])('says that they could not be loaded, with a way to try again (%s)', async (status) => {
+    listTeams.mockRejectedValue(Object.assign(new Error('away'), { status }))
+    await open()
+    expect(page.querySelector('[data-test="team-exports-error"]').textContent).toContain('Your teams could not be loaded')
+    listTeams.mockResolvedValue({ teams: [{ id: 't1', name: 'Engines' }] })
+    page.querySelector('[data-test="team-exports-retry"]').click()
+    await settled()
+    expect([page.querySelector('[data-test="team-exports-error"]'), page.querySelectorAll('[data-test="team-export"]').length]).toEqual([null, 1])
+  })
+
   it.each([
     ['is in none', () => listTeams.mockResolvedValue({ teams: [] })],
     ['has no Teams on this server', () => listTeams.mockRejectedValue(Object.assign(new Error('not found'), { status: 404 }))],
+    ['is refused it, as the server does not know it', () => listTeams.mockRejectedValue(Object.assign(new Error('closed'), { status: 403 }))],
   ])('says nothing to whoever %s', async (_, given) => {
     given()
     await open()

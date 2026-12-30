@@ -70,7 +70,7 @@ func holders(db *gorm.DB) *gorm.DB {
 	return db.Model(&model.Subscription{}).Where("status = ? OR status = ? AND unknown_price = ? AND reopened = ?", model.StatusFree, model.StatusFreeEnded, false, false)
 }
 
-func (r *repository) ListFree(ctx context.Context, offset, most int) (out []model.FreeOrganization, n int64, err error) {
+func (r *repository) ListFree(ctx context.Context, most int) (out []model.FreeOrganization, n int64, err error) {
 	db := r.conn(ctx)
 	if err := holders(db).Where("organization_id IN (?)", authn.Organizations(db)).Count(&n).Error; err != nil {
 		return nil, 0, err
@@ -78,7 +78,7 @@ func (r *repository) ListFree(ctx context.Context, offset, most int) (out []mode
 	// The databases do not agree on where a null goes.
 	err = freeOrganizations(db, holders(db)).
 		Order("CASE WHEN status = 8 AND canceled_told = 4 THEN 3 WHEN free_kept THEN 2 WHEN " + freeDeletes + " IS NULL THEN 1 ELSE 0 END, " + freeDeletes + ", o.id").
-		Offset(offset).Limit(most).Scan(&out).Error
+		Limit(most).Scan(&out).Error
 	return out, n, err
 }
 

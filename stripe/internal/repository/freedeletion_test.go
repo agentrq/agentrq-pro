@@ -265,9 +265,9 @@ func TestListFree(t *testing.T) {
 			{OrganizationID: 7, Status: model.StatusActive}, {OrganizationID: 8, Status: model.StatusFreeEnded, Reopened: true},
 		}).Error)
 		must(t, db.Create(&model.Subscription{OrganizationID: 99, Status: model.StatusFree}).Error) // is gone
-		ids := func(offset, most int) (out []int64) {
+		ids := func(most int) (out []int64) {
 			t.Helper()
-			rows, n, err := r.ListFree(ctx, offset, most)
+			rows, n, err := r.ListFree(ctx, most)
 			if err != nil || n != 6 {
 				t.Errorf("%d of them, %v", n, err)
 			}
@@ -276,15 +276,15 @@ func TestListFree(t *testing.T) {
 			}
 			return out
 		}
-		if got := ids(0, 100); !slices.Equal(got, []int64{6, 4, 3, 2, 1, 5}) {
+		if got := ids(100); !slices.Equal(got, []int64{6, 4, 3, 2, 1, 5}) {
 			t.Errorf("in the order %v", got)
 		}
-		if got := ids(2, 2); !slices.Equal(got, []int64{3, 2}) {
-			t.Errorf("the middle: %v", got)
+		if got := ids(2); !slices.Equal(got, []int64{6, 4}) {
+			t.Errorf("the first: %v", got)
 		}
 		stopped, stop := context.WithCancel(ctx)
 		stop()
-		if _, _, err := r.ListFree(stopped, 0, 1); err == nil {
+		if _, _, err := r.ListFree(stopped, 1); err == nil {
 			t.Error("no error without a database")
 		}
 	})
