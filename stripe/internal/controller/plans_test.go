@@ -360,7 +360,7 @@ func TestCreateAndDeletePlan(t *testing.T) {
 	if n := w.get(t, 3).Organizations; n != 1 {
 		t.Errorf("%d are on it, not the one that ended", n)
 	}
-	for id, want := range map[int16]error{3: entity.ErrInUse, entity.PlanFree: entity.ErrFreeStays, 9: entity.ErrNoPlan} {
+	for id, want := range map[int16]error{3: entity.ErrInUse, entity.PlanFree: entity.StaysError{Plan: "Free"}, 9: entity.ErrNoPlan} {
 		if err := w.remove(id); err != want {
 			t.Errorf("deleting %d: %v", id, err)
 		}

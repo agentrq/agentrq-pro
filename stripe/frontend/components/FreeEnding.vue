@@ -80,7 +80,7 @@
       </ul>
     </SettingsCategory>
     <SettingsCategory title="Organizations" :help="goingSays">
-      <FreeList v-if="listed" :key="listed" @signed-out="emit('signedOut')" />
+      <FreeList v-if="listed" :key="listed" :name="plan.name" @signed-out="emit('signedOut')" />
       <button v-else type="button" data-test="free-show" :class="SECONDARY_BUTTON" @click="listed = 1">Show them</button>
     </SettingsCategory>
     <template #actions>

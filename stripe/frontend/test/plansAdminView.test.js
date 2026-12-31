@@ -247,6 +247,34 @@ describe('the list', () => {
     expect([one('plans-undecided'), toasts.value[0].message]).toEqual([undefined, '2 organizations given Free.'])
   })
 
+  it('calls what it gives by its name', async () => {
+    server.undecided = 2
+    server.plans = server.plans.map((p) => (p.state === 'given' ? { ...p, name: 'Beta' } : p))
+    limits.plans.push({ id: 1, limits: [{ kind: 'data', value: '30' }] })
+    await open()
+    expect(text('plans-free')).toBe('Give Beta')
+    await click('plans-none')
+    expect(text('plans-decide')).toContain('give Beta instead')
+    expect(text('plans-decide-confirm')).toBe('Give no plan')
+    await press('Cancel')
+    await click('plans-free')
+    expect(document.body.textContent).toContain('Give 2 organizations Beta?')
+    expect(text('plans-decide')).toContain('with the limits of Beta.')
+    expect(text('plans-free-deletes')).toContain(': Beta keeps them for less time')
+    expect(text('plans-decide-confirm')).toBe('Give Beta')
+    expect(document.body.textContent).not.toContain('Free')
+    await click('plans-decide-confirm')
+    expect(toasts.value[0].message).toBe('2 organizations given Beta.')
+    server.undecided = 1
+    await router.push('/admin/stripe?plan=2')
+    await settled()
+    await router.push('/admin/stripe')
+    await settled()
+    over['GET /limits/defaults'] = lost
+    await click('plans-free')
+    expect(toasts.value.at(-1).message).toBe('Nothing was changed: what Beta deletes could not be read. Try again.')
+  })
+
   it('says it when Free deletes what is kept now', async () => {
     server.undecided = 2
     limits.plans.push({ id: 1, limits: [{ kind: 'data', value: '30' }] })

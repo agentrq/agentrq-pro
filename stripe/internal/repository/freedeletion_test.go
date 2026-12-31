@@ -67,9 +67,9 @@ func TestFreeDates(t *testing.T) {
 		if got := get(1); got.FreeDeletesTold == nil || got.FreeDeletesTold.Unix() != 0 || got.FreeDeletesAt != nil {
 			t.Errorf("taken back while it is told: %+v", got)
 		}
-		// Another end: both are told.
+		// Another end: both are told, and when they first were stays known.
 		set(model.FreeWhich{OrganizationID: 2}, model.FreeDates{EndsAt: &later, DeletesAt: &deletes}, 1)
-		if got := get(2); got.FreeTold != model.ToldEarlier || got.FreeToldAt != nil || !got.FreeDeletesTold.Equal(deletes) {
+		if got := get(2); got.FreeTold != model.ToldEarlier || got.FreeToldAt == nil || !got.FreeDeletesTold.Equal(deletes) {
 			t.Errorf("another end: %+v", got)
 		}
 		// Of two who read it before, neither claims what was changed since.

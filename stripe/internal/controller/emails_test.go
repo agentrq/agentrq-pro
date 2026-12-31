@@ -40,3 +40,23 @@ func TestEmailsWriteTheNameAsChosen(t *testing.T) {
 		}
 	}
 }
+
+// A plan is named so that the sentence stays one, whatever an admin called it.
+func TestEmailsNameThePlan(t *testing.T) {
+	for name, want := range map[string]string{
+		"Free": "Free plan", "Beta": "Beta plan", "Early access": "Early access plan", "  Early\n access ": "Early access plan",
+		"Beta plan": "Beta plan", "Beta Plan": "Beta Plan", "Plan": "Plan", "": "plan",
+		"Free for now": `plan "Free for now"`, "The Basics": `plan "The Basics"`, "Our plan": `plan "Our plan"`, "Plan B": `plan "Plan B"`, "The plan": `plan "The plan"`,
+	} {
+		if got := planCalled(name); got != want {
+			t.Errorf("%q: %q", name, got)
+		}
+	}
+	l := letter{Plan: "Free for now", Free: true, Organization: "Team", Origin: "https://app.example"}
+	for name, write := range map[string]email{"ends first": endsFirst, "ends soon": endsSoon, "stays": staysFree, "ended": ended, "deletes soon": deletesSoon} {
+		subject, body := write(l)
+		if !strings.HasPrefix(body, `The plan "Free for now" of your organization "Team" on https://app.example `) || name != "deletes soon" && !strings.Contains(strings.ToLower(subject), `your plan "free for now" `) {
+			t.Errorf("%s: %s: %s", name, subject, body)
+		}
+	}
+}

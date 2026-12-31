@@ -49,9 +49,9 @@
               <h2 class="text-sm/6 font-bold text-ink">{{ plural(answer.undecided, 'organization') }} without a decision</h2>
               <p class="text-xs/5 text-quiet text-pretty">{{ cameHow }} Everything works for {{ answer.undecided === 1 ? 'it' : 'them' }} until you decide.</p>
             </div>
-            <div class="grid sm:flex gap-2 shrink-0">
+            <div class="grid sm:flex gap-2 shrink-0 sm:max-w-1/2">
               <button type="button" data-test="plans-none" :disabled="busy" :class="SECONDARY_BUTTON" @click="deciding = 'none'">Give no plan</button>
-              <button type="button" data-test="plans-free" :disabled="busy" :class="SECONDARY_BUTTON" @click="askFree">Give Free</button>
+              <button type="button" data-test="plans-free" :disabled="busy" :class="SECONDARY_BUTTON" @click="askFree">Give {{ given }}</button>
             </div>
           </section>
 
@@ -83,20 +83,20 @@
       </div>
     </div>
 
-    <ModalShell :show="!!deciding" wide :danger="harsh" :title="`Give ${plural(answer?.undecided ?? 0, 'organization')} ${deciding === 'free' ? 'Free' : 'no plan'}?`" @close="deciding = ''">
+    <ModalShell :show="!!deciding" wide :danger="harsh" :title="`Give ${plural(answer?.undecided ?? 0, 'organization')} ${deciding === 'free' ? given : 'no plan'}?`" @close="deciding = ''">
       <div data-test="plans-decide">
         <template v-if="deciding === 'free'">
-          <p>They go on working, with the limits of Free. What is over a limit stays, but nothing new can be added there.</p>
-          <p v-if="freeDays" data-test="plans-free-deletes" class="mt-3">{{ deletesFrom(fromTomorrow(), freeDays) }}: Free keeps them for less time than these organizations have now. A deleted task cannot be brought back.</p>
+          <p>They go on working, with the limits of {{ given }}. What is over a limit stays, but nothing new can be added there.</p>
+          <p v-if="freeDays" data-test="plans-free-deletes" class="mt-3">{{ deletesFrom(fromTomorrow(), freeDays) }}: {{ given }} keeps them for less time than these organizations have now. A deleted task cannot be brought back.</p>
         </template>
-        <p v-else-if="selling">They can't work from now on until they choose a plan. {{ staysSays }} To give them time, give Free instead, and set a date for its end.</p>
+        <p v-else-if="selling">They can't work from now on until they choose a plan. {{ staysSays }} To give them time, give {{ given }} instead, and set a date for its end.</p>
         <p v-else-if="answer.lacks">They go on working until people can subscribe again, once the terms are complete{{ onSale ? '' : ' and a plan is on sale' }}. From then on they can't work until they choose a plan. {{ staysSays }}</p>
         <p v-else>They go on working until you put a plan on sale. From then on they can't work until they choose one. {{ staysSays }}</p>
         <p v-if="failed" role="alert" :class="ERROR" class="mt-3">{{ failed }}</p>
       </div>
       <template #footer>
         <button type="button" :class="CANCEL_BUTTON" @click="deciding = ''">Cancel</button>
-        <button type="button" data-test="plans-decide-confirm" :disabled="busy" :class="harsh ? DANGER_BUTTON : PRIMARY_BUTTON" @click="give">{{ deciding === 'free' ? 'Give Free' : 'Give no plan' }}</button>
+        <button type="button" data-test="plans-decide-confirm" :disabled="busy" :class="harsh ? DANGER_BUTTON : PRIMARY_BUTTON" @click="give">Give {{ deciding === 'free' ? given : 'no plan' }}</button>
       </template>
     </ModalShell>
 
@@ -167,6 +167,8 @@ const about = computed(() => {
   return `${STATES[p.state]}. ${p.organizations ? `${plural(p.organizations, 'organization')} on it` : 'Nobody is on it'}.`
 })
 
+// What the plan that an admin gives is called. It is there while anybody is to be decided on.
+const given = computed(() => answer.value?.plans.find((p) => p.state === 'given')?.name)
 // After how many days those that get Free lose tasks, 0 for no change.
 const freeDays = computed(() => freeKeeps(limits.value, answer.value.plans, !!answer.value.reopened))
 
@@ -241,16 +243,16 @@ async function askFree() {
     // Not where they went on to a plan meanwhile.
     if (!route.query.plan) deciding.value = 'free'
   } catch {
-    notifyError('Nothing was changed: what Free deletes could not be read. Try again.')
+    notifyError(`Nothing was changed: what ${given.value} deletes could not be read. Try again.`)
   } finally {
     busy.value = false
   }
 }
 
 function give() {
-  const free = deciding.value === 'free'
+  const free = deciding.value === 'free', name = free ? given.value : 'no plan'
   // Another admin may have decided meanwhile: that stands.
-  return act(() => decide(free, selling.value), ({ decided }) => (decided ? [`${plural(decided, 'organization')} given ${free ? 'Free' : 'no plan'}.`, 'success'] : ['Another admin has decided already. Nothing was changed.', 'info']))
+  return act(() => decide(free, selling.value), ({ decided }) => (decided ? [`${plural(decided, 'organization')} given ${name}.`, 'success'] : ['Another admin has decided already. Nothing was changed.', 'info']))
 }
 
 /** Does what a dialog asked, and shows the plans as they are after it. */

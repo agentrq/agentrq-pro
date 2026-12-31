@@ -21,6 +21,9 @@ func TestPlan(t *testing.T) {
 	if e := (WrongError{Field: "name", Text: "No."}); e.Error() != "No." {
 		t.Error(e)
 	}
+	if e := (StaysError{Plan: "Beta"}); e.Error() != "Beta cannot be deleted." {
+		t.Error(e)
+	}
 }
 
 func TestBoughtAt(t *testing.T) {

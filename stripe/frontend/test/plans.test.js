@@ -5,7 +5,7 @@
 /** The admins' plans without their page: a form from a plan and back, and what a change means. */
 
 import { describe, expect, it } from 'vitest'
-import { contentsSay, copyOf, defaultSays, freeEnds, freeKeeps, fromForm, keepsLess, kindsOf, limitChanges, lowered, NEW, newPrice, planChanged, prices, toForm } from '../plans'
+import { contentsSay, copyOf, defaultSays, freeEnds, freeKeeps, freeSays, fromForm, keepsLess, kindsOf, limitChanges, lowered, NEW, newPrice, planChanged, prices, toForm } from '../plans'
 
 const KINDS = [
   { key: 'agents', label: 'Active agent connections', least: 0, deletes: false },
@@ -97,6 +97,12 @@ describe('a change', () => {
     const all = (free, system) => freeKeeps({ kinds: KINDS, defaults: [{ kind: 'data', value: system }], plans: [{ id: 1, limits: free ? [{ kind: 'data', value: free }] : [] }] }, [FREE], true)
     expect([all('', '30'), all('30', '30'), all('60', '30'), all('unlimited', '30'), all('', 'unlimited')]).toEqual([30, 30, 60, 0, 0])
     expect([freeKeeps(null, [FREE]), freeKeeps({ ...limits, kinds: KINDS.slice(0, 2) }, [FREE])]).toEqual([0, 0])
+  })
+
+  it('say how the plan that an admin gives stands, by its name', () => {
+    const says = (o) => freeSays({ admins: [], ...o }, 'Beta').plan
+    expect([says({ status: 'free' }), says({ status: 'free', kept: true }), says({ status: 'free', endsAt: '2027-02-10T12:00:00Z' }), says({ status: 'freeEnded' }), says({ status: 'ended' }), says({ status: 'none' })])
+      .toEqual(['Beta, no end', 'Keeps Beta for good', 'Beta until Feb 10, 2027', 'Beta has ended', 'Its subscription ended', 'No plan'])
   })
 
   it('say when Free ends', () => {

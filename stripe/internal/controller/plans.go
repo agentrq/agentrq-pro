@@ -570,7 +570,7 @@ func (c *controller) DeletePlan(ctx context.Context, id int16, revision int64) e
 		return err
 	}
 	if p.Kind == entity.PlanGiven {
-		return entity.ErrFreeStays
+		return entity.StaysError{Plan: p.Name}
 	}
 	if p.Revision != revision {
 		return entity.ErrChanged

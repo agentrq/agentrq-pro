@@ -91,9 +91,10 @@ func (r *repository) SaveFreeEnd(ctx context.Context, which model.FreeWhich, dat
 		db = isDate(isDate(db, "free_ends_at", which.EndsAt), "free_deletes_at", which.DeletesAt)
 	}
 	// Whoever was told of a date, or is being told now, is to hear when none
-	// is left: 4 is ToldEarlier, and 5 ToldNobody.
+	// is left: 4 is ToldEarlier, and 5 ToldNobody. When they were told stays: the
+	// next email looks whether the plan was named anew since.
 	told, at := "CASE WHEN free_told = 5 OR free_told = 0 AND free_notice_at <= ? THEN 0 ELSE 4 END", dates.EndsAt
-	set := map[string]any{"updated_at": now, "free_ends_at": at, "free_deletes_at": dates.DeletesAt, "free_notice_at": now.Unix(), "free_told_at": nil, "free_told": gorm.Expr(told, now.Unix()),
+	set := map[string]any{"updated_at": now, "free_ends_at": at, "free_deletes_at": dates.DeletesAt, "free_notice_at": now.Unix(), "free_told": gorm.Expr(told, now.Unix()),
 		// So it is with the date for the data: whoever is being told of it, or may
 		// have been, counts as told.
 		// It is no time that can be set: the same date again is told anew.
@@ -103,7 +104,6 @@ func (r *repository) SaveFreeEnd(ctx context.Context, which model.FreeWhich, dat
 	} else {
 		// With the same end only the word of the other date is to go.
 		set["free_told"] = gorm.Expr("CASE WHEN free_ends_at = ? THEN free_told ELSE "+told+" END", at, now.Unix())
-		set["free_told_at"] = gorm.Expr("CASE WHEN free_ends_at = ? THEN free_told_at END", at)
 		if dates.DeletesAt == nil {
 			db = db.Where("free_ends_at IS NULL OR free_ends_at <> ? OR free_deletes_at IS NOT NULL", at)
 		} else {

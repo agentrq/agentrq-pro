@@ -14,7 +14,7 @@
           <span class="block text-sm/6 font-semibold text-ink break-words">{{ o.name }}</span>
           <span class="block text-xs/5 text-quiet break-words">{{ o.who }}</span>
         </span>
-        <span class="text-xs/5 text-quiet tabular-nums">{{ o.plan }}</span>
+        <span class="min-w-0 text-xs/5 text-quiet tabular-nums break-words">{{ o.plan }}</span>
         <span class="text-xs/5 text-ink tabular-nums sm:text-right">{{ o.data }}</span>
       </li>
     </ul>
@@ -33,6 +33,8 @@ import { fetchFreeOrganizations } from '../adminApi'
 import { plural } from '../money'
 import { freeSays } from '../plans'
 
+// name is what the plan is called.
+const props = defineProps({ name: { type: String, required: true } })
 const emit = defineEmits(['signed-out'])
 const organizations = ref([])
 const count = ref(0)
@@ -40,7 +42,7 @@ const count = ref(0)
 const all = ref(false)
 const busy = ref(false)
 const error = ref('')
-const rows = computed(() => organizations.value.map((o) => ({ ...o, ...freeSays(o) })))
+const rows = computed(() => organizations.value.map((o) => ({ ...o, ...freeSays(o, props.name) })))
 
 const PAGE = 100
 

@@ -6,6 +6,7 @@ package controller
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,9 +21,15 @@ type (
 		EndsAt time.Time
 		// DeletesAt is when the data is deleted, zero for never, and Kept that they
 		// were told of a date for that which does not count any more. Free is that
-		// the Free plan ended, and no subscription.
+		// it is of the plan an admin gives, and of no subscription.
 		DeletesAt  time.Time
 		Kept, Free bool
+		// Plan is what that plan is called now. Again is that they had an email of
+		// this end before, the first at ToldAt, zero for a time that is not known,
+		// and Renamed that the plan may have had another name in it.
+		Plan           string
+		Again, Renamed bool
+		ToldAt         time.Time
 		// Amount is what is paid at EndsAt, and Period how often from then on.
 		// Currency is what Stripe turns it into, "" for nothing else.
 		Amount   entity.Amount
@@ -98,14 +105,43 @@ func dataToo(l letter) string {
 	return ", your data is deleted from " + whole(l.DeletesAt) + " on"
 }
 
+// planCalled is a plan by its name, as it stands after "your" and "the": the
+// Beta plan. One that makes no sentence so, such as "Free for now", "The Basics"
+// or "Plan B", stands in quotes instead: the plan "Free for now".
+func planCalled(name string) string {
+	words := strings.Fields(name)
+	name = strings.Join(words, " ")
+	isPlan := func(word string) bool { return strings.EqualFold(word, "plan") }
+	called := strings.TrimSpace(name + " plan")
+	if n := len(words); n > 0 && isPlan(words[n-1]) {
+		words, called = words[:n-1], name
+	}
+	if len(words) > 2 || slices.ContainsFunc(words, isPlan) || len(words) > 0 && slices.Contains(determiners, strings.ToLower(words[0])) {
+		return `plan "` + name + `"`
+	}
+	return called
+}
+
+var determiners = []string{"a", "an", "the", "my", "our", "your"}
+
+// renamed is for whoever may know the plan by another name.
+func renamed(l letter) string {
+	if !l.Renamed {
+		return ""
+	}
+	return " If an earlier email has another name for this plan, it is the same one."
+}
+
 func endsFirst(l letter) (string, string) {
-	return "Your Free plan ends on " + whole(l.EndsAt) + dataToo(l),
-		fmt.Sprintf("The Free plan of your organization \"%s\" on %s ends on %s.\n\nUntil then everything works as before.\n", l.Organization, l.Origin, date(l.EndsAt)) + afterwards(l)
+	plan := planCalled(l.Plan)
+	return "Your " + plan + " ends on " + whole(l.EndsAt) + dataToo(l),
+		fmt.Sprintf("The %s of your organization \"%s\" on %s ends on %s.%s\n\nUntil then everything works as before.\n", plan, l.Organization, l.Origin, date(l.EndsAt), renamed(l)) + afterwards(l)
 }
 
 func endsSoon(l letter) (string, string) {
-	return "Reminder: your Free plan ends on " + whole(l.EndsAt) + dataToo(l),
-		fmt.Sprintf("The Free plan of your organization \"%s\" on %s ends on %s.\n", l.Organization, l.Origin, date(l.EndsAt)) + afterwards(l)
+	plan := planCalled(l.Plan)
+	return "Reminder: your " + plan + " ends on " + whole(l.EndsAt) + dataToo(l),
+		fmt.Sprintf("The %s of your organization \"%s\" on %s ends on %s.%s\n", plan, l.Organization, l.Origin, date(l.EndsAt), renamed(l)) + afterwards(l)
 }
 
 // howToCancel is it for the subscription of l. Stripe allows no cancelling
@@ -403,8 +439,9 @@ func staysFree(l letter) (string, string) {
 	if l.Kept {
 		data = " Your data is not deleted."
 	}
-	return "Your Free plan goes on",
-		fmt.Sprintf("The Free plan of your organization \"%s\" on %s goes on after all.%s You need not do anything.\n", l.Organization, l.Origin, data)
+	plan := planCalled(l.Plan)
+	return "Your " + plan + " goes on",
+		fmt.Sprintf("The %s of your organization \"%s\" on %s goes on after all.%s You need not do anything.%s\n", plan, l.Organization, l.Origin, data, renamed(l))
 }
 
 // whole is a date without its time, as a subject has it.
@@ -417,20 +454,20 @@ func ended(l letter) (string, string) {
 	}
 	which := over(l)
 	return "Your " + which + " has ended",
-		fmt.Sprintf("The %s of your organization \"%s\" on %s ended on %s.\n\n%s", which, l.Organization, l.Origin, date(l.EndsAt), what)
+		fmt.Sprintf("The %s of your organization \"%s\" on %s ended on %s.%s\n\n%s", which, l.Organization, l.Origin, date(l.EndsAt), renamed(l), what)
 }
 
 // over is what ended.
 func over(l letter) string {
 	if l.Free {
-		return "Free plan"
+		return planCalled(l.Plan)
 	}
 	return "subscription"
 }
 
 func deletesSoon(l letter) (string, string) {
 	return "Your data is deleted from " + whole(l.DeletesAt) + " on",
-		fmt.Sprintf("The %s of your organization \"%s\" on %s has ended.\n\n%s", over(l), l.Organization, l.Origin, deleted(l))
+		fmt.Sprintf("The %s of your organization \"%s\" on %s has ended.%s\n\n%s", over(l), l.Organization, l.Origin, renamed(l), deleted(l))
 }
 
 func deleted(l letter) string {

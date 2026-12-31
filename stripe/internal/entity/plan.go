@@ -186,3 +186,8 @@ type Price struct {
 type WrongError struct{ Field, Text string }
 
 func (e WrongError) Error() string { return e.Text }
+
+// StaysError is the plan that an admin gives, by its name: it cannot be deleted.
+type StaysError struct{ Plan string }
+
+func (e StaysError) Error() string { return e.Plan + " cannot be deleted." }
