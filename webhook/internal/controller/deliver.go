@@ -326,13 +326,21 @@ func (c *controller) drain(ctx context.Context, webhookID int64) {
 		j := l.jobs[0]
 		l.jobs = l.jobs[1:]
 		c.lanesMu.Unlock()
+		// Sent in maintenance, its outcome could not be written, and the next
+		// start would send it again.
+		end, ok := addon.Round(ctx)
+		if !ok {
+			continue // it stays held; the top of the loop stops
+		}
 		select {
 		case c.sends <- struct{}{}:
 		case <-ctx.Done():
-			continue // it stays held; the top of the loop stops
+			end()
+			continue
 		}
 		release := ctx.Err() == nil && c.attempt(ctx, j)
 		<-c.sends
+		end()
 		if release {
 			c.held.done(j)
 		}
@@ -553,20 +561,29 @@ func truncate(s string, n int) string {
 // of deleted workspaces.
 func (c *controller) sweep(ctx context.Context) {
 	for {
-		if err := c.repo.DeleteWebhookDeliveriesBefore(ctx, c.now().Add(-deliveryRetention)); err != nil && ctx.Err() == nil {
-			zlog.Error().Err(err).Msg("[webhook] failed to delete old deliveries")
-		}
-		c.checks.sweep(c.now())
-		c.limiter.sweep(c.now())
-		if err := c.followResets(ctx); err != nil && ctx.Err() == nil {
-			zlog.Error().Err(err).Msg("[webhook] failed to follow the reset workspace ids")
-		}
-		if err := c.deleteOrphans(ctx); err != nil && ctx.Err() == nil {
-			zlog.Error().Err(err).Msg("[webhook] failed to delete the webhooks of deleted workspaces")
-		}
+		c.sweepOnce(ctx)
 		if !c.sleep(ctx, sweepEvery) {
 			return
 		}
+	}
+}
+
+func (c *controller) sweepOnce(ctx context.Context) {
+	end, ok := addon.Round(ctx)
+	if !ok {
+		return
+	}
+	defer end()
+	if err := c.repo.DeleteWebhookDeliveriesBefore(ctx, c.now().Add(-deliveryRetention)); err != nil && ctx.Err() == nil {
+		zlog.Error().Err(err).Msg("[webhook] failed to delete old deliveries")
+	}
+	c.checks.sweep(c.now())
+	c.limiter.sweep(c.now())
+	if err := c.followResets(ctx); err != nil && ctx.Err() == nil {
+		zlog.Error().Err(err).Msg("[webhook] failed to follow the reset workspace ids")
+	}
+	if err := c.deleteOrphans(ctx); err != nil && ctx.Err() == nil {
+		zlog.Error().Err(err).Msg("[webhook] failed to delete the webhooks of deleted workspaces")
 	}
 }
 

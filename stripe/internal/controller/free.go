@@ -19,6 +19,7 @@ import (
 	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
 	"github.com/agentrq/agentrq-pro/stripe/internal/service"
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
 )
 
@@ -148,34 +149,44 @@ func (c *controller) runNotices(ctx context.Context) {
 	defer t.Stop()
 	var anew time.Time
 	for {
-		// Again each day: an older server that still ran may have written over it.
-		if now := c.Now(); !now.Before(anew) {
-			c.canceledAnew(ctx)
-			anew = now.Add(day)
-		}
-		if err := c.seeToFree(ctx); err != nil && ctx.Err() == nil {
-			zlog.Warn().Err(err).Msg("[stripe] the Free plans that end could not be seen to; it is tried again")
-		}
-		// First, as a date that nobody could act on does not count.
-		err := errors.Join(c.seen(ctx), c.dropDates(ctx))
-		if err == nil {
-			err = c.seeToCanceled(ctx)
-		}
-		if err != nil && ctx.Err() == nil {
-			zlog.Warn().Err(err).Msg("[stripe] those whose subscription ended could not all be seen to, and nothing of theirs is deleted; it is tried again")
-		}
-		if err := c.seeToPayments(ctx); err != nil && ctx.Err() == nil {
-			zlog.Warn().Err(err).Msg("[stripe] not everybody could be told of their next payment, or of the end of their subscription; it is tried again")
-		}
-		if err := c.endFormerAdmins(ctx); err != nil && ctx.Err() == nil {
-			zlog.Warn().Err(err).Msg("[stripe] a payment page that a former admin opened could not be closed; it is tried again")
-		}
+		c.see(ctx, &anew)
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 		case <-c.notices:
 		}
+	}
+}
+
+// see is one round of runNotices. anew is when what ended is looked at again.
+func (c *controller) see(ctx context.Context, anew *time.Time) {
+	end, ok := addon.Round(ctx)
+	if !ok {
+		return
+	}
+	defer end()
+	// Again each day: an older server that still ran may have written over it.
+	if now := c.Now(); !now.Before(*anew) {
+		c.canceledAnew(ctx)
+		*anew = now.Add(day)
+	}
+	if err := c.seeToFree(ctx); err != nil && ctx.Err() == nil {
+		zlog.Warn().Err(err).Msg("[stripe] the Free plans that end could not be seen to; it is tried again")
+	}
+	// First, as a date that nobody could act on does not count.
+	err := errors.Join(c.seen(ctx), c.dropDates(ctx))
+	if err == nil {
+		err = c.seeToCanceled(ctx)
+	}
+	if err != nil && ctx.Err() == nil {
+		zlog.Warn().Err(err).Msg("[stripe] those whose subscription ended could not all be seen to, and nothing of theirs is deleted; it is tried again")
+	}
+	if err := c.seeToPayments(ctx); err != nil && ctx.Err() == nil {
+		zlog.Warn().Err(err).Msg("[stripe] not everybody could be told of their next payment, or of the end of their subscription; it is tried again")
+	}
+	if err := c.endFormerAdmins(ctx); err != nil && ctx.Err() == nil {
+		zlog.Warn().Err(err).Msg("[stripe] a payment page that a former admin opened could not be closed; it is tried again")
 	}
 }
 
