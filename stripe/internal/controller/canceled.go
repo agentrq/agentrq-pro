@@ -571,7 +571,7 @@ func (c *controller) deletes(s entity.Subscription) bool {
 // keepCanceled keeps what was told, also by a server that stops: it would be
 // told again.
 func (c *controller) keepCanceled(ctx context.Context, s entity.Subscription, next time.Time, claim model.Subscription) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTime)
+	ctx, cancel := saving(ctx)
 	defer cancel()
 	return c.Repository.SaveCanceled(ctx, mapper.CanceledToModel(s, next, c.Now()), claim)
 }

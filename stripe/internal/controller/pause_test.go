@@ -7,6 +7,7 @@ package controller
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
@@ -69,6 +70,53 @@ func TestMaintenanceInTheMiddleOfTheEmails(t *testing.T) {
 	if w.gone(t, 1) || len(w.emptied) != 0 {
 		t.Errorf("deleted without the time that maintenance took: %v", w.emptied)
 	}
+}
+
+// Nor does it end anybody's Free plan without the email of the day before: the
+// end moves, as after any day in which no server could write.
+func TestMaintenanceInTheMiddleMovesTheEndOfFree(t *testing.T) {
+	w := onFree(t, 1)
+	w.organizations(t, 2)
+	w.customer(t, 2, "", model.StatusFree)
+	w.end(t, entity.EndFree{EndsAt: theEnd})
+	w.after(t, 0)
+	w.after(t, 26*day)
+	w.at = now.Add(32 * day)
+	must(t, w.repo.SaveSeen(ctx, entity.PlanFree, w.at))
+	w.repo.telling = func() { w.at, w.repo.telling = theEnd.Add(day), nil }
+	anew := theEnd.Add(9 * day)
+	w.see(ctx, &anew)
+	if w.repo.telling != nil {
+		t.Fatal("no email was sent, so nothing was held")
+	}
+	for id := range int64(2) {
+		if row := w.row(t, id+1); row.Status != model.StatusFree || row.FreeEndsAt == nil || !row.FreeEndsAt.After(w.at) {
+			t.Errorf("organization %d: %v, ends %v", id+1, row.Status, row.FreeEndsAt)
+		}
+	}
+}
+
+// What was told is written down however long maintenance holds the write, but
+// a server that stops does not wait for it.
+func TestSavingOutlastsMaintenance(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		running, stop := context.WithCancel(context.Background())
+		saves, done := saving(running)
+		defer done()
+		time.Sleep(day)
+		if saves.Err() != nil {
+			t.Error("given up while the server runs")
+		}
+		stop()
+		time.Sleep(saveTime - time.Millisecond)
+		if saves.Err() != nil {
+			t.Error("given up at once")
+		}
+		time.Sleep(2 * time.Millisecond)
+		if saves.Err() == nil {
+			t.Error("it holds up the stop")
+		}
+	})
 }
 
 // What a deleted account bought is ended at once, but not in maintenance: an

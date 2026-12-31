@@ -313,11 +313,11 @@ func inRound(ctx context.Context, work func()) {
 }
 
 // see is one time of runNotices. anew is when what ended is looked at again.
-// Maintenance waits only so long for a round, and then holds it at its next
-// write, for hours maybe. So what ends or deletes something has a round of its
-// own, and seen is first in it: whoever could not act meanwhile gets that time
-// back.
+// Each organization is seen to in a round of its own (seeToDue). seen comes
+// first, and again before anything is deleted: maintenance may have lasted
+// hours by then, and whoever could not act meanwhile gets that time back.
 func (c *controller) see(ctx context.Context, anew *time.Time) {
+	var err error
 	inRound(ctx, func() {
 		// Again each day: an older server that still ran may have written over it.
 		if now := c.Now(); !now.Before(*anew) {
@@ -325,27 +325,26 @@ func (c *controller) see(ctx context.Context, anew *time.Time) {
 			*anew = now.Add(day)
 		}
 		// First, as a date that nobody could act on does not count.
-		err := c.seen(ctx)
-		if err == nil {
-			err = c.seeToFree(ctx)
-		}
-		if err != nil && ctx.Err() == nil {
-			zlog.Warn().Err(err).Msg("[stripe] the Free plans that end could not be seen to; it is tried again")
-		}
+		err = c.seen(ctx)
 	})
+	if err == nil {
+		err = c.seeToFree(ctx)
+	}
+	if err != nil && ctx.Err() == nil {
+		zlog.Warn().Err(err).Msg("[stripe] the Free plans that end could not be seen to; it is tried again")
+	}
+	err = nil
+	inRound(ctx, func() { err = errors.Join(c.seen(ctx), c.dropDates(ctx)) })
+	if err == nil {
+		err = c.seeToCanceled(ctx)
+	}
+	if err != nil && ctx.Err() == nil {
+		zlog.Warn().Err(err).Msg("[stripe] those whose subscription ended could not all be seen to, and nothing of theirs is deleted; it is tried again")
+	}
+	if err := c.seeToPayments(ctx); err != nil && ctx.Err() == nil {
+		zlog.Warn().Err(err).Msg("[stripe] not everybody could be told of their next payment, or of the end of their subscription; it is tried again")
+	}
 	inRound(ctx, func() {
-		err := errors.Join(c.seen(ctx), c.dropDates(ctx))
-		if err == nil {
-			err = c.seeToCanceled(ctx)
-		}
-		if err != nil && ctx.Err() == nil {
-			zlog.Warn().Err(err).Msg("[stripe] those whose subscription ended could not all be seen to, and nothing of theirs is deleted; it is tried again")
-		}
-	})
-	inRound(ctx, func() {
-		if err := c.seeToPayments(ctx); err != nil && ctx.Err() == nil {
-			zlog.Warn().Err(err).Msg("[stripe] not everybody could be told of their next payment, or of the end of their subscription; it is tried again")
-		}
 		if err := c.endFormerAdmins(ctx); err != nil && ctx.Err() == nil {
 			zlog.Warn().Err(err).Msg("[stripe] a payment page that a former admin opened could not be closed; it is tried again")
 		}
@@ -368,9 +367,12 @@ func (c *controller) seeToFree(ctx context.Context) error {
 
 // seeToDue has one see to each row that due lists, until none is left. One
 // claims the row first, until claimed: the server that moves it is the one that
-// sees to it, and what fails waits until then.
+// sees to it, and what fails waits until then. Each is a round of the server's
+// jobs. After longer than later between two, as in maintenance, it ends: what
+// comes next is decided once seen has given that time back.
 func (c *controller) seeToDue(ctx context.Context, due func(ctx context.Context, now time.Time, most int) ([]model.Subscription, error), one func(row model.Subscription, claimed time.Time, r *round) error) error {
 	r, start := &round{}, c.Now()
+	last := start.Round(0) // by the clock on the wall, as below
 	for {
 		// Those of the start alone: what waits for a claim is of the next round,
 		// however long this one takes.
@@ -380,6 +382,16 @@ func (c *controller) seeToDue(ctx context.Context, due func(ctx context.Context,
 		}
 		broke := false
 		for _, row := range rows {
+			end, ok := addon.Round(ctx)
+			if !ok {
+				return ctx.Err()
+			}
+			now := c.Now().Round(0)
+			if now.Sub(last) > later {
+				end()
+				return nil
+			}
+			last = now
 			wait := later
 			if r.silent() {
 				// Before those that hang, in the next round.
@@ -390,6 +402,7 @@ func (c *controller) seeToDue(ctx context.Context, due func(ctx context.Context,
 			claimed := c.Now().Add(wait).Round(0)
 			finished := false
 			func() {
+				defer end()
 				defer recovered.Log("[stripe] seeing to an organization")
 				err = one(row, claimed, r)
 				finished = true
@@ -510,10 +523,19 @@ func (c *controller) readCheckout(ctx context.Context, organizationID int64) (en
 	return s, nil
 }
 
+// saving is ctx for writing down what was told. A server that stops has saveTime
+// for it, and one that runs has no limit: in maintenance the write waits until
+// that is over, and lost, it would have them told again.
+func saving(ctx context.Context) (context.Context, func()) {
+	out, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, func() { time.AfterFunc(saveTime, cancel) })
+	return out, func() { stop(); cancel() }
+}
+
 // keepTold keeps what was told, also by a server that stops: it would be told
 // again.
 func (c *controller) keepTold(ctx context.Context, s entity.Subscription, next, now, claimed time.Time) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTime)
+	ctx, cancel := saving(ctx)
 	defer cancel()
 	return c.Repository.SaveFreeTold(ctx, mapper.FreeToModel(s, next, now), claimed)
 }

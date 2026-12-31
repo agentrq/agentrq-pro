@@ -554,11 +554,14 @@
 - **The dialog is `deletionDialog`**, which AgentRQ's account settings and authn's
   Organization tab both draw in the place of their own. The sentence of
   `keptAtDeletion` stands under "Delete now" there, and says only what is lost.
-- **Each job's round is an `addon.Round`, and what ends or deletes something has
-  one of its own that begins with `seen`** (`see`). Maintenance waits 30 seconds
-  for a round and then holds it at its next write: in one round for everything,
-  a long run of emails held for hours would go on to delete at once what came due
-  meanwhile, though nobody could have chosen a plan.
+- **Each organization that is seen to is an `addon.Round` of its own**
+  (`seeToDue`): maintenance waits 30 seconds for a round and then holds it at its
+  next write, for hours maybe. After such a wait the time ends there, and `seen`
+  comes first in what follows: going on would end plans and delete data that came
+  due meanwhile, though nobody could have chosen a plan. Never put a round
+  around `seeToDue`: one within another hangs.
+- **What was told is written down without a time limit** while the server runs
+  (`saving`): in maintenance that write waits, and lost, they are told again.
 - **One that ends only after another payment counts as running** (`PaysAgain`):
   cancelling moves its end to the paid day. Tried in the sandbox with Managed
   Payments, as was cancelling twice and taking it back.
