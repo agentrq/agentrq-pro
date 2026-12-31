@@ -10,6 +10,7 @@ import (
 	"net/http"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
@@ -21,10 +22,13 @@ import (
 // account without a plan.
 var BillingRoutes = []string{
 	"billing:read", "billing:refresh", "billing_checkout:create", "billing_portal:create", "billing_payment:read", "billing_change:preview", "billing_change:create", "billing_change:delete",
+	"founded_subscription:read", "founded_subscription:cancel",
 }
 
 // Billing are the routes of what the organization a person works in has and
-// can buy. None takes an organization's id.
+// can buy. None takes an organization's id but the last, which is about those
+// that the person founded, whichever they work in: a founder may be a member
+// alone where they are now, so its names are not among the admins' routes.
 func Billing(p Params) func(fiber.Router) {
 	return func(r fiber.Router) {
 		r.Get("/billing", p.billing(p.Controller.Billing)).Name("billing:read")
@@ -36,6 +40,8 @@ func Billing(p Params) func(fiber.Router) {
 		r.Post("/billing/change", p.change).Name("billing_change:create")
 		// Not DELETE: what a proxy makes of the body of one is open.
 		r.Post("/billing/change/undo", p.takeBack).Name("billing_change:delete")
+		r.Get("/billing/founded", p.founded).Name("founded_subscription:read")
+		r.Post("/billing/founded/:organizationId/cancel", p.cancelFounded).Name("founded_subscription:cancel")
 	}
 }
 
@@ -118,6 +124,30 @@ func (p Params) takeBack(c fiber.Ctx) error {
 	return c.JSON(view.Changed{})
 }
 
+func (p Params) founded(c fiber.Ctx) error {
+	ctx, cancel := p.Request(c)
+	defer cancel()
+	has, err := p.Controller.Founded(ctx, p.buyer(c))
+	if err != nil {
+		return notBought(c, err)
+	}
+	return c.JSON(mapper.FoundedToView(has))
+}
+
+func (p Params) cancelFounded(c fiber.Ctx) error {
+	shown, ok := mapper.CancelFoundedRequestToEntity(c.Body())
+	if !ok {
+		return notJSON(c)
+	}
+	ctx, cancel := p.Request(c)
+	defer cancel()
+	until, err := p.Controller.CancelFounded(ctx, p.buyer(c), monoflake.IDFromBase62(c.Params("organizationId")).Int64(), shown)
+	if err != nil {
+		return notBought(c, err)
+	}
+	return c.JSON(mapper.CanceledFoundedToView(until))
+}
+
 // page answers with the address of a page of Stripe's.
 func (p Params) page(c fiber.Ctx, open func(context.Context, entity.Buyer) (string, error)) error {
 	ctx, cancel := p.Request(c)
@@ -135,6 +165,9 @@ var refusals = map[error]int{
 	entity.ErrNotOffered: http.StatusConflict, entity.ErrElsewhere: http.StatusConflict, entity.ErrNoCustomer: http.StatusConflict,
 	entity.ErrNoSubscription: http.StatusConflict, entity.ErrPayFirst: http.StatusConflict, entity.ErrEnding: http.StatusConflict,
 	entity.ErrPlanned: http.StatusConflict, entity.ErrChanging: http.StatusConflict, entity.ErrNotTaken: http.StatusConflict, entity.ErrNotOurs: http.StatusConflict, entity.ErrNothingWaits: http.StatusConflict, entity.ErrNotShown: http.StatusConflict, entity.ErrSame: http.StatusConflict, entity.ErrAmount: http.StatusConflict, entity.ErrNotAgreed: http.StatusConflict, entity.ErrOldPage: http.StatusConflict, entity.ErrDeleted: http.StatusConflict, entity.ErrDeleting: http.StatusConflict,
+	entity.ErrOtherDate: http.StatusConflict, entity.ErrNotFounded: http.StatusNotFound,
+	// Stripe's, which the reason in the log is of.
+	entity.ErrOnlyTakenBack: http.StatusFailedDependency, entity.ErrCancelUnclear: http.StatusFailedDependency,
 }
 
 func notBought(c fiber.Ctx, err error) error {

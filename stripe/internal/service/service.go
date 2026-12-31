@@ -114,6 +114,9 @@ type (
 		Payer(ctx context.Context, subscriptionID string, from time.Time) (Payer, error)
 		// Cancel ends a subscription at once, and pays nothing back.
 		Cancel(ctx context.Context, subscriptionID string) error
+		// CancelAtEnd has one end once the time paid for is over, or its trial,
+		// with nothing charged after that. Stripe refuses one with a schedule.
+		CancelAtEnd(ctx context.Context, subscriptionID string) error
 		// Refuse cancels one in its trial that is not to have been: it is read
 		// as never bought (Subscription.Refused).
 		Refuse(ctx context.Context, subscriptionID string) error

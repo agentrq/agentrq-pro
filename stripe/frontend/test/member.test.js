@@ -90,7 +90,7 @@ describe('Billing and who is a member', () => {
 
   it('says before a deletion that a subscription is lost with it, to whom an organization is their own', async () => {
     const says = () => keptAtDeletion([addOn])
-    const LOST = 'A subscription of your deleted organization ends today, and no money is paid back: the rest of the trial, or of the time paid for, is lost. To use it, cancel the subscription under Billing instead. Billing records '
+    const LOST = 'A subscription of your deleted organization ends today, without a refund for unused days, except where the law gives you that right. To use the rest of the time, cancel the subscription under Billing instead. '
     const records = says()
     expect(records).toMatch(/^Billing records /)
     // Also while they work in another's.

@@ -237,7 +237,7 @@ Whoever founded an organization can delete it, on the **Organization** tab while
 
 - **Nobody works in it from that moment**, and its agents stop. The server then deletes everything their account holds, for good, as an account's deletion does, and goes on with it after a restart. It goes over the account again for ten minutes, for what was being written as it closed.
 - **The person stays**, with their sign-in, their settings and their other organizations. Their next sign-in takes them to one of those.
-- **A subscription** of it ends at once and no money is paid back, where the [Stripe add-on](../stripe/README.md) sells them.
+- **A subscription** of it ends at once, where the [Stripe add-on](../stripe/README.md) sells them, and unused days are not refunded, except where the law gives that right. The dialog offers to cancel it for the end of the paid time instead.
 - **The export** on the Profile tab holds the account's data. Take it first.
 
 It is `DELETE /api/v1/organization` with `{name}`. Somebody who has only this one organization deletes their account instead. Root's organization cannot be deleted.

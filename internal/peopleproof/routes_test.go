@@ -425,6 +425,9 @@ var routes = map[string]route{
 	"POST /api/v1/billing/quote":       {of: ofOrganization, body: `{}`, member: "an admin's"},
 	"POST /api/v1/billing/change":      {of: ofOrganization, body: `{}`, member: "an admin's"},
 	"POST /api/v1/billing/change/undo": {of: ofOrganization, body: `{}`, member: "an admin's"},
+	// What a person founded, wherever they work now; nobody founded this one.
+	"GET /api/v1/billing/founded":                         own,
+	"POST /api/v1/billing/founded/:organizationId/cancel": {of: ofPerson, ids: "=1", body: `{"until":"2027-02-10T00:00:00Z"}`},
 
 	// The operator's.
 	"DELETE /admin/v1/addons/limits/defaults/:kind":            {of: ofOperator, ids: "=1"},

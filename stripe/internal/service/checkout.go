@@ -174,6 +174,11 @@ func (s *service) Cancel(ctx context.Context, subscriptionID string) error {
 	return s.cancel(ctx, subscriptionID, nil)
 }
 
+func (s *service) CancelAtEnd(ctx context.Context, subscriptionID string) error {
+	_, err := s.client.V1Subscriptions.Update(ctx, subscriptionID, &stripe.SubscriptionUpdateParams{CancelAtPeriodEnd: stripe.Bool(true)})
+	return refused(err)
+}
+
 // refusedTrial is what Stripe keeps about a subscription that was refused. It
 // is read back, so it does not change.
 const refusedTrial = "agentrq: a second free trial"

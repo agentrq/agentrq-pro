@@ -129,3 +129,28 @@ func TestWaiting(t *testing.T) {
 		t.Error("read what is no JSON")
 	}
 }
+
+func TestFounded(t *testing.T) {
+	at := time.Date(2027, 2, 10, 0, 0, 0, 0, time.UTC)
+	got := FoundedToView([]entity.Founded{
+		{OrganizationID: 1, Name: "Acme", Standing: entity.StandingRuns, Trial: true, Until: at, Waits: true, DataDays: 14},
+		{OrganizationID: 2, Standing: entity.StandingCanceled, Until: at}, {OrganizationID: 3, Standing: entity.StandingLate}, {OrganizationID: 4, Standing: entity.StandingByHand}, {OrganizationID: 5, Standing: entity.StandingElsewhere},
+	})
+	const want = `{"subscriptions":[{"organizationId":"00000000001","name":"Acme","standing":"runs","trial":true,"until":"2027-02-10T00:00:00Z","waits":true,"dataDays":14},` +
+		`{"organizationId":"00000000002","name":"","standing":"canceled","until":"2027-02-10T00:00:00Z"},{"organizationId":"00000000003","name":"","standing":"late"},{"organizationId":"00000000004","name":"","standing":"byHand"},{"organizationId":"00000000005","name":"","standing":"elsewhere"}]}`
+	if body, err := json.Marshal(got); err != nil || string(body) != want {
+		t.Errorf("%s, %v", body, err)
+	}
+	if body, err := json.Marshal(FoundedToView(nil)); err != nil || string(body) != `{"subscriptions":[]}` {
+		t.Errorf("none: %s, %v", body, err)
+	}
+	if until, ok := CancelFoundedRequestToEntity([]byte(`{"until":"2027-02-10T00:00:00Z"}`)); !ok || !until.Equal(at) {
+		t.Errorf("%v, %v", until, ok)
+	}
+	if _, ok := CancelFoundedRequestToEntity([]byte("{")); ok {
+		t.Error("no JSON is taken")
+	}
+	if got := CanceledFoundedToView(at); got.Until == nil || !got.Until.Equal(at) {
+		t.Errorf("%+v", got)
+	}
+}

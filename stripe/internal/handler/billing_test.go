@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 
@@ -57,6 +58,16 @@ func (f *fake) TakeBack(_ context.Context, who entity.Buyer, shown entity.Waitin
 	return f.err
 }
 
+func (f *fake) Founded(_ context.Context, who entity.Buyer) ([]entity.Founded, error) {
+	f.body = fmt.Sprintf("founded by %d of %d", who.UserID, who.AccountID)
+	return []entity.Founded{{OrganizationID: 8, Name: "Acme", Standing: entity.StandingRuns, Until: time.Unix(1700000000, 0).UTC(), DataDays: 14}}, f.err
+}
+
+func (f *fake) CancelFounded(_ context.Context, who entity.Buyer, organizationID int64, shown time.Time) (time.Time, error) {
+	f.body = fmt.Sprintf("cancel of %d for %d, by %d of %d", organizationID, shown.Unix(), who.UserID, who.AccountID)
+	return shown, f.err
+}
+
 func (f *fake) NextPayment(_ context.Context, who entity.Buyer) (entity.Payment, error) {
 	f.body = fmt.Sprintf("payment of %d of %d", who.UserID, who.AccountID)
 	return entity.Payment{Amount: entity.Amount{Cents: 2500, Taxed: true}}, f.err
@@ -95,6 +106,14 @@ func TestBilling(t *testing.T) {
 		{"POST", "/billing/change/undo", `{"priceId":"price_3","seats":1,"extraAgents":4,"from":"2023-11-14T22:13:20Z"}`, nil, 200, "take back price_3 with 4 from 1700000000, or until 0, for 7 of 8", `{}`},
 		{"POST", "/billing/change/undo", `{"pendingUntil":"2023-11-14T22:13:20Z"}`, entity.ErrNotShown, 409, "take back  with 0 from 0, or until 1700000000, for 7 of 8", "Another change is waiting"},
 		{"POST", "/billing/change/undo", "", nil, 400, "", "not valid JSON"},
+		{"GET", "/billing/founded", "", nil, 200, "founded by 7 of 8", `{"subscriptions":[{"organizationId":"00000000008","name":"Acme","standing":"runs","until":"2023-11-14T22:13:20Z","dataDays":14}]}`},
+		{"GET", "/billing/founded", "", errors.New("away"), 500, "founded by 7 of 8", "internal server error"},
+		{"POST", "/billing/founded/00000000009/cancel", `{"until":"2023-11-14T22:13:20Z"}`, nil, 200, "cancel of 9 for 1700000000, by 7 of 8", `{"until":"2023-11-14T22:13:20Z"}`},
+		{"POST", "/billing/founded/00000000009/cancel", "", nil, 400, "", "not valid JSON"},
+		{"POST", "/billing/founded/00000000009/cancel", `{"until":"2023-11-14T22:13:20Z"}`, entity.ErrNotFounded, 404, "cancel of 9 for 1700000000, by 7 of 8", "no such organization of yours"},
+		{"POST", "/billing/founded/00000000009/cancel", `{"until":"2023-11-14T22:13:20Z"}`, entity.ErrOtherDate, 409, "cancel of 9 for 1700000000, by 7 of 8", "on another day"},
+		{"POST", "/billing/founded/00000000009/cancel", `{"until":"2023-11-14T22:13:20Z"}`, fmt.Errorf("%w: %w", entity.ErrOnlyTakenBack, entity.ErrNoAnswer), 424, "cancel of 9 for 1700000000, by 7 of 8", "may be taken back already"},
+		{"POST", "/billing/founded/00000000009/cancel", `{"until":"2023-11-14T22:13:20Z"}`, fmt.Errorf("%w: %w", entity.ErrCancelUnclear, entity.ErrUnclear), 424, "cancel of 9 for 1700000000, by 7 of 8", "may be cancelled"},
 		{"POST", "/billing/refresh", "", errors.New("the database's address"), 500, "refresh for 7 of 8", `"message":"internal server error"`},
 	} {
 		f := &fake{err: tc.err}

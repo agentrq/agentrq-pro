@@ -297,6 +297,9 @@ type (
 		// their own ids.
 		AccountOf(ctx context.Context, organizationID int64) (int64, error)
 		ListAccountsOf(ctx context.Context, organizations []int64) ([]model.Account, error)
+		// ListFounded are the rows of the organizations that the person founded
+		// and is an admin of: of one that is being deleted nobody is.
+		ListFounded(ctx context.Context, userID int64) ([]model.Subscription, error)
 	}
 
 	repository struct {
@@ -598,6 +601,14 @@ func (r *repository) AccountOf(ctx context.Context, organizationID int64) (id in
 
 func (r *repository) ListAccountsOf(ctx context.Context, organizations []int64) (out []model.Account, err error) {
 	err = r.conn(ctx).Table("(?) AS m", authn.Founders(r.conn(ctx))).Where("m.organization_id IN ?", organizations).Select("m.organization_id, m.user_id AS id").Order("m.organization_id").Scan(&out).Error
+	return out, err
+}
+
+func (r *repository) ListFounded(ctx context.Context, userID int64) (out []model.Subscription, err error) {
+	db := r.conn(ctx)
+	err = db.Where("organization_id IN (?)", db.Table("(?) AS m", authn.Founders(db)).Where("m.user_id = ?", userID).Select("m.organization_id")).
+		Where("organization_id IN (?)", db.Table("(?) AS a", authn.Admins(db)).Where("a.user_id = ?", userID).Select("a.organization_id")).
+		Order("organization_id").Find(&out).Error
 	return out, err
 }
 

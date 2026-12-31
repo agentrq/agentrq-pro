@@ -256,6 +256,14 @@ const (
 	ErrUnclear err = "Stripe did not answer in time, and the change may have been made. Look here again in a few minutes before you try again."
 	// ErrNotTaken is a change that Stripe refused.
 	ErrNotTaken err = "Stripe did not accept this change. Nothing changed, and nothing was charged."
+	// ErrCancelUnclear is a subscription that Stripe may have cancelled.
+	ErrCancelUnclear err = "Stripe did not answer in time, and the subscription may be cancelled. Look here again in a few minutes before you try again."
+	// ErrOnlyTakenBack is one that goes on, maybe without the change that waited.
+	ErrOnlyTakenBack err = "Stripe did not answer, so the subscription is not cancelled. The change that was planned may be taken back already. Try again."
+	// ErrOtherDate is one that would not end when the person was told.
+	ErrOtherDate err = "The subscription was renewed or changed meanwhile, so it would end on another day. Nothing was cancelled; look at the date and try again."
+	// ErrNotFounded is an organization that is not theirs.
+	ErrNotFounded err = "There is no such organization of yours."
 	// ErrChanging is a change while another one is being made.
 	ErrChanging err = "This subscription is still being changed. Look at it again in a few minutes."
 	// ErrEnding is a change of a subscription that was cancelled.
