@@ -55,7 +55,7 @@ var AddOn = addon.AddOn{
 	Name:       "stripe",
 	Block:      block,
 	Defaults:   []byte("enabled: false\nallowLiveKey: false\nmanagedPayments: true\npromotionCodes: false\ntermsVersion: \"\"\nsupportEmail: \"\"\n"),
-	Telemetry:  []addon.TelemetryAction{{Name: controller.ActionPromotionCheckout}},
+	Telemetry:  []addon.TelemetryAction{{Name: controller.ActionPromotionCheckout}, {Name: controller.ActionCancelFounded}, {Name: controller.ActionFreeDeletion, NotStored: true}},
 	EnabledEnv: "AGENTRQ_STRIPE_ENABLED",
 	Models:     []any{&model.Subscription{}, &model.Plan{}, &model.Product{}, &model.Price{}, &model.Record{}, &model.Trial{}, &model.Consent{}, &model.Notice{}},
 	Sealed:     &addon.Sealed{}, // no table holds anything sealed
@@ -199,8 +199,9 @@ func build(h addon.Host) (addon.Parts, error) {
 		// so it has to be true of each.
 		Message: "Nothing runs in this account: it has no plan that is paid for.",
 		// The person still answers their invitations, and creates an organization
-		// of their own; people still go.
-		Open: slices.Concat([]string{authn.OrganizationRead, authn.OrganizationList, authn.OrganizationDelete, authn.OrganizationCreate},
+		// of their own; people still go. They take their teams along, each with
+		// its projects: an export of the account has only what those are called.
+		Open: slices.Concat([]string{authn.OrganizationRead, authn.OrganizationList, authn.OrganizationDelete, authn.OrganizationCreate, "team:list", "data_file:export"},
 			authn.AnswerRoutes(), authn.RemovalRoutes(), handler.BillingRoutes),
 	})
 	limit.HavePlans(&limit.Plans{Of: planOf(terms), Member: isMember, All: c.LimitedPlans, Closed: c.ListClosed, Unsubscribed: unsubscribed(terms, asked.Account())})

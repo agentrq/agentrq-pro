@@ -167,7 +167,7 @@ Everyone has an organization of their own, named **Personal**, and is its admin.
 **Who is removed or leaves finds it closed.** Their next request is refused, what they have open closes within a minute, and nothing runs in it. Nothing in it is deleted: invited again and joined, they have it all back. Public links they created keep working. A person's own account is never closed by this. With [Teams](../teams/README.md), the closed account leaves every team that others are in and its open invitations are withdrawn, so nobody reads anything of it there; joining again does not put it back in those teams.
 
 - `GET /api/v1/organization` answers the organization of the account the person works on, their own unless they switched. It says whether people can be invited (`invitePeople`), how many are joined or invited (`people`) and how many of them are invited (`invited`), how many seats there are (`seats`, 0 for no limit), for how many an order is open that is not paid yet (`ordered`), with the page that has more (`plansUrl`), since when each member is in (`joinedAt`), and whether it still has no name of its own (`unnamed`).
-- `GET /api/v1/organizations` lists their accounts, as `{accounts: [{accountId, name, role}], canCreate, unsubscribed}`, their Personal one first. `unsubscribed` is `{accountId, name, url}` of an organization of theirs without a subscription when that is why they cannot make one, and absent otherwise. Another person's organization goes by that person's name while it is still called Personal.
+- `GET /api/v1/organizations` lists their accounts, as `{accounts: [{accountId, name, role, founder}], canCreate, unsubscribed}`, their Personal one first. `founder` is there, and true, where the organization is their own. `unsubscribed` is `{accountId, name, url}` of an organization of theirs without a subscription when that is why they cannot make one, and absent otherwise. Another person's organization goes by that person's name while it is still called Personal.
 - `POST /api/v1/organization` with `{name}` makes an organization, and answers it with the person's `accountId` in it. With no name it makes their own where they have none, and answers that.
 
 ### More than one organization
@@ -237,7 +237,7 @@ Whoever founded an organization can delete it, on the **Organization** tab while
 
 - **Nobody works in it from that moment**, and its agents stop. The server then deletes everything their account holds, for good, as an account's deletion does, and goes on with it after a restart. It goes over the account again for ten minutes, for what was being written as it closed.
 - **The person stays**, with their sign-in, their settings and their other organizations. Their next sign-in takes them to one of those.
-- **A subscription** of it ends at once and no money is paid back, where the [Stripe add-on](../stripe/README.md) sells them.
+- **A subscription** of it ends at once, where the [Stripe add-on](../stripe/README.md) sells them, and unused days are not refunded, except where the law gives that right. The dialog offers to cancel it for the end of the paid time instead.
 - **The export** on the Profile tab holds the account's data. Take it first.
 
 It is `DELETE /api/v1/organization` with `{name}`. Somebody who has only this one organization deletes their account instead. Root's organization cannot be deleted.

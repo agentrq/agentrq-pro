@@ -157,3 +157,34 @@ func PayerToEntity(p service.Payer) entity.Payer { return entity.Payer(p) }
 func PaymentToView(p entity.Payment) view.Payment {
 	return view.Payment{Amount: p.Cents, Taxed: p.Taxed, Currency: p.Currency, OnItsWay: p.OnItsWay, Discounted: p.Discounted}
 }
+
+var standingNames = map[entity.Standing]string{
+	entity.StandingRuns: "runs", entity.StandingCanceled: "canceled", entity.StandingLate: "late", entity.StandingByHand: "byHand", entity.StandingElsewhere: "elsewhere",
+}
+
+// FoundedToView are the subscriptions of what a person founded, as shown.
+func FoundedToView(in []entity.Founded) view.Founded {
+	out := view.Founded{Subscriptions: make([]view.FoundedSubscription, len(in))}
+	for i, f := range in {
+		out.Subscriptions[i] = view.FoundedSubscription{
+			OrganizationID: monoflake.ID(f.OrganizationID).String(), Name: f.Name, Standing: standingNames[f.Standing],
+			Trial: f.Trial, Until: timeToModel(f.Until), Waits: f.Waits, DataDays: f.DataDays,
+		}
+	}
+	return out
+}
+
+// CancelFoundedRequestToEntity is the end that was shown, and false for a body
+// that is no JSON.
+func CancelFoundedRequestToEntity(body []byte) (time.Time, bool) {
+	var v view.CancelFounded
+	if json.Unmarshal(body, &v) != nil {
+		return time.Time{}, false
+	}
+	return v.Until, true
+}
+
+// CanceledFoundedToView is when one ends, as shown.
+func CanceledFoundedToView(until time.Time) view.CanceledFounded {
+	return view.CanceledFounded{Until: timeToModel(until)}
+}

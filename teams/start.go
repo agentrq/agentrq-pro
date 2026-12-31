@@ -101,9 +101,18 @@ func sweepInvitations(ctx context.Context, c upkeep.Invitations, interval time.D
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			upkeep.CountExpired(ctx, c)
+			countExpired(ctx, c)
 		}
 	}
+}
+
+func countExpired(ctx context.Context, c upkeep.Invitations) {
+	end, ok := addon.Round(ctx)
+	if !ok {
+		return
+	}
+	defer end()
+	upkeep.CountExpired(ctx, c)
 }
 
 // purgeWanted wakes the worker for the files of a team just deleted with an
@@ -140,6 +149,11 @@ func (w *worker) purgeFiles(ctx context.Context) {
 // purge is upkeep.Purge, of the host's files, and forgets the addresses of
 // imported members that were kept long enough.
 func (w *worker) purge(ctx context.Context) error {
+	end, ok := addon.Round(ctx)
+	if !ok {
+		return ctx.Err()
+	}
+	defer end()
 	if err := w.store.ForgetImportedMembers(ctx, w.now()); err != nil {
 		return err
 	}

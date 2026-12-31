@@ -17,7 +17,7 @@ import (
 func TestCanceledColumns(t *testing.T) {
 	now, ended, date := time.Unix(30, 0).UTC(), time.Unix(10, 0).UTC(), time.Unix(20, 0).UTC()
 	told := entity.Canceled{EndedAt: ended, Told: entity.CanceledToldDate, DeletesAt: date, WouldDeleteAt: now, ConfirmedAt: ended, WouldWarn: true, DueAt: date, DeletingAt: now, DeletedAt: ended}
-	want := model.Subscription{OrganizationID: 1, UpdatedAt: now, CanceledEndedAt: &ended, CanceledTold: model.CanceledToldDate, CanceledDeletesAt: &date, CanceledWouldDeleteAt: &now, CanceledConfirmedAt: &ended, CanceledWouldWarn: true, CanceledNoticeAt: 20, CanceledDueAt: &date, CanceledDeletingAt: &now, CanceledDeletedAt: &ended}
+	want := model.Subscription{OrganizationID: 1, UpdatedAt: now, Status: model.StatusEnded, CanceledEndedAt: &ended, CanceledTold: model.CanceledToldDate, CanceledDeletesAt: &date, CanceledWouldDeleteAt: &now, CanceledConfirmedAt: &ended, CanceledWouldWarn: true, CanceledNoticeAt: 20, CanceledDueAt: &date, CanceledDeletingAt: &now, CanceledDeletedAt: &ended}
 	stored := CanceledToModel(entity.Subscription{OrganizationID: 1, Status: entity.StatusEnded, Canceled: told}, date, now)
 	if !reflect.DeepEqual(stored, want) {
 		t.Errorf("stored %+v", stored)

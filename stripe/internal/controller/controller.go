@@ -130,6 +130,14 @@ type (
 		TakeBack(ctx context.Context, who entity.Buyer, shown entity.Waiting) error
 		// NextPayment is what is paid at PaidUntil; 0 for nothing.
 		NextPayment(ctx context.Context, who entity.Buyer) (entity.Payment, error)
+		// Founded are the subscriptions of the organizations that a person
+		// founded, by what was last read from Stripe: each ends at once when its
+		// organization or their account is deleted. CancelFounded has one end
+		// once the time paid for is over instead, and is when that is. shown is
+		// the end that they saw: ErrOtherDate if it is another by now. One that
+		// is cancelled already stays so.
+		Founded(ctx context.Context, who entity.Buyer) ([]entity.Founded, error)
+		CancelFounded(ctx context.Context, who entity.Buyer, organizationID int64, shown time.Time) (until time.Time, _ error)
 		// ClosedAccounts are the accounts that cannot work until their
 		// organization has a plan, by what was last read from Stripe: Stripe
 		// itself is not asked, so that its silence closes nobody.
@@ -153,8 +161,17 @@ type (
 		// after all, and is for how many organizations. Their admins are told
 		// by email, at once and 7 days and 1 day before.
 		FreePlan(ctx context.Context) (entity.FreePlan, error)
+		// With a date for that, the data of whoever has no plan by then is
+		// deleted: only where the emails named the date.
 		FindFree(ctx context.Context, email string) ([]entity.FreeOrganization, error)
 		EndFree(ctx context.Context, e entity.EndFree) (int64, error)
+		// FreeOrganizations are those that have the Free plan or had it, those
+		// whose data is deleted first, up to most, 0 for a hundred. DeleteFree sets the date for
+		// the data of those whose plan has ended, or takes it back, and is for how
+		// many. KeepFree exempts one from it all, and is whether that is new.
+		FreeOrganizations(ctx context.Context, most int) (entity.FreeOrganizations, error)
+		DeleteFree(ctx context.Context, d entity.DeleteFree) (int64, error)
+		KeepFree(ctx context.Context, k entity.KeepFree) (bool, error)
 		// Canceled is whose subscription ended, and when their data is deleted.
 		// Their admins are told by email, at once and 3 days before that.
 		Canceled(ctx context.Context) (entity.CanceledPlan, error)
@@ -414,7 +431,7 @@ func (c *controller) saveReading(ctx context.Context, s entity.Subscription, use
 	row := mapper.ReadingToModel(s, nextReading(s, now))
 	// They go on with a subscription that was made in Stripe by hand. Once that
 	// is over the end before it counts again, and nothing told of it may.
-	goesOn := s.Status == entity.StatusEnded && s.UnknownPrice && !s.Canceled.EndedAt.IsZero()
+	goesOn := (s.Status == entity.StatusEnded || s.Status == entity.StatusFreeEnded) && s.UnknownPrice && !s.Canceled.EndedAt.IsZero()
 	if userID == 0 && claim == 0 && !resumed && !goesOn && ordered == 0 {
 		return c.Repository.SaveReading(ctx, row)
 	}
@@ -516,14 +533,24 @@ func (c *controller) run(ctx context.Context) {
 	t := time.NewTicker(c.Every)
 	defer t.Stop()
 	for {
-		c.endAll(ctx)
-		c.dropRecords(ctx)
-		if err := c.readDue(ctx); err != nil && ctx.Err() == nil {
-			zlog.Warn().Err(err).Msg("[stripe] keeping up with Stripe failed; everybody goes on with the last known state, and it is tried again")
-		}
+		c.keepUp(ctx)
 		if !c.rest(ctx, t.C) {
 			return
 		}
+	}
+}
+
+// keepUp is one round of run.
+func (c *controller) keepUp(ctx context.Context) {
+	end, ok := addon.Round(ctx)
+	if !ok {
+		return
+	}
+	defer end()
+	c.endAll(ctx)
+	c.dropRecords(ctx)
+	if err := c.readDue(ctx); err != nil && ctx.Err() == nil {
+		zlog.Warn().Err(err).Msg("[stripe] keeping up with Stripe failed; everybody goes on with the last known state, and it is tried again")
 	}
 }
 
@@ -563,7 +590,7 @@ func (c *controller) rest(ctx context.Context, tick <-chan time.Time) bool {
 		case <-tick:
 			return true
 		case <-c.Deleted:
-			c.endAll(ctx)
+			inRound(ctx, func() { c.endAll(ctx) })
 		}
 	}
 }

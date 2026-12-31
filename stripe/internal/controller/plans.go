@@ -71,19 +71,30 @@ func (c *controller) Plans(ctx context.Context) (entity.Plans, error) {
 	if err != nil {
 		return entity.Plans{}, err
 	}
+	over, err := c.Repository.ListFreeDeletions(ctx)
+	if err != nil {
+		return entity.Plans{}, err
+	}
 	out, on := entity.Plans{Lacks: c.Terms.Lacks(), Undecided: undecided, Reopened: reopened, UnknownPrice: unknown, Canceled: canceled, Deletes: c.Deletes}, mapper.PlanCountsToEntity(counts)
 	// The first date comes first.
-	all, dates := mapper.FreeEndingsToEntity(ends)
-	if len(dates) > 0 {
-		out.FreeEnds, out.FreeEndsForAll = dates[0], dates[0].Organizations == all
+	all, kept, dates := mapper.FreeEndingsToEntity(ends)
+	for _, d := range dates {
+		// Those with another date for their data are of the same end.
+		if d.EndsAt.Equal(dates[0].EndsAt) {
+			out.FreeEnds.EndsAt, out.FreeEnds.Organizations = d.EndsAt, out.FreeEnds.Organizations+d.Organizations
+		}
 	}
+	all += kept
+	out.FreeEndsForAll = len(dates) > 0 && out.FreeEnds.Organizations == all
 	on[entity.PlanFree] = all // of the same moment as the date
+	// Whoever's plan has ended is seen to on its page.
+	_, ended := mapper.FreeDeletionsToEntity(over)
 	for _, row := range rows {
 		p := mapper.PlanToEntity(row)
 		if p.State == entity.PlanDeleted {
 			continue
 		}
-		if p.ID == entity.PlanFree && on[p.ID] == 0 && undecided == 0 {
+		if p.ID == entity.PlanFree && on[p.ID] == 0 && undecided == 0 && len(ended) == 0 {
 			// Nobody has it, and nobody can get it any more.
 			continue
 		}

@@ -6,6 +6,7 @@ package handler
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
@@ -14,7 +15,8 @@ import (
 )
 
 // Every route of Billing is an admin's by the authorization add-on's table: a
-// new one is added there too.
+// new one is added there too. That table goes by the organization worked in, so
+// what a person founded is not in it: the controller looks at each itself.
 func TestBillingIsAdminsOnly(t *testing.T) {
 	app := fiber.New()
 	Billing(Params{Controller: &fake{}})(app)
@@ -24,7 +26,11 @@ func TestBillingIsAdminsOnly(t *testing.T) {
 			continue
 		}
 		routes++
-		if !authz.AdminOnly(r.Name) {
+		if strings.HasPrefix(r.Name, "founded_subscription:") {
+			if authz.AdminOnly(r.Name) {
+				t.Errorf("%s is refused to a founder who is a member where they work now", r.Name)
+			}
+		} else if !authz.AdminOnly(r.Name) {
 			t.Errorf("%s %s (%q) is not in authz's table of the admins' routes", r.Method, r.Path, r.Name)
 		}
 	}

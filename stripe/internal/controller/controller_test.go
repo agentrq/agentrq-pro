@@ -30,6 +30,7 @@ import (
 	"github.com/agentrq/agentrq-pro/stripe/internal/repository"
 	"github.com/agentrq/agentrq-pro/stripe/internal/service"
 	"github.com/agentrq/agentrq-pro/stripe/internal/stripetest"
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 var (
@@ -136,6 +137,13 @@ func (b *broken) ListAccountsOf(ctx context.Context, organizations []int64) ([]m
 		return nil, err
 	}
 	return b.Repository.ListAccountsOf(ctx, organizations)
+}
+
+func (b *broken) ListFounded(ctx context.Context, userID int64) ([]model.Subscription, error) {
+	if err := b.fail("ListFounded"); err != nil {
+		return nil, err
+	}
+	return b.Repository.ListFounded(ctx, userID)
 }
 
 func (b *broken) AccountOf(ctx context.Context, organizationID int64) (int64, error) {
@@ -545,6 +553,7 @@ func startOn(t *testing.T, d gorm.Dialector) *world {
 	asked, err := service.New(service.Params{Account: stripetest.Account, Key: stripetest.Key, WebhookSecret: stripetest.Secret, URL: w.stripe.URL})
 	must(t, err)
 	w.controller = New(Params{
+		Count:      func(context.Context, addon.Count) {},
 		Inviting:   true,
 		Repository: w.repo, Service: asked, Now: func() time.Time { return w.at }, NewID: rand.Text, Origin: "https://app.example", Managed: true, Terms: accepted,
 		Every: time.Hour, Grace: 5 * time.Second,

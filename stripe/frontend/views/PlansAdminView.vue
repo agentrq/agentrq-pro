@@ -18,7 +18,7 @@
           <p class="text-xs text-gray-500 dark:text-zinc-400 mt-0.5">{{ about }}</p>
         </div>
         <PageActionButton v-if="answer && !plan && !canceled" data-test="plan-new" @click="open('new')">New plan</PageActionButton>
-        <button v-else-if="plan?.state === 'given' && !ending && plan.organizations" type="button" data-test="plan-end-free" :disabled="saving" :class="COMPACT_SECONDARY_BUTTON" class="shrink-0" @click="router.push({ query: { plan: plan.id, ending: 1 } })">End {{ plan.name }}</button>
+        <button v-else-if="plan?.state === 'given' && !ending" type="button" data-test="plan-end-free" :disabled="saving" :class="COMPACT_SECONDARY_BUTTON" class="shrink-0" @click="router.push({ query: { plan: plan.id, ending: 1 } })">End {{ plan.name }}</button>
         <div v-else-if="plan?.id && plan.state !== 'given'" class="flex gap-2 shrink-0">
           <button v-if="!plan.organizations" type="button" data-test="plan-delete" :disabled="saving" :class="COMPACT_SECONDARY_BUTTON" @click="deleting = true">Delete</button>
           <button type="button" data-test="plan-copy" :disabled="saving" :class="COMPACT_SECONDARY_BUTTON" @click="copy(toForm(plan, limits))">Copy plan</button>

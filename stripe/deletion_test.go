@@ -12,11 +12,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
 	"github.com/agentrq/agentrq-pro/stripe/internal/stripetest"
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addon/servertest"
 )
 
@@ -191,6 +193,107 @@ func TestDataIsDeletedAfterTheDays(t *testing.T) {
 		}
 		if lines > 1 {
 			t.Errorf("%d servers deleted it", lines)
+		}
+	})
+}
+
+// teaming has the servers of a test run teamsRoutes too, which stands in for
+// Teams, that runs with a license alone: routes with the names of its own.
+var teaming bool
+
+var teamsRoutes = addon.AddOn{Name: "teamroutes", Block: "teamroutes", Defaults: []byte("enabled: false\n"), Build: func(addon.Host) (addon.Parts, error) {
+	ok := func(c fiber.Ctx) error { return c.JSON(map[string]string{"name": "Engines"}) }
+	return addon.Parts{Routes: func(r fiber.Router) {
+		r.Get("/teams", ok).Name("team:list")
+		r.Post("/teams", ok).Name("team:create")
+		r.Get("/teams/:id", ok).Name("team:read")
+	}}, nil
+}}
+
+// After the end of Free the data goes on the day that an admin set, whatever the
+// environment says, once they were told twice. Until then, without a plan, they
+// can take their team along. An organization that is exempt keeps everything.
+func TestDataIsDeletedAfterFree(t *testing.T) {
+	pretend := stripetest.New(t)
+	stripeURL = pretend.URL
+	teaming = true
+	t.Cleanup(func() { stripeURL, teaming = "", false })
+	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
+		config["smtp"] = "enabled: true\nhost: 127.0.0.1\nport: 1\nusername: u\npassword: p\n"
+		s := start(t, config, true, stripetest.Key, pretend)
+		must(t, s.DB().Exec("UPDATE addon_stripe_plans SET state = 2 WHERE id = 2").Error)
+		calls := func(id int64, method, path, body string, want int) string {
+			t.Helper()
+			status, answer := s.Call(id, method, path, body)
+			if status != want {
+				t.Fatalf("%d: %s %s: %d %s", id, method, path, status, answer)
+			}
+			return answer
+		}
+		of := map[int64]int64{}
+		for id, name := range map[int64]string{bob: "Bob", eve: "Eve"} {
+			s.AddUser(id, name)
+			calls(id, "GET", "/organization", "", 200)
+			var organization int64
+			must(t, s.DB().Raw("SELECT organization_id FROM addon_authn_members WHERE id = user_id AND user_id = ?", id).Scan(&organization).Error)
+			of[id] = organization
+			must(t, s.DB().Exec("UPDATE addon_stripe_subscriptions SET status = 2, plan_id = 1, free_kept = ? WHERE organization_id = ?", id == eve, organization).Error)
+			calls(id, "POST", "/billing/refresh", "", 200)
+			s.AddWorkspace(id+1000, id, name+"'s work")
+			if made, refused := s.Agent(id, id+1000).Tool("task", "create", map[string]any{"title": name + "'s task", "body": "work"}); refused {
+				t.Fatal(made)
+			}
+		}
+		// Free is over for Bob, and his day is in two days.
+		ends := func(when time.Time) {
+			t.Helper()
+			now := time.Now().UTC()
+			must(t, s.DB().Exec("UPDATE addon_stripe_subscriptions SET status = 8, ended_at = ?, canceled_ended_at = ?, free_deletes_at = ?, canceled_told = 3, canceled_deletes_at = ?, canceled_notice_at = ? WHERE organization_id = ?", now.Add(-20*24*time.Hour).Truncate(time.Second), now.Add(-20*24*time.Hour).Truncate(time.Second), when, when, max(when.Unix(), 1), of[bob]).Error)
+		}
+		ends(time.Now().UTC().Add(48 * time.Hour))
+		calls(bob, "POST", "/billing/refresh", "", 200)
+		if body := calls(bob, "GET", "/billing", "", 200); !strings.Contains(body, `"closed":true`) || !strings.Contains(body, `"deletesAt":"`) {
+			t.Errorf("Bob's Billing page: %s", body)
+		}
+		for until := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			if status, _ := s.Call(bob, "GET", "/workspaces", ""); status == 403 {
+				break
+			}
+			if time.Now().After(until) {
+				t.Fatal("Bob is not closed")
+			}
+		}
+		if body := calls(bob, "GET", "/teams", "", 200); !strings.Contains(body, "Engines") {
+			t.Errorf("Bob's teams: %s", body)
+		}
+		// The export of a kind of data: this server has none of teams.
+		if status, body := s.Call(bob, "GET", "/data/team/export?of=1", ""); status == 403 {
+			t.Errorf("Bob cannot export a team: %s", body)
+		}
+		// Only that: neither the team itself nor another one.
+		calls(bob, "GET", "/teams/1", "", 403)
+		calls(bob, "POST", "/teams", `{"name":"Another"}`, 403)
+
+		had := func(id int64) (n int) {
+			t.Helper()
+			must(t, s.DB().Raw("SELECT COUNT(*) FROM workspaces WHERE user_id = ?", id).Scan(&n).Error)
+			return n
+		}
+		if had(bob) == 0 {
+			t.Fatal("Bob has no workspace")
+		}
+		ends(time.Now().UTC().Add(-time.Hour))
+		start(t, config, true, stripetest.Key, pretend)
+		for until := time.Now().Add(30 * time.Second); had(bob) != 0; time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(until) {
+				t.Fatal("it is not deleted")
+			}
+		}
+		if had(eve) == 0 {
+			t.Error("Eve is exempt, and has nothing")
+		}
+		if body := calls(bob, "GET", "/billing", "", 200); !strings.Contains(body, `"deletedAt":"`) || strings.Contains(body, `"deletesAt"`) {
+			t.Errorf("Bob's Billing page after it: %s", body)
 		}
 	})
 }

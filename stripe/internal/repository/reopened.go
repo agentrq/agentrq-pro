@@ -57,8 +57,10 @@ func (r *repository) SaveReopened(ctx context.Context, statuses []model.Status, 
 	// and once an admin has decided they are told anew.
 	set := canceledColumns(model.Subscription{UpdatedAt: now})
 	set["reopened"], set["readings"] = true, gorm.Expr("readings + 1")
+	set["free_deletes_at"], set["free_deletes_told"] = nil, nil
 	gone := goneColumns(now)
 	gone["reopened"], gone["readings"] = true, set["readings"]
+	gone["free_deletes_at"], gone["free_deletes_told"] = nil, nil
 	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		return errors.Join(
 			closed(tx, statuses).Where("canceled_deleted_at IS NULL").UpdateColumns(set).Error,
@@ -77,18 +79,22 @@ func (r *repository) CountReopened(ctx context.Context, statuses []model.Status)
 	return n, err
 }
 
+// freeColumns are those of an organization that gets the Free plan as free has
+// it. The subscription's id stays: it tells a later reading that this one was
+// over before.
+func freeColumns(free model.Subscription, now time.Time) map[string]any {
+	return map[string]any{
+		"reopened": false, "updated_at": now, "readings": gorm.Expr("readings + 1"),
+		"status": free.Status, "plan_id": free.PlanID, "plan_since": free.PlanSince, "price_id": "", "agent_price_id": "",
+		"seats": 0, "extra_agents": 0, "ended_at": nil, "paid_until": nil, "ends_at": nil,
+		"free_ends_at": nil, "free_told": 0, "free_told_at": nil, "free_notice_at": 0, "free_deletes_at": nil, "free_deletes_told": nil,
+	}
+}
+
 func (r *repository) SaveDecided(ctx context.Context, statuses []model.Status, free *model.Subscription, now time.Time) (int64, error) {
 	set := map[string]any{"reopened": false, "updated_at": now, "readings": gorm.Expr("readings + 1")}
 	if free != nil {
-		// The subscription's id stays: it tells a later reading that this one
-		// was over before.
-		for column, v := range map[string]any{
-			"status": free.Status, "plan_id": free.PlanID, "plan_since": free.PlanSince, "price_id": "", "agent_price_id": "",
-			"seats": 0, "extra_agents": 0, "ended_at": nil, "paid_until": nil, "ends_at": nil,
-			"free_ends_at": nil, "free_told": 0, "free_told_at": nil, "free_notice_at": 0,
-		} {
-			set[column] = v
-		}
+		set = freeColumns(*free, now)
 	}
 	res := reopened(r.conn(ctx), statuses).UpdateColumns(set)
 	return res.RowsAffected, res.Error

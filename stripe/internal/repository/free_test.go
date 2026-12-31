@@ -27,7 +27,7 @@ func TestFree(t *testing.T) {
 		}
 		set := func(which model.FreeWhich, at *time.Time, now time.Time, want int64) {
 			t.Helper()
-			if n, err := r.SaveFreeEnd(ctx, which, at, now); err != nil || n != want {
+			if n, err := r.SaveFreeEnd(ctx, which, model.FreeDates{EndsAt: at}, now); err != nil || n != want {
 				t.Errorf("%+v: set for %d, %v", which, n, err)
 			}
 		}
@@ -35,7 +35,7 @@ func TestFree(t *testing.T) {
 		set(model.FreeWhich{}, &soon, now, 3)
 		set(model.FreeWhich{OrganizationID: 2}, &late, now, 1)
 		set(model.FreeWhich{OrganizationID: 4}, &late, now, 0)
-		set(model.FreeWhich{EndsAt: &late}, nil, now, 1)
+		set(model.FreeWhich{FreeDates: model.FreeDates{EndsAt: &late}}, nil, now, 1)
 
 		endings, err := r.ListFreeEndings(ctx)
 		slices.SortFunc(endings, func(a, b model.FreeEnding) int { return int(a.Organizations - b.Organizations) })

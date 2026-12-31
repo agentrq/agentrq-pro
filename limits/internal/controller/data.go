@@ -19,6 +19,7 @@ import (
 	"github.com/agentrq/agentrq-pro/limits/internal/mapper"
 	"github.com/agentrq/agentrq-pro/limits/internal/model"
 	"github.com/agentrq/agentrq-pro/limits/internal/repository"
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 const (
@@ -119,6 +120,11 @@ func (d *Data) Run(ctx context.Context) {
 	for ctx.Err() == nil {
 		func() {
 			defer recovered.Log("limits: deleting old finished tasks")
+			end, ok := addon.Round(ctx)
+			if !ok {
+				return
+			}
+			defer end()
 			if err := d.once(ctx); err != nil && ctx.Err() == nil {
 				zlog.Warn().Err(err).Msg("[limits] deleting old finished tasks failed; trying again later")
 			}

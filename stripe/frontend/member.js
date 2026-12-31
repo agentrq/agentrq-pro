@@ -16,11 +16,17 @@ const BILLING_TAB = 'addon-stripe-billing'
 // the app anew, and a role that changes is read at the next of these pages.
 let member = false
 
+// Whether an organization is their own, whose subscription ends with it and
+// with their account.
+let founder = false
+
 export const isMember = () => member
+export const isFounder = () => founder
 
 /** Forgets what was read, as for the next person. */
 export function forgetMember() {
   member = false
+  founder = false
 }
 
 /** The router guard: where a member is sent instead of Billing, else nothing. */
@@ -30,8 +36,12 @@ export async function memberLanding(to) {
   try {
     [accounts, me] = await Promise.all([fetchAccounts(), fetchUser()])
   } catch {
-    return // The server refuses a member whatever the page shows.
+    // The server refuses a member whatever the page shows. What is lost with a
+    // subscription is better said to one who has none than not at all.
+    founder = true
+    return
   }
+  founder = accounts.some((a) => a.founder)
   const current = me.accountId || me.id
   member = accounts.find((a) => a.accountId === current)?.role === 'member'
   const billing = to.path === '/billing' || to.query.tab === BILLING_TAB

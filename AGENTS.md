@@ -61,6 +61,9 @@ go test ./...                       # the add-ons' Go tests
 npm run test:coverage               # their web tests
 ```
 
+- **A timed job begins each round with `addon.Round`**, before it reads, and
+  ends it before it waits. Without it a job works on through maintenance mode:
+  a webhook delivery is sent, cannot be marked as sent, and is sent again.
 - **Coverage is 100%, and a Go package counts only what its own tests run.**
   Code moved to another package needs its tests there.
 - **Database code runs on SQLite and on Postgres.** Without

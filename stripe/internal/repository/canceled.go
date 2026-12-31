@@ -42,10 +42,13 @@ func (r *repository) ListCanceledDue(ctx context.Context, now time.Time, most in
 	db := r.conn(ctx)
 	// Also whoever was told nothing, and nobody is to look at: what they had may
 	// have been deleted before they could work again.
-	other := canceled(db).Select("organization_id").Where("canceled_ended_at IS NULL OR canceled_ended_at <> ended_at OR canceled_told = ? AND canceled_notice_at = 0", model.CanceledUntold)
+	const unseen = "canceled_ended_at IS NULL OR canceled_ended_at <> ended_at OR canceled_told = ? AND canceled_notice_at = 0"
+	other := canceled(db).Select("organization_id").Where(unseen, model.CanceledUntold)
+	// After Free only where there is a date: without one there is nothing to tell.
+	free := freeOver(db).Select("organization_id").Where("free_deletes_at IS NOT NULL").Where(unseen, model.CanceledUntold)
 	// What a later release wrote is left to that release.
 	err = db.Where("status <= ? AND canceled_told <= ?", model.StatusLast, model.CanceledLast).
-		Where("canceled_notice_at > 0 AND canceled_notice_at <= ? OR organization_id IN (?)", now.Unix(), other).
+		Where("canceled_notice_at > 0 AND canceled_notice_at <= ? OR organization_id IN (?) OR organization_id IN (?)", now.Unix(), other, free).
 		Order("canceled_notice_at, organization_id").Limit(most).Find(&out).Error
 	return out, err
 }
@@ -98,9 +101,9 @@ func (r *repository) HoldDeletions(ctx context.Context, plan int16) error {
 	return r.conn(ctx).Model(&model.Plan{}).Where("id = ?", plan).UpdateColumn("seen_at", gorm.Expr("seen_at")).Error
 }
 
-func (r *repository) CountDeletions(ctx context.Context, organizationID int64, since, now time.Time) (n model.Deletions, err error) {
+func (r *repository) CountDeletions(ctx context.Context, organizationID int64, since, sinceFree, now time.Time) (n model.Deletions, err error) {
 	err = r.conn(ctx).Model(&model.Subscription{}).Where("canceled_deleted_at IS NOT NULL OR canceled_deleting_at IS NOT NULL").
-		Select("COUNT(CASE WHEN canceled_deleted_at > ? THEN 1 END) AS done, COUNT(CASE WHEN canceled_deleting_at IS NOT NULL AND canceled_notice_at > ? AND organization_id <> ? THEN 1 END) AS running", since, now.Unix(), organizationID).
+		Select("COUNT(CASE WHEN canceled_deleted_at > ? AND status <> 8 THEN 1 END) AS done, COUNT(CASE WHEN canceled_deleted_at >= ? AND status = 8 THEN 1 END) AS after_free, COUNT(CASE WHEN canceled_deleting_at IS NOT NULL AND canceled_notice_at > ? AND organization_id <> ? THEN 1 END) AS running", since, sinceFree, now.Unix(), organizationID).
 		Scan(&n).Error
 	return n, err
 }
@@ -109,7 +112,11 @@ func (r *repository) CountDeletions(ctx context.Context, organizationID int64, s
 // deleted at the time at: nobody has read it since it had readings. Once one of
 // its accounts is emptied a reading stops nothing.
 func stillDue(db *gorm.DB, claim model.Subscription, readings int64, at time.Time) *gorm.DB {
-	return canceled(db).
+	over := canceled(db)
+	if claim.Status == model.StatusFreeEnded {
+		over = freeOver(db).Where("free_deletes_at IS NOT NULL")
+	}
+	return over.Where("free_kept = ?", false).
 		Where("addon_stripe_subscriptions.organization_id = ? AND canceled_notice_at = ? AND canceled_ended_at = ? AND ended_at = canceled_ended_at", claim.OrganizationID, claim.CanceledNoticeAt, claim.CanceledEndedAt).
 		Where("canceled_told = ? AND canceled_deletes_at <= ? AND canceled_deleting_at IS NOT NULL", model.CanceledWarned, at).
 		Where("(readings = ? OR canceled_emptied_at IS NOT NULL) AND checkout_plan_id = 0 AND (payable_until IS NULL OR payable_until < ?)", readings, at)
@@ -124,12 +131,15 @@ func (r *repository) SaveDeleted(ctx context.Context, is, claim model.Subscripti
 	set := canceledColumns(is)
 	// A reading that is under way read the row before: it is overtaken.
 	set["readings"], set["canceled_emptied_at"] = gorm.Expr("readings + 1"), nil
+	// What they make from here on, as while no plan is on sale, has no date.
+	set["free_deletes_at"] = nil
 	res := stillDue(r.conn(ctx), claim, readings, is.UpdatedAt).UpdateColumns(set)
 	return res.RowsAffected == 1, res.Error
 }
 
 func (r *repository) SaveCanceledUndated(ctx context.Context, due time.Time) error {
-	return r.conn(ctx).Model(&model.Subscription{}).Where("canceled_told IN ? AND canceled_deletes_at IS NOT NULL", []model.CanceledTold{model.CanceledToldDate, model.CanceledWarned}).
+	// Not after Free: that date is an admin's, and none of the setting's.
+	return r.conn(ctx).Model(&model.Subscription{}).Where("status <> ? AND canceled_told IN ? AND canceled_deletes_at IS NOT NULL", model.StatusFreeEnded, []model.CanceledTold{model.CanceledToldDate, model.CanceledWarned}).
 		UpdateColumns(map[string]any{"canceled_deletes_at": nil, "canceled_due_at": nil, "canceled_notice_at": due.Unix()}).Error
 }
 

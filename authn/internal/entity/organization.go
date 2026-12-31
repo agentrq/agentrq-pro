@@ -144,6 +144,9 @@ type Workplace struct {
 	// Name is the organization's.
 	Name string
 	Role Role
+	// Founder is whether the organization is their own, and goes with their
+	// account.
+	Founder bool
 }
 
 // NamedFor is w as a person is shown it, theirs whether its organization is

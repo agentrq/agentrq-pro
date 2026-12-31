@@ -30,6 +30,9 @@ func Admin(p Params) func(fiber.Router) {
 		r.Get("/free", p.freePlan)
 		r.Put("/free", p.endFree)
 		r.Post("/free/find", p.findFree)
+		r.Get("/free/organizations", p.freeOrganizations)
+		r.Put("/free/deletion", p.deleteFree)
+		r.Put("/free/keep", p.keepFree)
 		r.Get("/canceled", p.canceled)
 		r.Get("/canceled/:id/contents", p.canceledContents)
 	}
@@ -118,7 +121,7 @@ func failed(c fiber.Ctx, err error) error {
 		return refused(c, http.StatusBadRequest, wrong.Text, wrong.Field)
 	case errors.Is(err, entity.ErrNoPlan):
 		return refused(c, http.StatusNotFound, err.Error(), "")
-	case errors.Is(err, entity.ErrChanged), errors.Is(err, entity.ErrOtherwise), errors.Is(err, entity.ErrStops), errors.Is(err, entity.ErrInUse), errors.Is(err, entity.ErrFreeStays):
+	case errors.Is(err, entity.ErrChanged), errors.Is(err, entity.ErrOtherwise), errors.Is(err, entity.ErrStops), errors.Is(err, entity.ErrInUse), errors.Is(err, entity.ErrFreeStays), errors.Is(err, entity.ErrEmptying):
 		return refused(c, http.StatusConflict, err.Error(), "")
 	case errors.Is(err, entity.ErrRefused), errors.Is(err, entity.ErrNotSaved):
 		// Not a 502, whose page a proxy may put in the place of this answer.

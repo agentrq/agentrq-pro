@@ -149,6 +149,28 @@ func TestRefuse(t *testing.T) {
 	}
 }
 
+// It goes on until the time paid for is over, and Stripe has none with a
+// schedule end so.
+func TestCancelAtEnd(t *testing.T) {
+	ctx := context.Background()
+	pretend, s := selling(t)
+	pretend.Hold("cus_1", stripetest.Subscription{ID: "sub_1", Status: "active", Seats: 1, PaidUntil: paidUntil})
+	if err := s.CancelAtEnd(ctx, "sub_1"); err != nil {
+		t.Error(err)
+	}
+	if is := one(t, s); is.Over || is.Status != StatusActive || !is.EndsAt.Equal(is.PaidUntil) || len(pretend.Canceled()) != 0 {
+		t.Errorf("%+v", is)
+	}
+	pretend.Hold("cus_1", stripetest.Subscription{ID: "sub_1", Status: "active", Seats: 1, PaidUntil: paidUntil, Schedule: "s_1"})
+	if err := s.CancelAtEnd(ctx, "sub_1"); !errors.Is(err, ErrNoAnswer) || !one(t, s).EndsAt.IsZero() {
+		t.Errorf("with a schedule: %v", err)
+	}
+	pretend.Fail(http.StatusInternalServerError)
+	if err := s.CancelAtEnd(ctx, "sub_1"); !errors.Is(err, ErrAway) || !errors.Is(err, ErrUnsure) {
+		t.Errorf("without Stripe: %v", err)
+	}
+}
+
 // Of two made in the same second, one alone is the newest, however the list has
 // them: it is never both.
 func TestCheckoutsOfOneSecond(t *testing.T) {
