@@ -348,6 +348,11 @@ func (d *deletions) Start(ctx context.Context) error {
 // pass empties what is still to be emptied; what fails is tried again.
 func (d *deletions) pass(ctx context.Context) {
 	defer recovered.Log("authn: emptying the accounts of deleted organizations")
+	end, ok := addon.Round(ctx)
+	if !ok {
+		return
+	}
+	defer end()
 	if err := d.Empty(ctx); err != nil && ctx.Err() == nil {
 		zlog.Warn().Err(err).Msg("[authn] a deleted organization's account could not be emptied yet; it is tried again")
 	}
