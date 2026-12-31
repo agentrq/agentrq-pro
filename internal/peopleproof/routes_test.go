@@ -84,20 +84,20 @@ var routes = map[string]route{
 	// The machine of an account somebody left is let back in by its holder.
 	"POST /api/v1/machines/:id/confirm": with("heldMachine", `{"connectedFrom":"192.0.2.1"}`),
 	// The link in a mailing is its own credential.
-	"GET /api/v1/email/unsubscribe":  nobody,
-	"POST /api/v1/email/unsubscribe": nobody,
-	// Maintenance mode, which the page asks for before anybody signs in.
-	"GET /api/v1/maintenance":                nobody,
-	"GET /admin/v1/maintenance/":             operator,
-	"PUT /admin/v1/maintenance/":             operator,
-	"POST /admin/v1/maintenance/start":       operator,
-	"POST /admin/v1/maintenance/end":         operator,
+	"GET /api/v1/email/unsubscribe":          nobody,
+	"POST /api/v1/email/unsubscribe":         nobody,
 	"GET /admin/v1/email/mailings/":          operator,
 	"POST /admin/v1/email/mailings/preview":  operator,
 	"POST /admin/v1/email/mailings/test":     operator,
 	"PUT /admin/v1/email/mailings/rate":      operator,
 	"POST /admin/v1/email/mailings/:id/send": {of: ofOperator, ids: "=1"},
 	"POST /admin/v1/email/mailings/:id/stop": {of: ofOperator, ids: "=1"},
+	// Maintenance mode: everybody is told of it, only the operator switches it.
+	"GET /api/v1/maintenance":          nobody,
+	"GET /admin/v1/maintenance/":       operator,
+	"PUT /admin/v1/maintenance/":       operator,
+	"POST /admin/v1/maintenance/start": operator,
+	"POST /admin/v1/maintenance/end":   operator,
 	// Signing in.
 	"POST /api/v1/auth/refresh/account":                 {of: ofPerson, body: `{"accountId":"{account}"}`},
 	"POST /api/v1/auth/invitation":                      {of: ofNobody, body: `{"token":"not-a-token"}`},

@@ -163,7 +163,8 @@ test('a stranger gets nothing; any member can invite, rename, remove, leave and 
   await owner.goto(`/teams/${team.id}/tasks/active`)
   await expect(owner.getByText(/You're no longer in/)).toBeVisible()
   await expect(owner).not.toHaveURL(/\/teams\//)
-  await expect(owner.getByText(title)).toHaveCount(0)
+  // Me opens on their own tasks, and this one is of their own workspace.
+  await expect(owner.getByText(title).first()).toBeVisible()
 
   for (const p of [bea, cy, dee]) await p.context.close()
 })
