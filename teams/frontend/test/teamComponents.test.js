@@ -743,19 +743,23 @@ describe('the picker', () => {
     await pick(many);
     trigger().getBoundingClientRect = () => ({ left: 340, right: 382, top: 700, bottom: 738, width: 42, height: 38 });
     Element.prototype.getBoundingClientRect = function getBoundingClientRect() {
-      return { left: parseFloat(this.style.left) || 0, top: parseFloat(this.style.top) || 0, width: 256, height: 40 + this.querySelectorAll('[role=option]').length * 30 };
+      const menuHeight = 40 + this.querySelectorAll('[role=option]').length * 30;
+      const bottom = window.innerHeight - (parseFloat(this.style.bottom) || 0);
+      return { left: parseFloat(this.style.left) || 0, top: bottom - menuHeight, bottom, width: 256, height: menuHeight };
     };
     try {
       await click(trigger());
       const menu = $('[data-test=picker-menu]');
       expect(menu.style.position).toBe('fixed');
       expect(menu.style.left).toBe(`${390 - 256 - 8}px`);
-      expect(menu.style.top).toBe(`${700 - 8 - 40 - many.length * 30}px`);
+      // Above a trigger this low, and held by its foot, which stays there.
+      const foot = `${768 - (700 - 8)}px`;
+      expect([menu.style.top, menu.style.bottom]).toEqual(['auto', foot]);
       const search = $('[data-test=picker-search]');
       search.value = 'golf';
       search.dispatchEvent(new Event('input'));
       await flush();
-      expect(menu.style.top).toBe(`${700 - 8 - 40 - 30}px`);
+      expect([menu.style.top, menu.style.bottom]).toEqual(['auto', foot]);
       const label = $('[data-test=picker-option-label]');
       Object.defineProperty(label, 'clientWidth', { configurable: true, value: 50 });
       Object.defineProperty(label, 'scrollWidth', { configurable: true, value: 90 });
