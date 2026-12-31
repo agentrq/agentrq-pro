@@ -137,6 +137,12 @@ test('a stranger gets nothing; any member can invite, rename, remove, leave and 
 
   // 6. Any member can remove another, the one who made the team included:
   //    Bea removes the root user, after asking, and the log says so.
+  //    A workspace of Bea's is in the team by then, for the root user to see.
+  const beaWs = await createWorkspace(bea.page, unique('bea-ws'))
+  expect((await share(bea.page, beaWs.id, team.id)).status()).toBe(200)
+  const beaTitle = unique('Bea task')
+  await createTask(bea.page, beaWs.id, beaTitle)
+  expect(await teamTitles(owner, team.id)).toContain(beaTitle)
   const { members: now } = await ok(await bea.page.request.get(`${t}/members`), 'listing members')
   const maker = now.find((m) => String(m.userId) !== String(bea.userId))
   await bea.page.goto(`/teams/${team.id}/settings?tab=members`)
@@ -162,8 +168,17 @@ test('a stranger gets nothing; any member can invite, rename, remove, leave and 
   expect((await bea.page.request.get(t)).status()).toBe(404)
   await owner.goto(`/teams/${team.id}/tasks/active`)
   await expect(owner.getByText(/You're no longer in/)).toBeVisible()
-  await expect(owner).not.toHaveURL(/\/teams\//)
-  await expect(owner.getByText(title)).toHaveCount(0)
+  // Me opens on their own tasks: the one they had shared is theirs still, in
+  // their own workspace. Of the team's, nothing is left on the page.
+  await expect(owner).toHaveURL(/\/tasks\/active$/)
+  const kept = owner.getByRole('heading', { name: title })
+  await expect(kept).toHaveCount(1)
+  await expect(kept.locator('..').getByTestId('task-workspace')).toHaveText(workspace.name)
+  await expect(owner.getByTestId('team-mode-bar')).toHaveCount(0)
+  await expect(owner.getByTestId('team-workspace')).toHaveCount(0)
+  for (const theirs of [renamedTo, team.name, beaWs.name, beaTitle, cyWs.name, cyTitle]) {
+    await expect(owner.getByText(theirs), `${theirs}, of the team's, on the page`).toHaveCount(0)
+  }
 
   for (const p of [bea, cy, dee]) await p.context.close()
 })

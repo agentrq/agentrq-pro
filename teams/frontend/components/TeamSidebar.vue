@@ -5,8 +5,8 @@
 -->
 
 <!-- The sidebar in team mode: the team's pages, then its workspaces.
-     Members' shared workspaces of the same name are one team workspace, shown
-     with each owner's avatar. The same rows and classes as the Me sidebar, so
+     Members' shared workspaces of the same name are one team workspace, with
+     each member's current task under it. The same rows as the Me sidebar, so
      the two read as one app. -->
 <template>
   <div class="space-y-0.5" data-test="team-sidebar">
@@ -31,40 +31,55 @@
       <p v-if="loaded && workspaces.length === 0" data-test="team-sidebar-empty" class="px-2 py-1 text-[11px] text-gray-400 dark:text-zinc-500">
         Nothing shared yet.
       </p>
-      <div v-for="g in workspaces" :key="g.name" class="relative group/row">
-        <router-link :to="link({ path: tasksPage, query: { workspace: g.name } })"
-                     data-test="team-workspace"
-                     @mouseenter="showTooltip($event, g.name)" @mouseleave="hideTooltip"
-                     class="flex items-center gap-2.5 pl-2 py-1.5 text-xs transition-all duration-150 rounded-md"
-                     :class="[rowClass(route.query.workspace === g.name || settingsOf(g)), g.teamWorkspaceId ? 'pr-7' : 'pr-2']">
-          <span class="truncate flex-1">{{ g.name }}</span>
-          <span class="flex -space-x-1 shrink-0">
-            <OwnerAvatar v-for="o in g.owners.slice(0, 3)" :key="o.userId ?? o.id" :owner="o" />
-            <span v-if="g.owners.length > 3" class="text-[9px] text-gray-400 dark:text-zinc-500 pl-1.5">+{{ g.owners.length - 3 }}</span>
-          </span>
-        </router-link>
-        <!-- Its settings. Always there on a touch screen; on a pointer, on
-             hover or focus, as a Me workspace's actions are. -->
-        <router-link v-if="g.teamWorkspaceId" :to="teamWorkspaceSettings(teamId, g.teamWorkspaceId)"
-                     data-test="team-workspace-settings" :aria-label="`${g.name} settings`" title="Settings"
-                     class="absolute right-1 top-1/2 -translate-y-1/2 p-0.5 rounded text-gray-400 dark:text-zinc-500 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-300/60 dark:hover:bg-zinc-600 opacity-100 md:opacity-0 md:group-hover/row:opacity-100 focus:opacity-100">
-          <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" :d="COG" />
-          </svg>
-        </router-link>
+      <div v-for="g in workspaces" :key="g.name" class="pb-1" data-test="team-group">
+        <SidebarWorkspaceRow :to="link({ path: tasksPage, query: { workspace: g.name } })" data-test="team-workspace" :name="g.name"
+                             :open="(route.query.workspace === g.name && !route.params.taskId) || settingsOf(g)"
+                             :working="workingIn(g)" :of="g.workspaceIds.length" :rows="currentIn(g).length ? 'tasks' : ''" :folded="isFolded(foldKey(g))" @fold="toggleFold(foldKey(g))"
+                             @mouseenter="showTooltip($event, g.name)" @mouseleave="hideTooltip">
+          <template #icon>
+            <svg class="size-3 text-gray-400 dark:text-zinc-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="WORKSPACE_ICON" /></svg>
+          </template>
+          <template #end>
+            <span class="flex -space-x-1 shrink-0">
+              <OwnerAvatar v-for="o in g.owners.slice(0, 3)" :key="o.userId ?? o.id" :owner="o" />
+              <span v-if="g.owners.length > 3" class="text-[9px] text-gray-400 dark:text-zinc-500 pl-1.5">+{{ g.owners.length - 3 }}</span>
+            </span>
+          </template>
+          <!-- Its settings, where a Me workspace has its actions. -->
+          <template v-if="g.teamWorkspaceId" #menu>
+            <router-link :to="teamWorkspaceSettings(teamId, g.teamWorkspaceId)" data-test="team-workspace-settings" :aria-label="`${g.name} settings`" title="Settings"
+                         :class="[SIDEBAR_ROW_BUTTON, currentIn(g).length ? 'right-[26px]' : 'right-1']">
+              <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" :d="COG" />
+              </svg>
+            </router-link>
+          </template>
+        </SidebarWorkspaceRow>
+        <SidebarTaskRow v-for="(t, i) in rowsOf(g)" :key="t.id" data-test="team-member-task" :task="t.title" :tone="t.status" :name="t.owner?.name || t.owner?.email"
+                        :to="link({ path: `/tasks/active/${t.workspaceId}/${t.id}`, query: { workspace: g.name } })"
+                        :open="String(route.params.taskId) === String(t.id)" :first="i === 0" :last="i === rowsOf(g).length - 1">
+          <template #icon><OwnerAvatar :owner="t.owner" /></template>
+        </SidebarTaskRow>
       </div>
     </template>
   </div>
 </template>
 
 <script setup>
-import { computed, watch } from 'vue';
+import { computed, onMounted, onUnmounted, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { useTeamStore } from '../teamStore';
-import { lostTeam, mePath, teamWorkspaceList, teamWorkspaceSettings, useTeamMode } from '../useTeamMode';
+import { lostTeam, mePath, teamEvent, teamWorkspaceList, teamWorkspaceSettings, useTeamMode } from '../useTeamMode';
 import { useTasksPage } from '../../../agentrq/frontend/src/composables/useTaskView';
 import { useServerWait } from '../../../agentrq/frontend/src/composables/useServerWait';
+import { useFoldedRows } from '../../../agentrq/frontend/src/composables/useFoldedRows';
+import { coalesce, currentTask } from '../../../agentrq/frontend/src/composables/useWorkspaceOverview';
+import { useEventBus } from '../../../agentrq/frontend/src/useEventBus';
+import { SIDEBAR_ROW_BUTTON } from '../../../agentrq/frontend/src/utils/formStyles';
+import { WORKSPACE_ICON } from '../../../agentrq/frontend/src/utils/icons';
 import OwnerAvatar from '../../../agentrq/frontend/src/components/OwnerAvatar.vue';
+import SidebarTaskRow from '../../../agentrq/frontend/src/components/SidebarTaskRow.vue';
+import SidebarWorkspaceRow from '../../../agentrq/frontend/src/components/SidebarWorkspaceRow.vue';
 import { useAddOns } from '../../../agentrq/frontend/src/addOnRegistry';
 import { teamSections } from '../registry';
 
@@ -107,6 +122,21 @@ const shownItems = computed(() => [
 const loaded = computed(() => teamId.value in store.workspacesByTeam);
 const workspaces = computed(() => teamWorkspaceList(store.workspacesOf(teamId.value)));
 
+// Each member's current task in a team workspace, by the workspace it is in: a
+// fork of theirs is one more. One with no task is only counted.
+const currentIn = (g) => g.workspaceIds.map((id) => currentTask(store.currentTasksOf(teamId.value).filter((t) => String(t.workspaceId) === id))).filter(Boolean);
+const workingIn = (g) => currentIn(g).filter((t) => t.status === 'ongoing').length;
+const { isFolded, toggleFold } = useFoldedRows();
+const foldKey = (g) => `team:${g.teamWorkspaceId || g.name}`;
+const rowsOf = (g) => (isFolded(foldKey(g)) ? [] : currentIn(g));
+
+const TASK_EVENTS = new Set(['task.created', 'task.updated', 'task.deleted', 'status.updated']);
+const refreshTasks = coalesce(() => (teamId.value ? store.loadCurrentTasks(teamId.value) : undefined));
+const { connect, disconnect, onEvent } = useEventBus(undefined, { buffer: false });
+onEvent((ev) => { if (TASK_EVENTS.has(teamEvent(ev, teamId.value)?.type)) refreshTasks(); });
+onMounted(connect);
+onUnmounted(disconnect);
+
 // Tried again while the server is away; another team drops the one waiting.
 const { read, abandon } = useServerWait();
 watch(teamId, async (id) => {
@@ -114,6 +144,7 @@ watch(teamId, async (id) => {
   if (!id) return;
   try {
     await read(() => store.loadWorkspaces(id));
+    refreshTasks();
   } catch (err) {
     // Removed from the team, or it is gone: back to Me, saying so (§9).
     if (lostTeam(err)) leaveTeam();
