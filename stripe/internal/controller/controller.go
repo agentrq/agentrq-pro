@@ -533,14 +533,24 @@ func (c *controller) run(ctx context.Context) {
 	t := time.NewTicker(c.Every)
 	defer t.Stop()
 	for {
-		c.endAll(ctx)
-		c.dropRecords(ctx)
-		if err := c.readDue(ctx); err != nil && ctx.Err() == nil {
-			zlog.Warn().Err(err).Msg("[stripe] keeping up with Stripe failed; everybody goes on with the last known state, and it is tried again")
-		}
+		c.keepUp(ctx)
 		if !c.rest(ctx, t.C) {
 			return
 		}
+	}
+}
+
+// keepUp is one round of run.
+func (c *controller) keepUp(ctx context.Context) {
+	end, ok := addon.Round(ctx)
+	if !ok {
+		return
+	}
+	defer end()
+	c.endAll(ctx)
+	c.dropRecords(ctx)
+	if err := c.readDue(ctx); err != nil && ctx.Err() == nil {
+		zlog.Warn().Err(err).Msg("[stripe] keeping up with Stripe failed; everybody goes on with the last known state, and it is tried again")
 	}
 }
 
@@ -580,7 +590,7 @@ func (c *controller) rest(ctx context.Context, tick <-chan time.Time) bool {
 		case <-tick:
 			return true
 		case <-c.Deleted:
-			c.endAll(ctx)
+			inRound(ctx, func() { c.endAll(ctx) })
 		}
 	}
 }

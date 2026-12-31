@@ -552,9 +552,13 @@
   silent after that, the person is told that the change may be gone
   (`ErrOnlyTakenBack`), never that nothing changed.
 - **The dialog is `deletionDialog`**, which AgentRQ's account settings and authn's
-  Organization tab both draw in the place of their own. An AgentRQ without that
-  place shows its own dialog, with the sentence of `keptAtDeletion`: once the pin
-  has it, take "To use the rest of the time…" out of `ENDS`, as the dialog says it.
+  Organization tab both draw in the place of their own. The sentence of
+  `keptAtDeletion` stands under "Delete now" there, and says only what is lost.
+- **Each job's round is an `addon.Round`, and what ends or deletes something has
+  one of its own that begins with `seen`** (`see`). Maintenance waits 30 seconds
+  for a round and then holds it at its next write: in one round for everything,
+  a long run of emails held for hours would go on to delete at once what came due
+  meanwhile, though nobody could have chosen a plan.
 - **One that ends only after another payment counts as running** (`PaysAgain`):
   cancelling moves its end to the paid day. Tried in the sandbox with Managed
   Payments, as was cancelling twice and taking it back.

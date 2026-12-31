@@ -293,33 +293,7 @@ func (c *controller) runNotices(ctx context.Context) {
 	defer t.Stop()
 	var anew time.Time
 	for {
-		// Again each day: an older server that still ran may have written over it.
-		if now := c.Now(); !now.Before(anew) {
-			c.canceledAnew(ctx)
-			anew = now.Add(day)
-		}
-		// First, as a date that nobody could act on does not count.
-		err := c.seen(ctx)
-		free := err
-		if free == nil {
-			free = c.seeToFree(ctx)
-		}
-		if free != nil && ctx.Err() == nil {
-			zlog.Warn().Err(free).Msg("[stripe] the Free plans that end could not be seen to; it is tried again")
-		}
-		err = errors.Join(err, c.dropDates(ctx))
-		if err == nil {
-			err = c.seeToCanceled(ctx)
-		}
-		if err != nil && ctx.Err() == nil {
-			zlog.Warn().Err(err).Msg("[stripe] those whose subscription ended could not all be seen to, and nothing of theirs is deleted; it is tried again")
-		}
-		if err := c.seeToPayments(ctx); err != nil && ctx.Err() == nil {
-			zlog.Warn().Err(err).Msg("[stripe] not everybody could be told of their next payment, or of the end of their subscription; it is tried again")
-		}
-		if err := c.endFormerAdmins(ctx); err != nil && ctx.Err() == nil {
-			zlog.Warn().Err(err).Msg("[stripe] a payment page that a former admin opened could not be closed; it is tried again")
-		}
+		c.see(ctx, &anew)
 		select {
 		case <-ctx.Done():
 			return
@@ -327,6 +301,55 @@ func (c *controller) runNotices(ctx context.Context) {
 		case <-c.notices:
 		}
 	}
+}
+
+// inRound does work as a round of the server's jobs, which waits while the
+// server is in maintenance, and not at all once it stops.
+func inRound(ctx context.Context, work func()) {
+	if end, ok := addon.Round(ctx); ok {
+		defer end()
+		work()
+	}
+}
+
+// see is one time of runNotices. anew is when what ended is looked at again.
+// Maintenance waits only so long for a round, and then holds it at its next
+// write, for hours maybe. So what ends or deletes something has a round of its
+// own, and seen is first in it: whoever could not act meanwhile gets that time
+// back.
+func (c *controller) see(ctx context.Context, anew *time.Time) {
+	inRound(ctx, func() {
+		// Again each day: an older server that still ran may have written over it.
+		if now := c.Now(); !now.Before(*anew) {
+			c.canceledAnew(ctx)
+			*anew = now.Add(day)
+		}
+		// First, as a date that nobody could act on does not count.
+		err := c.seen(ctx)
+		if err == nil {
+			err = c.seeToFree(ctx)
+		}
+		if err != nil && ctx.Err() == nil {
+			zlog.Warn().Err(err).Msg("[stripe] the Free plans that end could not be seen to; it is tried again")
+		}
+	})
+	inRound(ctx, func() {
+		err := errors.Join(c.seen(ctx), c.dropDates(ctx))
+		if err == nil {
+			err = c.seeToCanceled(ctx)
+		}
+		if err != nil && ctx.Err() == nil {
+			zlog.Warn().Err(err).Msg("[stripe] those whose subscription ended could not all be seen to, and nothing of theirs is deleted; it is tried again")
+		}
+	})
+	inRound(ctx, func() {
+		if err := c.seeToPayments(ctx); err != nil && ctx.Err() == nil {
+			zlog.Warn().Err(err).Msg("[stripe] not everybody could be told of their next payment, or of the end of their subscription; it is tried again")
+		}
+		if err := c.endFormerAdmins(ctx); err != nil && ctx.Err() == nil {
+			zlog.Warn().Err(err).Msg("[stripe] a payment page that a former admin opened could not be closed; it is tried again")
+		}
+	})
 }
 
 // seeToFree sends the emails that are due, and ends the plans that are.
