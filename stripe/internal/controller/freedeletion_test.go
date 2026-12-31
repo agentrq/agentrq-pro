@@ -896,6 +896,49 @@ func TestFreeNamedAnewAfterTheFirstEmail(t *testing.T) {
 	w.deleteFree(t, entity.DeleteFree{DeletesAt: thenGone.Add(week)})
 	says("over", w.told(t, 34*day), "10: Your Beta plan has ended")
 	says("before the deletion", w.told(t, thenGone.Add(week).Sub(now)-warningDue), "10: Your data is deleted from ")
+	w.keep(t, 1, true)
+	says("given back", w.after(t, thenGone.Add(week).Sub(now)-day), "10: Your Beta plan goes on")
+}
+
+// An email that the mail server took without an answer may have gone, with the
+// old name in it.
+func TestFreeNamedAnewAfterASilentEmail(t *testing.T) {
+	w := sold(t, 1)
+	send, forever := w.Email, make(chan struct{})
+	t.Cleanup(func() { close(forever) })
+	w.Email = func(context.Context, int64, string, string) error { <-forever; return nil }
+	w.mailTime = 20 * time.Millisecond
+	w.end(t, entity.EndFree{EndsAt: theEnd})
+	w.after(t, 0)
+	w.Email, w.mailTime = send, time.Minute
+	w.at = now.Add(time.Hour)
+	w.called(t, "Beta")
+	if got := w.after(t, 2*day); len(got) != 1 || !strings.HasPrefix(got[0], "10: Your Beta plan ends on ") || !strings.Contains(w.bodies[0], otherName) {
+		t.Errorf("told %q, %s", got, w.bodies)
+	}
+}
+
+// Whoever heard of the end only after it is told of the new name as well.
+func TestFreeNamedAnewAfterTheEnd(t *testing.T) {
+	w := sold(t, 1)
+	w.end(t, entity.EndFree{EndsAt: theEnd})
+	w.after(t, 0)
+	w.after(t, 26*day)
+	w.after(t, 32*day)
+	w.after(t, 33*day)
+	// As if the server had sent no email until here.
+	must(t, w.db.Exec("UPDATE addon_stripe_subscriptions SET free_told_at = NULL").Error)
+	w.deleteFree(t, entity.DeleteFree{DeletesAt: thenGone.Add(week)})
+	w.bodies = nil
+	if got := w.told(t, 34*day); len(got) != 1 || strings.Contains(w.bodies[0], otherName) {
+		t.Errorf("for the first time: %q, %s", got, w.bodies)
+	}
+	w.at = now.Add(35 * day)
+	w.called(t, "Beta")
+	w.bodies = nil
+	if got := w.told(t, thenGone.Add(week).Sub(now)-warningDue); len(got) != 1 || !strings.Contains(w.bodies[0], otherName) {
+		t.Errorf("before the deletion: %q, %s", got, w.bodies)
+	}
 }
 
 // A server that saves the plan and leaves its name as it was says nothing of
