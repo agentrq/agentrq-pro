@@ -304,8 +304,7 @@ func (c *controller) tellCanceled(ctx context.Context, s entity.Subscription, cl
 		return c.deleteData(ctx, is, claim, r)
 	}
 	if says != nil {
-		// The last email before the end can have gone a week before it.
-		err := c.tell(ctx, s.OrganizationID, letter{EndsAt: s.EndedAt, DeletesAt: is.Canceled.DeletesAt, Free: s.IsFreeOver(), Again: true, ToldAt: s.EndedAt.Add(-week)}, says, time.Unix(claim.CanceledNoticeAt, 0), r)
+		err := c.tell(ctx, s.OrganizationID, letter{EndsAt: s.EndedAt, DeletesAt: is.Canceled.DeletesAt, Free: s.IsFreeOver(), ToldAt: s.FreeToldAt}, says, time.Unix(claim.CanceledNoticeAt, 0), r)
 		if errors.Is(err, entity.ErrNoAddress) {
 			// Nobody was told, so there is no date.
 			return c.keepCanceled(ctx, s, now.Add(day), claim)

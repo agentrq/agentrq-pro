@@ -880,13 +880,21 @@ func TestFreeNamedAnewAfterTheFirstEmail(t *testing.T) {
 	w.end(t, entity.EndFree{OrganizationID: 3})
 	w.after(t, 2*day)
 	w.bodies = nil
-	says("a week before", w.after(t, 26*day), "10: Reminder: your Beta plan ends on ")
-	w.after(t, 32*day)
-	w.called(t, "Early access")
-	w.after(t, 33*day)
+	says("a new end after it", func() []string {
+		w.end(t, entity.EndFree{EndsAt: theEnd, OrganizationID: 2})
+		return w.after(t, 2*day)
+	}(), "20: Your Beta plan ends on ")
+	w.end(t, entity.EndFree{OrganizationID: 2})
+	w.after(t, 2*day)
+	moved := theEnd.Add(day)
+	w.end(t, entity.EndFree{EndsAt: moved, OrganizationID: 1})
 	w.bodies = nil
+	says("moved", w.after(t, 3*day), "10: Your Beta plan ends on ")
+	says("a week before", w.after(t, 27*day), "10: Reminder: your Beta plan ends on ")
+	says("a day before", w.after(t, 33*day), "10: Reminder: your Beta plan ends on ")
+	w.after(t, 34*day)
 	w.deleteFree(t, entity.DeleteFree{DeletesAt: thenGone.Add(week)})
-	says("over", w.told(t, 34*day), "10: Your Early access plan has ended")
+	says("over", w.told(t, 34*day), "10: Your Beta plan has ended")
 	says("before the deletion", w.told(t, thenGone.Add(week).Sub(now)-warningDue), "10: Your data is deleted from ")
 }
 

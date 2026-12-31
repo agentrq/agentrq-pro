@@ -142,7 +142,7 @@ With `AGENTRQ_STRIPE_DELETE_CANCELED_DATA=true` in the environment of every serv
 
 The plans are the add-on's own: it starts with **Free**, which only an admin gives, and **Pro**, a draft that nobody can buy yet.
 
-**Free can have another name**, such as "Beta", under **Plans → Free → Name**. The admins' pages, the **Billing** page and the emails about its end call it that from then on; this text goes on calling it Free. Name it before you set its end. If you name it anew after the first email went out, the later ones say that it is the same plan.
+**Free can have another name**, such as "Beta", under **Plans → Free → Name**. The admins' pages, the **Billing** page and the emails about its end call it that from then on; this text goes on calling it Free. Name it before you set its end. If you name it anew after the first email went out, the later ones say that it is the same plan, unless it is called Free again.
 
 An admin makes the plans on the **Plans** page, and the add-on makes them in Stripe, never the other way round. What is changed in Stripe's dashboard is not read, and the next save of a plan on sale writes its name and description there again, as a start of the server does its names.
 

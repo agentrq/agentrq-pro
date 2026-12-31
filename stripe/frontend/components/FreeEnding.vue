@@ -189,7 +189,7 @@ const local = (t) => {
 async function load() {
   error.value = ''
   try {
-    const answer = await read(fetchFree)
+    const answer = await read(() => fetchFree(props.plan.name))
     if (!answer) return emit('signedOut')
     free.value = answer
   } catch (e) {
@@ -350,7 +350,7 @@ let again
 function lookAgain() {
   clearTimeout(again)
   if (free.value.mail && [...free.value.endings, ...free.value.ended].some((e) => e.untold)) {
-    again = setTimeout(async () => { free.value = (await fetchFree().catch(() => null)) ?? free.value }, SEEN_AFTER)
+    again = setTimeout(async () => { free.value = (await fetchFree(props.plan.name).catch(() => null)) ?? free.value }, SEEN_AFTER)
   }
 }
 onBeforeUnmount(() => clearTimeout(again))

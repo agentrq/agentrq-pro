@@ -24,12 +24,12 @@ type (
 		// it is of the plan an admin gives, and of no subscription.
 		DeletesAt  time.Time
 		Kept, Free bool
-		// Plan is what that plan is called now. Again is that they had an email of
-		// this end before, the first at ToldAt, zero for a time that is not known,
-		// and Renamed that the plan may have had another name in it.
-		Plan           string
-		Again, Renamed bool
-		ToldAt         time.Time
+		// Plan is what that plan is called now. ToldAt is when they had the first
+		// email about an end of it, zero for none, and Renamed that the plan may
+		// have had another name then.
+		Plan    string
+		ToldAt  time.Time
+		Renamed bool
 		// Amount is what is paid at EndsAt, and Period how often from then on.
 		// Currency is what Stripe turns it into, "" for nothing else.
 		Amount   entity.Amount

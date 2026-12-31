@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 import { describe, expect, it, vi } from 'vitest'
-import { british, changeable, changeSays, changeTo, deletion, features, headline, joinSays, lines, mostExtra, mostNow, nextSays, notice, orderedSays, orderFacts, orderOf, plusTax, subscribed, unknownSays, waitingOf, waitingSays, whole } from '../billing'
+import { british, changeable, changeSays, changeTo, deletion, features, headline, joinSays, lines, mostExtra, mostNow, nextSays, notice, orderedSays, orderFacts, orderOf, planCalled, plusTax, subscribed, unknownSays, waitingOf, waitingSays, whole } from '../billing'
 
 const pro = { id: 2, name: 'Pro', agentsIncluded: 10, agentsMost: 500, seatMonth: 2000, seatYear: 20000, agentMonth: 100, agentYear: 0 }
 const at = '2027-01-27T12:00:00Z', later = '2027-02-10T12:00:00Z'
@@ -40,6 +40,12 @@ describe('where an organization stands', () => {
     const head = headline(b)
     expect(head.title).toBe(title)
     expect(head.says).toEqual(typeof says === 'string' ? expect.stringContaining(says) : expect.stringMatching(says))
+  })
+
+  it('names a plan as the emails do', () => {
+    expect(['Free', 'Early access', 'Beta plan', 'Beta Plan', 'Plan', 'Free for now', 'The Basics', 'Our plan', 'Plan B', 'The plan'].map(planCalled))
+      .toEqual(['Free plan', 'Early access plan', 'Beta plan', 'Beta Plan', 'Plan', 'plan "Free for now"', 'plan "The Basics"', 'plan "Our plan"', 'plan "Plan B"', 'plan "The plan"'])
+    expect(headline({ status: 'freeEnded', plan: { name: 'The Basics' } }).says).toContain('Your plan "The Basics" has ended.')
   })
 
   it('says when the data is deleted, only where it is', () => {

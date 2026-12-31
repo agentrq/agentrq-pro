@@ -91,8 +91,8 @@ func (r *repository) SaveFreeEnd(ctx context.Context, which model.FreeWhich, dat
 		db = isDate(isDate(db, "free_ends_at", which.EndsAt), "free_deletes_at", which.DeletesAt)
 	}
 	// Whoever was told of a date, or is being told now, is to hear when none
-	// is left: 4 is ToldEarlier, and 5 ToldNobody. When they were told stays: the
-	// next email looks whether the plan was named anew since.
+	// is left: 4 is ToldEarlier, and 5 ToldNobody. When they were first told stays:
+	// each email after it looks whether the plan was named anew since.
 	told, at := "CASE WHEN free_told = 5 OR free_told = 0 AND free_notice_at <= ? THEN 0 ELSE 4 END", dates.EndsAt
 	set := map[string]any{"updated_at": now, "free_ends_at": at, "free_deletes_at": dates.DeletesAt, "free_notice_at": now.Unix(), "free_told": gorm.Expr(told, now.Unix()),
 		// So it is with the date for the data: whoever is being told of it, or may
@@ -180,7 +180,7 @@ func (r *repository) SaveFreeTold(ctx context.Context, s model.Subscription, cla
 func (r *repository) SaveFreeEnded(ctx context.Context, s model.Subscription, claimed time.Time) (bool, error) {
 	set := canceledColumns(s)
 	for column, v := range map[string]any{
-		"status": s.Status, "ended_at": s.EndedAt, "free_ends_at": nil, "free_told": model.ToldNothing, "free_told_at": nil, "free_notice_at": 0,
+		"status": s.Status, "ended_at": s.EndedAt, "free_ends_at": nil, "free_told": model.ToldNothing, "free_told_at": s.FreeToldAt, "free_notice_at": 0,
 		"free_deletes_at": s.FreeDeletesAt, "free_deletes_told": nil, "readings": s.Readings + 1,
 	} {
 		set[column] = v

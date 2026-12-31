@@ -55,8 +55,9 @@
   email takes its name from the row as it is sent (`tell`, `planCalled`), and a
   page from the server's answer. Logs, the audit log and the API say Free.
 - **What Free was called before is not kept, only when it was saved.** An email
-  says that it may have had another name if it was saved since the first one
-  (`free_told_at`, which a move of the date keeps) and is not called "Free".
+  says that it may have had another name if it was saved since the first one and
+  is not called "Free". `free_told_at` is of the first one for that reason, and
+  stays when the date moves or is taken back, and when the plan has ended.
 - **Free that an admin ended is not a subscription that ended.** The two have
   a status each. After the first the data goes on a date that an admin set for
   it (`free_deletes_at`) and never by a number of days, nor by
