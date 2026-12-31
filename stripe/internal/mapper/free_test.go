@@ -28,10 +28,10 @@ func TestFreeColumns(t *testing.T) {
 	if want := (model.FreeWhich{OrganizationID: 1, FreeDates: model.FreeDates{EndsAt: &ends, DeletesAt: &now}}); !reflect.DeepEqual(which, want) || !reflect.DeepEqual(dates, model.FreeDates{EndsAt: &now, DeletesAt: &ends}) {
 		t.Errorf("names %+v, and sets %+v", which, dates)
 	}
-	// The end keeps what is to become of the data.
+	// The end keeps what is to become of the data, and when they were first told.
 	s.Status, s.EndedAt, s.FreeEndsAt, s.FreeDeletesAt, s.FreeDeletesTold = entity.StatusFreeEnded, now, time.Time{}, ends, ends
 	s.Canceled = entity.Canceled{EndedAt: now, Told: entity.CanceledToldDate, DeletesAt: ends}
-	want = model.Subscription{OrganizationID: 1, UpdatedAt: now, Status: model.StatusFreeEnded, EndedAt: &now, FreeDeletesAt: &ends, Readings: 4,
+	want = model.Subscription{OrganizationID: 1, UpdatedAt: now, Status: model.StatusFreeEnded, EndedAt: &now, FreeDeletesAt: &ends, FreeToldAt: &now, Readings: 4,
 		CanceledEndedAt: &now, CanceledTold: model.CanceledToldDate, CanceledDeletesAt: &ends, CanceledNoticeAt: 20}
 	if got := FreeEndedToModel(s, ends, now); !reflect.DeepEqual(got, want) {
 		t.Errorf("ended, stored as %+v", got)

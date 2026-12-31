@@ -473,7 +473,7 @@ describe('the end of Free', () => {
   it('can be read again after an error', async () => {
     over['GET /free'] = refusal(500, 'The server had a problem.')
     await open()
-    expect(all('free-error')).toHaveLength(1)
+    expect(text('free-error')).toBe('Failed to load the end of Free')
     delete over['GET /free']
     await click('free-retry')
     expect(all('free-ending')).toHaveLength(1)

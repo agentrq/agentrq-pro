@@ -62,7 +62,7 @@ const UNSURE = 'The server could not confirm it. Reload to see what is stored.'
 // had their data deleted. A deletesAt that is not there is never. untold is how
 // many no email went to so far. Only where the server sends email (mail) and a
 // plan is on sale (selling) can there be a date for the data.
-export const fetchFree = () => ask('/free', 'GET', null, 'Failed to load the end of Free')
+export const fetchFree = (name) => ask('/free', 'GET', null, `Failed to load the end of ${name}`)
 // Has it end at endsAt, and the data be deleted at deletesAt, or go on without
 // either, for the organization, for those that have the dates was and wasDeletes,
 // or for all. The answer has `changed` too: how many.

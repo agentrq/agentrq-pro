@@ -78,7 +78,7 @@ func TestAdmin(t *testing.T) {
 		{"DELETE", "/plans/70000?revision=1", "", entity.ErrNoPlan, 404, "delete 0 at 1", `{"error":{"message":"There is no such plan.","code":404}}`},
 		{"PUT", "/plans/2", pro, entity.ErrChanged, 409, "save 2 Pro on sale at 3", `"code":409`},
 		{"DELETE", "/plans/2?revision=1", "", entity.ErrInUse, 409, "delete 2 at 1", `"code":409`},
-		{"DELETE", "/plans/1?revision=1", "", entity.ErrFreeStays, 409, "delete 1 at 1", `"code":409`},
+		{"DELETE", "/plans/1?revision=1", "", entity.StaysError{Plan: "Beta"}, 409, "delete 1 at 1", `{"error":{"message":"Beta cannot be deleted.","code":409}}`},
 		{"PUT", "/plans/2", pro, entity.ErrRefused, 424, "save 2 Pro on sale at 3", `needs write access`},
 		{"PUT", "/plans/2", pro, entity.ErrNotSaved, 424, "save 2 Pro on sale at 3", `Nothing was saved`},
 		{"POST", "/plans", pro, errors.New("the database's address"), 500, "create Pro", `{"error":{"message":"internal server error","code":500}}`},

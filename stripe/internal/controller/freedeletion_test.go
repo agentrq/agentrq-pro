@@ -805,3 +805,109 @@ func TestFreeEndsAfterADeletion(t *testing.T) {
 	w.tells(t, 34*day, neverDeleted)
 	w.spared(t, "taken back", 60*day)
 }
+
+const otherName = "If an earlier email has another name for this plan, it is the same one."
+
+// called has an admin give the plan another name.
+func (w *world) called(t *testing.T, name string) {
+	t.Helper()
+	must(t, w.change(t, entity.PlanFree, func(p *entity.Plan) { p.Name = name }))
+}
+
+// A plan that was named anew before anybody was told goes by that name in every
+// email, and in none by the first one.
+func TestFreeByAnotherName(t *testing.T) {
+	w := sold(t, 1)
+	w.called(t, "Beta")
+	w.end(t, entity.EndFree{EndsAt: theEnd, DeletesAt: thenGone})
+	w.after(t, 0)
+	// Moving the dates is no other name either.
+	w.bodies = nil
+	theEnd, thenGone := theEnd.Add(day), thenGone.Add(day)
+	w.end(t, entity.EndFree{EndsAt: theEnd, DeletesAt: thenGone})
+	var subjects, bodies []string
+	keep := func() { subjects, bodies = append(subjects, w.mails...), append(bodies, w.bodies...) }
+	for _, d := range []time.Duration{time.Hour, 27 * day, 33 * day, 34 * day} {
+		w.bodies = nil
+		w.after(t, d)
+		keep()
+	}
+	if b, err := w.Billing(ctx, ten); err != nil || b.Status != entity.StatusFreeEnded || b.Plan.Name != "Beta" {
+		t.Errorf("after it they see %+v, %v", b.Plan, err)
+	}
+	w.bodies = nil
+	w.told(t, thenGone.Sub(now)-warningDue)
+	keep()
+	if want := []string{
+		bothDates("10: Your Beta plan ends on ", theEnd, thenGone), bothDates("10: Reminder: your Beta plan ends on ", theEnd, thenGone), bothDates("10: Reminder: your Beta plan ends on ", theEnd, thenGone), warned(thenGone),
+	}; !slices.Equal(subjects, want) {
+		t.Errorf("told %q", subjects)
+	}
+	for _, body := range bodies {
+		if !strings.HasPrefix(body, "The Beta plan of your organization ") || strings.Contains(body, "Free") || strings.Contains(body, otherName) {
+			t.Errorf("wrote %s", body)
+		}
+	}
+}
+
+// Whoever was told by the old name hears in each later email that it is the same
+// plan, also when its date is taken back or it is over.
+func TestFreeNamedAnewAfterTheFirstEmail(t *testing.T) {
+	w := sold(t, 1, 2)
+	w.end(t, entity.EndFree{EndsAt: theEnd})
+	w.after(t, 0)
+	w.at = now.Add(day)
+	w.called(t, "Beta")
+	says := func(when string, got []string, want string) {
+		t.Helper()
+		if len(got) == 0 || !strings.Contains(got[0], want) || !strings.Contains(w.bodies[0], otherName) {
+			t.Errorf("%s: %q, %s", when, got, w.bodies)
+		}
+		w.bodies = nil
+	}
+	w.bodies = nil
+	w.end(t, entity.EndFree{OrganizationID: 2})
+	says("taken back", w.after(t, 2*day), "20: Your Beta plan goes on")
+	// Whoever hears of an end for the first time after it knows no other name.
+	w.organizations(t, 3)
+	w.member(t, 3, 30, 1)
+	_, err := w.Decide(ctx, entity.Decision{Free: true})
+	must(t, err)
+	w.end(t, entity.EndFree{EndsAt: theEnd, OrganizationID: 3})
+	if got := w.after(t, 2*day); len(got) != 1 || strings.Contains(w.bodies[0], otherName) {
+		t.Errorf("for the first time: %q, %s", got, w.bodies)
+	}
+	w.end(t, entity.EndFree{OrganizationID: 3})
+	w.after(t, 2*day)
+	w.bodies = nil
+	says("a new end after it", func() []string {
+		w.end(t, entity.EndFree{EndsAt: theEnd, OrganizationID: 2})
+		return w.after(t, 2*day)
+	}(), "20: Your Beta plan ends on ")
+	w.end(t, entity.EndFree{OrganizationID: 2})
+	w.after(t, 2*day)
+	moved := theEnd.Add(day)
+	w.end(t, entity.EndFree{EndsAt: moved, OrganizationID: 1})
+	w.bodies = nil
+	says("moved", w.after(t, 3*day), "10: Your Beta plan ends on ")
+	says("a week before", w.after(t, 27*day), "10: Reminder: your Beta plan ends on ")
+	says("a day before", w.after(t, 33*day), "10: Reminder: your Beta plan ends on ")
+	w.after(t, 34*day)
+	w.deleteFree(t, entity.DeleteFree{DeletesAt: thenGone.Add(week)})
+	says("over", w.told(t, 34*day), "10: Your Beta plan has ended")
+	says("before the deletion", w.told(t, thenGone.Add(week).Sub(now)-warningDue), "10: Your data is deleted from ")
+}
+
+// A server that saves the plan and leaves its name as it was says nothing of
+// names.
+func TestFreeSavedUnderItsFirstName(t *testing.T) {
+	w := sold(t, 1)
+	w.end(t, entity.EndFree{EndsAt: theEnd})
+	w.after(t, 0)
+	w.at = now.Add(day)
+	must(t, w.change(t, entity.PlanFree, func(p *entity.Plan) { p.Description = "For now." }))
+	w.bodies = nil
+	if got := w.after(t, 26*day); !slices.Equal(got, []string{"10: " + reminder + whole(theEnd)}) || strings.Contains(w.bodies[0], otherName) {
+		t.Errorf("told %q, %s", got, w.bodies)
+	}
+}

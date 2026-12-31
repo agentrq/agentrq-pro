@@ -175,8 +175,9 @@ type Subscription struct {
 	PendingUntil *time.Time
 	// FreeEndsAt is when an admin has the Free plan end.
 	FreeEndsAt *time.Time
-	// FreeTold is which of the emails about it the admins got last, and
-	// FreeToldAt when the first of them went; 0 and null for none.
+	// FreeTold is which of the emails about it the admins got last, 0 for
+	// none, and FreeToldAt when they got the first one ever about an end of the
+	// plan they have or had; null for none.
 	FreeTold   Told `gorm:"not null;default:0"`
 	FreeToldAt *time.Time
 	// FreeNoticeAt is from when on, in seconds, the next email or the end is

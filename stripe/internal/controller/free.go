@@ -461,7 +461,7 @@ func (c *controller) seeTo(ctx context.Context, was entity.Subscription, claimed
 		s, says, next = stepFree(read, now, mail)
 	}
 	if says != nil && mail {
-		l := letter{EndsAt: s.FreeEndsAt, DeletesAt: s.FreeDeletesAt, Kept: s.FreeDeletesAt.IsZero() && !was.FreeDeletesTold.IsZero()}
+		l := letter{EndsAt: s.FreeEndsAt, DeletesAt: s.FreeDeletesAt, Kept: s.FreeDeletesAt.IsZero() && !was.FreeDeletesTold.IsZero(), Free: true, ToldAt: was.FreeToldAt}
 		if err := c.tell(ctx, s.OrganizationID, l, says, claimed, r); err != nil && (untold(was) || undated(was) || !errors.Is(err, entity.ErrNoAddress)) {
 			again := claimed
 			if errors.Is(err, errSilent) {
@@ -605,11 +605,14 @@ func stepFree(s entity.Subscription, now time.Time, mail bool) (_ entity.Subscri
 		if s.FreeTold != entity.ToldNothing && s.FreeTold != entity.ToldNobody {
 			says = staysFree
 		}
-		s.FreeTold, s.FreeToldAt = entity.ToldNothing, time.Time{}
+		s.FreeTold = entity.ToldNothing
 		s.FreeDeletesAt, s.FreeDeletesTold = time.Time{}, time.Time{}
 		return s, says, time.Time{}
 	case mail && untold(s):
-		says, s.FreeTold, s.FreeToldAt = endsFirst, entity.ToldFirst, now
+		says, s.FreeTold = endsFirst, entity.ToldFirst
+		if s.FreeToldAt.IsZero() {
+			s.FreeToldAt = now
+		}
 		if least := now.Add(week); s.FreeEndsAt.Before(least) {
 			// To the full hour, so that those who waited together end together.
 			s.FreeEndsAt = fullHour(least)
@@ -621,7 +624,7 @@ func stepFree(s entity.Subscription, now time.Time, mail bool) (_ entity.Subscri
 	case !s.FreeEndsAt.After(now):
 		s.Status, s.EndedAt = entity.StatusFreeEnded, now
 		s.Canceled, next = afterFree(s, now)
-		s.FreeEndsAt, s.FreeTold, s.FreeToldAt = time.Time{}, entity.ToldNothing, time.Time{}
+		s.FreeEndsAt, s.FreeTold = time.Time{}, entity.ToldNothing
 		return s, nil, next
 	case (s.FreeTold == entity.ToldFirst || s.FreeTold == entity.ToldWeek) && !s.FreeEndsAt.After(now.Add(day)):
 		says, s.FreeTold = endsSoon, entity.ToldDay
@@ -690,6 +693,15 @@ func (c *controller) tell(ctx context.Context, organizationID int64, l letter, s
 	}
 	if err := c.call(ctx, map[int64]*string{organizationID: &l.Organization}); err != nil {
 		return err
+	}
+	if l.Free {
+		plan, err := c.Repository.GetPlan(ctx, entity.PlanFree)
+		if err != nil {
+			return err
+		}
+		// What it was called before is not kept, only when it was last saved. A
+		// server that never named it anew says nothing of names.
+		l.Plan, l.Renamed = plan.Name, !l.ToldAt.IsZero() && plan.Name != free.Name && plan.UpdatedAt.After(l.ToldAt)
 	}
 	account, err := c.Repository.AccountOf(ctx, organizationID)
 	if err != nil {

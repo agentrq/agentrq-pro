@@ -116,12 +116,13 @@ func (p Params) answerAs(c fiber.Ctx, do func(ctx context.Context) error, toView
 // error of ours.
 func failed(c fiber.Ctx, err error) error {
 	var wrong entity.WrongError
+	var stays entity.StaysError
 	switch {
 	case errors.As(err, &wrong):
 		return refused(c, http.StatusBadRequest, wrong.Text, wrong.Field)
 	case errors.Is(err, entity.ErrNoPlan):
 		return refused(c, http.StatusNotFound, err.Error(), "")
-	case errors.Is(err, entity.ErrChanged), errors.Is(err, entity.ErrOtherwise), errors.Is(err, entity.ErrStops), errors.Is(err, entity.ErrInUse), errors.Is(err, entity.ErrFreeStays), errors.Is(err, entity.ErrEmptying):
+	case errors.Is(err, entity.ErrChanged), errors.Is(err, entity.ErrOtherwise), errors.Is(err, entity.ErrStops), errors.Is(err, entity.ErrInUse), errors.As(err, &stays), errors.Is(err, entity.ErrEmptying):
 		return refused(c, http.StatusConflict, err.Error(), "")
 	case errors.Is(err, entity.ErrRefused), errors.Is(err, entity.ErrNotSaved):
 		// Not a 502, whose page a proxy may put in the place of this answer.

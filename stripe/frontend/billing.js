@@ -105,7 +105,17 @@ const promised = (told, uk) => told && { newPrice: told.newPrice, reminders: tol
 /** What is bought with an offer, as it is shown: for anything else the server sells nothing. */
 export const orderOf = (b, offer, period, seats, uk = british(b)) => ({ planId: offer.id, period, seats, seatAmount: seatPrice(offer, period), agentAmount: agentPrice(offer, period), trialDays: trial(b, offer), planName: offer.name, addsTax: b.addsTax, terms: b.terms, refunds: b.refunds, agreesToRenew: true, renewal: b.renewals?.[period], knowsDeleted: !!b.deletedAt, ...promised(offer.promises?.[period], uk) })
 
-const planName = (b) => b.plan?.name ?? 'Your'
+const isPlan = (word) => /^plan$/i.test(word)
+
+/** A plan by its name, as a heading: "Beta plan" is no "Beta plan plan". */
+const planTitle = (name = 'Your') => (isPlan(name.split(/\s+/).at(-1)) ? name : `${name} plan`)
+
+/** A plan by its name as it stands after "Your": in quotes where that makes no sentence, by the same rules as in the emails (planCalled in emails.go). */
+export function planCalled(name) {
+  const words = name.split(/\s+/)
+  if (isPlan(words.at(-1))) words.pop()
+  return words.length > 2 || words.some(isPlan) || /^(a|an|the|my|our|your)$/i.test(words[0]) ? `plan "${name}"` : planTitle(name)
+}
 
 const CANCEL = 'cancel before then under Manage subscription'
 
@@ -115,7 +125,7 @@ export function headline(b) {
     return { title: 'A subscription made in Stripe', says: 'It is none of the plans here, and can only be changed in Stripe. Everything works as before.' }
   }
   if (subscribed(b)) {
-    const title = `${planName(b)} plan`
+    const title = planTitle(b.plan?.name)
     if (b.endsAt) {
       const until = `Cancelled. It works until ${day(b.endsAt)}`
       if (b.status === 'unpaid') return { title, says: 'Cancelled. The open invoice is still to be paid.' }
@@ -134,11 +144,11 @@ export function headline(b) {
       return { title: 'No plan needed yet', says: 'Everything works as before.' }
     case 'free':
       return {
-        title: `${planName(b)} plan`,
+        title: planTitle(b.plan?.name),
         says: !b.freeEndsAt ? 'You pay nothing for it.' : `It ends on ${day(b.freeEndsAt)}. Choose a plan before then to go on working. ${b.deletesAt ? `If you have none by ${time(b.deletesAt)}, your data is deleted from then on, and cannot be brought back.` : 'Your data stays.'}`,
       }
     case 'freeEnded':
-      return { title: 'No plan', says: `Your free plan has ended. ${says || 'Choose a plan to go on working.'}${b.deletesAt || b.deletedAt ? '' : ' Your data stays, however long you take.'}` }
+      return { title: 'No plan', says: `Your ${b.plan ? planCalled(b.plan.name) : 'plan'} has ended. ${says || 'Choose a plan to go on working.'}${b.deletesAt || b.deletedAt ? '' : ' Your data stays, however long you take.'}` }
     case 'ended':
       return { title: 'Cancelled', says: `Your ${b.plan ? `${b.plan.name} ` : ''}subscription ended on ${day(b.endedAt)}. ${says || 'Choose a plan to go on working.'}${b.deletesAt || b.deletedAt ? '' : ' Your data is still here.'}` }
   }

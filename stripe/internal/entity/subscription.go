@@ -311,6 +311,4 @@ const (
 	ErrChanged err = "Changed by someone else: reload to see it. Nothing was saved."
 	// ErrInUse is a plan that cannot be deleted.
 	ErrInUse err = "Organizations have, had or are about to buy this plan. Take it off sale instead."
-	// ErrFreeStays is Free, which cannot be deleted.
-	ErrFreeStays err = "Free cannot be deleted."
 )

@@ -45,7 +45,7 @@ func FreeToModel(s entity.Subscription, next, now time.Time) model.Subscription 
 func FreeEndedToModel(s entity.Subscription, next, now time.Time) model.Subscription {
 	out, free := CanceledToModel(s, next, now), FreeToModel(s, time.Time{}, now)
 	out.Status, out.EndedAt, out.Readings = free.Status, free.EndedAt, free.Readings
-	out.FreeDeletesAt = free.FreeDeletesAt
+	out.FreeDeletesAt, out.FreeToldAt = free.FreeDeletesAt, free.FreeToldAt
 	return out
 }
 

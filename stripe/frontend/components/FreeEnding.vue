@@ -80,7 +80,7 @@
       </ul>
     </SettingsCategory>
     <SettingsCategory title="Organizations" :help="goingSays">
-      <FreeList v-if="listed" :key="listed" @signed-out="emit('signedOut')" />
+      <FreeList v-if="listed" :key="listed" :name="plan.name" @signed-out="emit('signedOut')" />
       <button v-else type="button" data-test="free-show" :class="SECONDARY_BUTTON" @click="listed = 1">Show them</button>
     </SettingsCategory>
     <template #actions>
@@ -189,7 +189,7 @@ const local = (t) => {
 async function load() {
   error.value = ''
   try {
-    const answer = await read(fetchFree)
+    const answer = await read(() => fetchFree(props.plan.name))
     if (!answer) return emit('signedOut')
     free.value = answer
   } catch (e) {
@@ -350,7 +350,7 @@ let again
 function lookAgain() {
   clearTimeout(again)
   if (free.value.mail && [...free.value.endings, ...free.value.ended].some((e) => e.untold)) {
-    again = setTimeout(async () => { free.value = (await fetchFree().catch(() => null)) ?? free.value }, SEEN_AFTER)
+    again = setTimeout(async () => { free.value = (await fetchFree(props.plan.name).catch(() => null)) ?? free.value }, SEEN_AFTER)
   }
 }
 onBeforeUnmount(() => clearTimeout(again))

@@ -360,7 +360,7 @@ func TestFreeWithoutADatabase(t *testing.T) {
 			t.Errorf("%s: %v, %q", fails, err, w.mails)
 		}
 	}
-	for _, fails := range []string{"ListAdmins", "OrganizationName", "SaveFreeTold"} {
+	for _, fails := range []string{"ListAdmins", "OrganizationName", "GetPlan", "SaveFreeTold"} {
 		w := onFree(t, 1)
 		w.end(t, entity.EndFree{EndsAt: now.Add(8 * day)})
 		w.repo.fails = fails

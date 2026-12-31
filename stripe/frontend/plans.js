@@ -144,12 +144,12 @@ export const canceledSays = (o, deletes) => ({
       : deletes ? 'No date yet' : 'Its data stays',
 })
 
-const PLAN = { freeEnded: 'Free has ended', ended: 'Its subscription ended', none: 'No plan' }
+const PLAN = { ended: 'Its subscription ended', none: 'No plan' }
 
-/** Whose organization it is that has Free, had it or could, how its plan stands and what becomes of its data: { who, plan, data }. */
-export const freeSays = (o) => ({
+/** Whose organization it is that has Free, by its name now, had it or could, how its plan stands and what becomes of its data: { who, plan, data }. */
+export const freeSays = (o, name) => ({
   who: canceledSays(o).who,
-  plan: PLAN[o.status] ?? (o.kept ? 'Keeps Free for good' : o.endsAt ? `Free until ${date(o.endsAt)}` : 'Free, no end'),
+  plan: PLAN[o.status] ?? (o.status === 'freeEnded' ? `${name} has ended` : o.kept ? `Keeps ${name} for good` : o.endsAt ? `${name} until ${date(o.endsAt)}` : `${name}, no end`),
   data: canceledSays(o).data,
 })
 
