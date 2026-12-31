@@ -466,6 +466,8 @@ func (c *controller) seeTo(ctx context.Context, was entity.Subscription, claimed
 			again := claimed
 			if errors.Is(err, errSilent) {
 				again = afterSilence(now, s.FreeEndsAt, claimed)
+				// It may have gone, with the name that the plan has now.
+				was.FreeToldAt = s.FreeToldAt
 			}
 			unheard := was.FreeTold == entity.ToldNothing || was.FreeTold == entity.ToldNobody
 			if unheard {

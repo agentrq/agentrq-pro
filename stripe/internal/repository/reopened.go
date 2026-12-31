@@ -81,13 +81,14 @@ func (r *repository) CountReopened(ctx context.Context, statuses []model.Status)
 
 // freeColumns are those of an organization that gets the Free plan as free has
 // it. The subscription's id stays: it tells a later reading that this one was
-// over before.
+// over before. So does when they were first told of an end of the plan, for an
+// email that has another name for it.
 func freeColumns(free model.Subscription, now time.Time) map[string]any {
 	return map[string]any{
 		"reopened": false, "updated_at": now, "readings": gorm.Expr("readings + 1"),
 		"status": free.Status, "plan_id": free.PlanID, "plan_since": free.PlanSince, "price_id": "", "agent_price_id": "",
 		"seats": 0, "extra_agents": 0, "ended_at": nil, "paid_until": nil, "ends_at": nil,
-		"free_ends_at": nil, "free_told": 0, "free_told_at": nil, "free_notice_at": 0, "free_deletes_at": nil, "free_deletes_told": nil,
+		"free_ends_at": nil, "free_told": 0, "free_notice_at": 0, "free_deletes_at": nil, "free_deletes_told": nil,
 	}
 }
 

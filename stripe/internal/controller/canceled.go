@@ -304,7 +304,12 @@ func (c *controller) tellCanceled(ctx context.Context, s entity.Subscription, cl
 		return c.deleteData(ctx, is, claim, r)
 	}
 	if says != nil {
-		err := c.tell(ctx, s.OrganizationID, letter{EndsAt: s.EndedAt, DeletesAt: is.Canceled.DeletesAt, Free: s.IsFreeOver(), ToldAt: s.FreeToldAt}, says, time.Unix(claim.CanceledNoticeAt, 0), r)
+		toldAt := s.FreeToldAt
+		if told := s.Canceled.Told; toldAt.IsZero() && (told == entity.CanceledToldDate || told == entity.CanceledWarned) {
+			// They were told of the end only once it had come.
+			toldAt = s.EndedAt
+		}
+		err := c.tell(ctx, s.OrganizationID, letter{EndsAt: s.EndedAt, DeletesAt: is.Canceled.DeletesAt, Free: s.IsFreeOver(), ToldAt: toldAt}, says, time.Unix(claim.CanceledNoticeAt, 0), r)
 		if errors.Is(err, entity.ErrNoAddress) {
 			// Nobody was told, so there is no date.
 			return c.keepCanceled(ctx, s, now.Add(day), claim)

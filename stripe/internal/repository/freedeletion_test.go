@@ -88,6 +88,15 @@ func TestFreeDates(t *testing.T) {
 		if got := get(2); !got.FreeDeletesAt.Equal(deletes) || !got.FreeDeletesTold.Equal(deletes) {
 			t.Errorf("told: %+v", got)
 		}
+		// Whom nobody has told is not told by a new date, but whoever is being told
+		// now may be.
+		for notice, told := range map[time.Time]bool{now: false, later: true} {
+			must(t, db.Exec("UPDATE addon_stripe_subscriptions SET free_told = 0, free_told_at = NULL, free_ends_at = ?, free_notice_at = ? WHERE organization_id = 1", ends, notice.Unix()).Error)
+			set(model.FreeWhich{OrganizationID: 1}, model.FreeDates{EndsAt: &later}, 1)
+			if got := get(1); (got.FreeToldAt != nil) != told || told && !got.FreeToldAt.Equal(now) {
+				t.Errorf("first told %v, want %v", got.FreeToldAt, told)
+			}
+		}
 		is.Status, is.EndedAt, is.CanceledEndedAt, is.CanceledTold, is.CanceledDeletesAt, is.CanceledNoticeAt = model.StatusFreeEnded, &now, &now, model.CanceledToldDate, &deletes, 5
 		must(t, db.Exec("UPDATE addon_stripe_subscriptions SET free_notice_at = ? WHERE organization_id = 2", later.Unix()).Error)
 		if saved, err := r.SaveFreeEnded(ctx, is, later); err != nil || !saved {
@@ -231,7 +240,8 @@ func TestFreeKeptAndGiven(t *testing.T) {
 		freeEnded(t, db, a, true, true)
 		organization(t, db, 3, 4)
 		must(t, db.Create(&model.Subscription{OrganizationID: 3, Status: model.StatusFree, FreeEndsAt: &a}).Error, db.Create(&model.Subscription{OrganizationID: 4, Status: model.StatusActive}).Error,
-			db.Exec("UPDATE addon_stripe_subscriptions SET canceled_emptied_at = ? WHERE organization_id = 2", now).Error)
+			db.Exec("UPDATE addon_stripe_subscriptions SET canceled_emptied_at = ? WHERE organization_id = 2", now).Error,
+			db.Exec("UPDATE addon_stripe_subscriptions SET free_told_at = ? WHERE organization_id = 1", now).Error)
 		free := model.Subscription{Status: model.StatusFree, PlanID: 1, PlanSince: &now}
 		for id, want := range map[int64]bool{1: true, 2: false, 3: false, 4: false} {
 			if given, err := r.SaveFreeGiven(ctx, id, free, now); err != nil || given != want {
@@ -242,7 +252,7 @@ func TestFreeKeptAndGiven(t *testing.T) {
 			}
 		}
 		got, err := r.GetByOrganization(ctx, 1)
-		if must(t, err); got.Status != model.StatusFree || got.PlanID != 1 || got.FreeTold != model.ToldEarlier || !got.FreeDeletesTold.Equal(a) || got.FreeDeletesAt != nil || got.EndedAt != nil || !got.FreeKept || got.FreeNoticeAt != now.Unix() || got.Readings != 1 {
+		if must(t, err); got.Status != model.StatusFree || got.PlanID != 1 || got.FreeTold != model.ToldEarlier || got.FreeToldAt == nil || !got.FreeDeletesTold.Equal(a) || got.FreeDeletesAt != nil || got.EndedAt != nil || !got.FreeKept || got.FreeNoticeAt != now.Unix() || got.Readings != 1 {
 			t.Errorf("given: %+v", got)
 		}
 		if kept, err := r.SaveFreeKept(ctx, 1, false, now); err != nil || !kept {

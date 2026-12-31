@@ -106,7 +106,7 @@ func TestReopened(t *testing.T) {
 			s, err := r.GetByOrganization(ctx, id)
 			must(t, err)
 			if s.Status != model.StatusFree || s.PlanID != 1 || s.PlanSince == nil || s.PriceID+s.AgentPriceID != "" || s.Seats+s.ExtraAgents+s.FreeNoticeAt != 0 || s.EndedAt != nil || s.PaidUntil != nil || s.EndsAt != nil ||
-				s.FreeEndsAt != nil || s.FreeTold != 0 || s.FreeToldAt != nil || s.Readings != 2 || id == 1 && (s.SubscriptionID != "sub_1" || s.CustomerID == nil) {
+				s.FreeEndsAt != nil || s.FreeTold != 0 || (s.FreeToldAt != nil) != (id == 2) || s.Readings != 2 || id == 1 && (s.SubscriptionID != "sub_1" || s.CustomerID == nil) {
 				t.Errorf("%d has %+v", id, s)
 			}
 		}
