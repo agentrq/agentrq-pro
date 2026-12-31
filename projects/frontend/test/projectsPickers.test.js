@@ -431,7 +431,11 @@ describe('PropertyMenu', () => {
     Element.prototype.getBoundingClientRect = function getBoundingClientRect() {
       if (this.dataset.test === 'property-menu') return { left: 330, right: 382, top: 700, bottom: 728, width: 52, height: 28 };
       const left = parseFloat(this.style.left) || 0;
-      return { left, top: parseFloat(this.style.top) || 0, width: 288, height: 40 + this.querySelectorAll('[role=option]').length * 32 };
+      const height = 40 + this.querySelectorAll('[role=option]').length * 32;
+      // Held by its foot above the trigger, by its top below it.
+      const foot = parseFloat(this.style.bottom);
+      const top = Number.isNaN(foot) ? parseFloat(this.style.top) || 0 : window.innerHeight - foot - height;
+      return { left, top, bottom: top + height, width: 288, height };
     };
     try {
       const r = mount(PropertyMenu, { modelValue: '', options: [], searchable: true, ariaLabel: 'Assignee' });
@@ -441,11 +445,11 @@ describe('PropertyMenu', () => {
       expect(menu.style.left).toBe(`${390 - 288 - 8}px`);
       // No room under a trigger this low: above it, as tall as the search
       // field; then taller with the answer, its foot still on the trigger.
-      expect(menu.style.top).toBe(`${700 - 8 - 40}px`);
+      expect(menu.getBoundingClientRect()).toMatchObject({ top: 700 - 8 - 40, bottom: 700 - 8 });
       r.state.options = ISSUE_STATUSES;
       await nextTick();
       expect(menu.style.left).toBe(`${390 - 288 - 8}px`);
-      expect(menu.style.top).toBe(`${700 - 8 - 40 - ISSUE_STATUSES.length * 32}px`);
+      expect(menu.getBoundingClientRect()).toMatchObject({ top: 700 - 8 - 40 - ISSUE_STATUSES.length * 32, bottom: 700 - 8 });
       // Closed, a new list places nothing.
       key(trigger(r), 'Escape');
       await nextTick();
