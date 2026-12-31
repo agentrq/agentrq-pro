@@ -92,6 +92,12 @@ var routes = map[string]route{
 	"PUT /admin/v1/email/mailings/rate":      operator,
 	"POST /admin/v1/email/mailings/:id/send": {of: ofOperator, ids: "=1"},
 	"POST /admin/v1/email/mailings/:id/stop": {of: ofOperator, ids: "=1"},
+	// Maintenance mode: everybody is told of it, only the operator switches it.
+	"GET /api/v1/maintenance":          nobody,
+	"GET /admin/v1/maintenance/":       operator,
+	"PUT /admin/v1/maintenance/":       operator,
+	"POST /admin/v1/maintenance/start": operator,
+	"POST /admin/v1/maintenance/end":   operator,
 	// Signing in.
 	"POST /api/v1/auth/refresh/account":                 {of: ofPerson, body: `{"accountId":"{account}"}`},
 	"POST /api/v1/auth/invitation":                      {of: ofNobody, body: `{"token":"not-a-token"}`},
