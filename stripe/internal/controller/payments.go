@@ -295,7 +295,7 @@ func (c *controller) stillOpen(ctx context.Context, claim model.Notice) error {
 // saveNotice keeps what became of claim, also by a server that stops: it would
 // be told again.
 func (c *controller) saveNotice(ctx context.Context, claim model.Notice) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTime)
+	ctx, cancel := saving(ctx)
 	defer cancel()
 	return c.Repository.SaveNotice(ctx, claim)
 }

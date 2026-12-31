@@ -164,7 +164,9 @@ jobs:
             rest) grep -Ev '^github.com/agentrq/agentrq-pro/(authn|stripe)(/|$)' packages.txt ;;
             *) grep -E "^github.com/agentrq/agentrq-pro/$GROUP(/|$)" packages.txt ;;
           esac > selected.txt
-          go test -race -coverprofile="$GROUP.out" $(cat selected.txt)
+          # On a slow runner the longest package comes near the 10 minutes that
+          # Go gives it by itself.
+          go test -race -timeout 20m -coverprofile="$GROUP.out" $(cat selected.txt)
 
       - name: Save coverage
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

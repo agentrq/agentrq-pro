@@ -108,6 +108,25 @@ func TestSubscriptions(t *testing.T) {
 	}
 }
 
+// An old invoice counts too, behind newer ones and once the subscription is over.
+func TestOwes(t *testing.T) {
+	pretended, s := pretend(t)
+	ctx := context.Background()
+	for _, c := range []struct {
+		paid []stripetest.Invoice
+		want bool
+	}{{nil, false}, {[]stripetest.Invoice{{At: 2, PaidAt: 2}, {At: 1, Void: true}}, false}, {[]stripetest.Invoice{{At: 3, Void: true}, {At: 2}, {At: 1, PaidAt: 1}}, true}} {
+		pretended.Hold("cus_1", stripetest.Subscription{ID: "sub_1", Status: "canceled", Paid: c.paid})
+		if got, err := s.Owes(ctx, "cus_1"); err != nil || got != c.want {
+			t.Errorf("%+v: %v, %v", c.paid, got, err)
+		}
+	}
+	pretended.BreakRead("/v1/invoices", 503)
+	if owes, err := s.Owes(ctx, "cus_1"); owes || !errors.Is(err, ErrAway) {
+		t.Errorf("away: %v, %v", owes, err)
+	}
+}
+
 // All of a customer's are read, over several pages: an old one may be the one
 // that runs. Beyond what is read there is no clear answer.
 func TestVeryManySubscriptions(t *testing.T) {

@@ -277,6 +277,19 @@ describe('the Billing tab', () => {
     expect(text('billing-take')).toEqual(['Subscribe to Pro'])
   })
 
+  it('has the exports of the teams while it is closed, and there is something to export', async () => {
+    const teams = { teams: [{ id: 't1', name: 'Engines' }] }
+    const ended = { ...none, status: 'freeEnded', closed: true }
+    for (const [b, has] of [[ended, 1], [{ ...ended, closed: false }, 0], [{ ...ended, deletedAt: at }, 0]]) {
+      server['GET /api/v1/teams'] = teams
+      await open(b)
+      expect(all('team-export')).toHaveLength(has)
+      app.unmount()
+      document.body.innerHTML = ''
+    }
+    app = null
+  })
+
   it('says why there is no trial where the person had theirs in another organization', async () => {
     const says = () => page.querySelector('[data-test="billing-trial-elsewhere"]')?.textContent
     await open({ ...none, trialUsed: true, trialElsewhere: true })

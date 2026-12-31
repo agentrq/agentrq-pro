@@ -23,7 +23,7 @@ const (
 )
 
 // Canceled is what the admins of an organization were told since its
-// subscription ended.
+// subscription, or its Free plan, ended.
 type Canceled struct {
 	// EndedAt is the end that all else is about: what was said of an earlier
 	// one says nothing of this one. Zero while nobody saw to it.
@@ -50,19 +50,31 @@ func (s Subscription) IsCanceled() bool {
 	return s.Status == StatusEnded && !s.UnknownPrice && !s.Reopened && !s.EndedAt.IsZero()
 }
 
+// IsFreeOver is whether an admin ended the Free plan, and nothing else is known
+// to run.
+func (s Subscription) IsFreeOver() bool {
+	return s.Status == StatusFreeEnded && !s.UnknownPrice && !s.Reopened && !s.EndedAt.IsZero()
+}
+
+// IsOver is whether either ended.
+func (s Subscription) IsOver() bool { return s.IsCanceled() || s.IsFreeOver() }
+
 // DeletesAt is when the data is deleted, as the admins were told; zero for
 // never.
 func (s Subscription) DeletesAt() time.Time {
-	if !s.IsCanceled() || !s.Canceled.EndedAt.Equal(s.EndedAt) {
-		return time.Time{}
+	switch {
+	case s.Status == StatusFree && !s.FreeEndsAt.IsZero() && s.FreeDeletesTold.Equal(s.FreeDeletesAt):
+		return s.FreeDeletesAt
+	case s.IsOver() && s.Canceled.EndedAt.Equal(s.EndedAt):
+		return s.Canceled.DeletesAt
 	}
-	return s.Canceled.DeletesAt
+	return time.Time{}
 }
 
 // DataDeletedAt is when the data was deleted after this end; zero if it was not.
 // It is so too for one that an admin has yet to decide on.
 func (s Subscription) DataDeletedAt() time.Time {
-	if s.Status != StatusEnded || s.UnknownPrice || s.EndedAt.IsZero() || !s.Canceled.EndedAt.Equal(s.EndedAt) {
+	if s.Status != StatusEnded && s.Status != StatusFreeEnded || s.UnknownPrice || s.EndedAt.IsZero() || !s.Canceled.EndedAt.Equal(s.EndedAt) {
 		return time.Time{}
 	}
 	return s.Canceled.DeletedAt

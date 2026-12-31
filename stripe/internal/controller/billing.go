@@ -31,7 +31,10 @@ const (
 	AuditCheckout audit.Action = "billing.checkout.create"
 	AuditPortal   audit.Action = "billing.portal.create"
 	AuditEnd      audit.Action = "billing.subscription.end"
-	// AuditDelete is that the data of a canceled organization was deleted.
+	// ActionFreeDeletion counts the organizations whose data was deleted after
+	// the end of Free.
+	ActionFreeDeletion = "free_deletion"
+	// AuditDelete is that the data of an organization without a plan was deleted.
 	AuditDelete audit.Action = "billing.data.delete"
 
 	// open is how long a page of Stripe's can be paid on. Stripe takes no
@@ -104,7 +107,7 @@ func (c *controller) billing(ctx context.Context, who entity.Buyer) (entity.Bill
 			out.Offers = append(out.Offers, p)
 		}
 	}
-	if !c.Deletes || !c.selling(plans) {
+	if !c.deletes(out.Subscription) || !c.selling(plans) {
 		// They are about to be told that it stays, or could not keep it by
 		// choosing a plan, and it does not count until they can.
 		out.Canceled.DeletesAt = time.Time{}
@@ -418,7 +421,7 @@ func (c *controller) canSubscribe(ctx context.Context, organizationID int64, mad
 // and this server deletes.
 func (c *controller) beingDeleted(ctx context.Context, s entity.Subscription) error {
 	now := c.Now()
-	if due := s.Canceled.DeletesAt; c.Deletes && !s.Canceled.EmptiedAt.IsZero() && !due.IsZero() && !due.After(now) {
+	if due := s.Canceled.DeletesAt; c.deletes(s) && !s.Canceled.EmptiedAt.IsZero() && !due.IsZero() && !due.After(now) {
 		return entity.ErrDeleting
 	}
 	if s.Canceled.DeletingAt.IsZero() || now.Sub(s.Canceled.DeletingAt) >= later {

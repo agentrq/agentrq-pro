@@ -80,6 +80,8 @@
         <p v-if="facts.length && payment?.discounted" data-test="billing-discounted" class="text-xs/5 text-quiet text-pretty">There is a discount on your subscription, and the payment shown is with whatever is left of it by then. Once it ends, you pay the prices shown here.</p>
       </section>
 
+      <TeamExports v-if="billing.closed && !billing.deletedAt && !confirming" />
+
       <section v-if="canChange" aria-labelledby="billing-amounts" class="space-y-5">
         <div>
           <h2 id="billing-amounts" class="text-sm/6 font-bold text-ink">{{ most ? 'Seats and additional agent connections' : 'Seats' }}</h2>
@@ -120,6 +122,7 @@ import { useNow } from '../now'
 import AmountForm from './AmountForm.vue'
 import ChangeDialog from './ChangeDialog.vue'
 import PlanOffers from './PlanOffers.vue'
+import TeamExports from './TeamExports.vue'
 
 // Stripe emails the receipt itself.
 const ON_ITS_WAY = 'Your payment is on its way, which can take a few days. Everything works meanwhile, and you get the receipt by email when it has arrived.'

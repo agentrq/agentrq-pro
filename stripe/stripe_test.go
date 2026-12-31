@@ -75,6 +75,9 @@ func start(t *testing.T, config map[string]string, on bool, key string, pretend 
 	config = maps.Clone(config)
 	config["stripe"] = fmt.Sprintf("enabled: %v", on)
 	addOns := accountidtest.SigningIn(authntest.AddOn(t, time.Time{}), tested)
+	if teaming {
+		addOns, config["teamroutes"] = append(addOns, teamsRoutes), "enabled: true"
+	}
 	if authorizing {
 		addOns, config["authz"] = append(addOns, authz.AddOn), "enabled: true"
 	}

@@ -28,8 +28,9 @@ const (
 	// StatusEnded is a subscription that Stripe said has ended: the
 	// organization is canceled.
 	StatusEnded
-	// StatusFreeEnded is an organization whose Free plan an admin ended. It
-	// is no subscription that ended: its data is never deleted for it.
+	// StatusFreeEnded is an organization whose Free plan an admin ended. It is
+	// no subscription that ended: its data is deleted only on a date that an
+	// admin set for it.
 	StatusFreeEnded
 )
 
@@ -87,7 +88,15 @@ type Subscription struct {
 	// when the first went; zero for none.
 	FreeTold   Told
 	FreeToldAt time.Time
-	// Canceled is what becomes of its data once the subscription ended.
+	// FreeDeletesAt is when an admin has the data be deleted after the end of
+	// the Free plan, zero for never, and FreeDeletesTold the date that the
+	// organization's admins were told while they had the plan.
+	FreeDeletesAt, FreeDeletesTold time.Time
+	// FreeKept is one that an admin exempted from the end of the Free plan. Its
+	// data is never deleted.
+	FreeKept bool
+	// Canceled is what becomes of its data once the subscription, or the Free
+	// plan, ended.
 	Canceled Canceled
 	// PayableUntil is until when the last checkout made can be paid: Stripe is
 	// asked again right after. Zero for none.
@@ -247,6 +256,14 @@ const (
 	ErrUnclear err = "Stripe did not answer in time, and the change may have been made. Look here again in a few minutes before you try again."
 	// ErrNotTaken is a change that Stripe refused.
 	ErrNotTaken err = "Stripe did not accept this change. Nothing changed, and nothing was charged."
+	// ErrCancelUnclear is a subscription that Stripe may have cancelled.
+	ErrCancelUnclear err = "Stripe did not answer in time, and the subscription may be cancelled. Look here again in a few minutes before you try again."
+	// ErrOnlyTakenBack is one that goes on, maybe without the change that waited.
+	ErrOnlyTakenBack err = "Stripe did not answer, so the subscription is not cancelled. The change that was planned may be taken back already. Try again."
+	// ErrOtherDate is one that would not end when the person was told.
+	ErrOtherDate err = "The subscription was renewed or changed meanwhile, so it would end on another day. Nothing was cancelled; look at the date and try again."
+	// ErrNotFounded is an organization that is not theirs.
+	ErrNotFounded err = "There is no such organization of yours."
 	// ErrChanging is a change while another one is being made.
 	ErrChanging err = "This subscription is still being changed. Look at it again in a few minutes."
 	// ErrEnding is a change of a subscription that was cancelled.
@@ -271,6 +288,9 @@ const (
 	// ErrDeleting is an order while the data of an organization with several
 	// accounts is being deleted, one after the other.
 	ErrDeleting err = "The data of this organization is being deleted. Try again later. Nothing was charged."
+	// ErrEmptying is an organization that cannot get Free any more, as a part of
+	// its data is deleted already.
+	ErrEmptying err = "The data of this organization is being deleted right now. Try again in an hour."
 	// ErrNotAgreed is an order without the consent that it needs.
 	ErrNotAgreed err = "Agree to the terms and to the renewal first. If you see no boxes for them, load this page again. Nothing was charged."
 	// ErrElsewhere is one that may have paid in another Stripe account.

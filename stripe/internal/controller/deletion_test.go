@@ -26,11 +26,11 @@ func (b *broken) HoldDeletions(ctx context.Context, plan int16) error {
 	return b.Repository.HoldDeletions(ctx, plan)
 }
 
-func (b *broken) CountDeletions(ctx context.Context, organizationID int64, since, now time.Time) (model.Deletions, error) {
+func (b *broken) CountDeletions(ctx context.Context, organizationID int64, since, sinceFree, now time.Time) (model.Deletions, error) {
 	if err := b.fail("CountDeletions"); err != nil {
 		return model.Deletions{}, err
 	}
-	return b.Repository.CountDeletions(ctx, organizationID, since, now)
+	return b.Repository.CountDeletions(ctx, organizationID, since, sinceFree, now)
 }
 
 func (b *broken) SaveCanceledUndated(ctx context.Context, now time.Time) error {

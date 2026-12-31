@@ -65,9 +65,10 @@ type CanceledOrganization struct {
 	DeletedAt                  *time.Time
 }
 
-// Deletions are those of the last while: how many are done, and how many a
+// Deletions are those of the last while: how many are done where a
+// subscription ended, and AfterFree where the Free plan did, and how many a
 // server is at now.
-type Deletions struct{ Done, Running int64 }
+type Deletions struct{ Done, AfterFree, Running int64 }
 
 // Admin is one who is an admin of an organization.
 type Admin struct{ OrganizationID, UserID int64 }
@@ -75,26 +76,50 @@ type Admin struct{ OrganizationID, UserID int64 }
 // Account is the one that people work on in an organization.
 type Account struct{ OrganizationID, ID int64 }
 
+// FreeDates are when the Free plan ends and when the data is deleted after it,
+// null for never.
+type FreeDates struct{ EndsAt, DeletesAt *time.Time }
+
 // FreeEnding is how many organizations have their Free plan end at EndsAt,
-// null for those that keep it, and how many of them no email told so far.
+// null for those that keep it, and their data deleted at DeletesAt, null for
+// never. Untold is how many of them no email told so far, and Kept whether they
+// are exempt.
 type FreeEnding struct {
-	EndsAt        *time.Time
-	Organizations int64
-	Untold        int64
+	EndsAt, DeletesAt *time.Time
+	Kept              bool
+	Organizations     int64
+	Untold            int64
 }
 
-// FreeWhich names organizations on the Free plan: one, those that end at a
-// time, or, with neither, all.
+// FreeDeletion is how many organizations whose Free plan has ended have these
+// dates for their data: SetAt is the one that an admin of the server set, and
+// ToldAt the one that the organization's admins were told, each null for none.
+// Deleted is whether it was deleted.
+type FreeDeletion struct {
+	SetAt, ToldAt *time.Time
+	Deleted       bool
+	Organizations int64
+}
+
+// FreeWhich names organizations on the Free plan: one, those that have these
+// dates, or, with neither an organization nor an end, all.
 type FreeWhich struct {
 	OrganizationID int64
-	EndsAt         *time.Time
+	FreeDates
 }
 
-// FreeOrganization is one on the Free plan with its name.
+// FreeOrganization is one that has, had or can get the Free plan, with its name
+// and those of its columns that tell what becomes of it.
 type FreeOrganization struct {
-	ID         int64
-	Name       string
-	FreeEndsAt *time.Time
+	ID                int64
+	Name              string
+	Status            Status
+	FreeKept          bool
+	FreeEndsAt        *time.Time
+	FreeDeletesAt     *time.Time
+	CanceledTold      CanceledTold
+	CanceledDeletesAt *time.Time
+	CanceledDeletedAt *time.Time
 }
 
 // Subscription is an organization with what it bought. One with no row was
@@ -157,8 +182,16 @@ type Subscription struct {
 	// FreeNoticeAt is from when on, in seconds, the next email or the end is
 	// due; 0 for never. It is also the claim of whoever sees to it.
 	FreeNoticeAt int64 `gorm:"not null;default:0;index:idx_addon_stripe_subscriptions_free_notice_at"`
-	// CanceledEndedAt is the end of a subscription that the next two are about,
-	// null for none: CanceledTold is what the admins were told last, and
+	// FreeDeletesAt is when an admin has the data be deleted after the end of the
+	// Free plan, null for never, and FreeDeletesTold the date for it that the
+	// organization's admins were told last, while they had the plan.
+	FreeDeletesAt   *time.Time
+	FreeDeletesTold *time.Time
+	// FreeKept is one that an admin exempted: no date for all is for it, and
+	// its data is never deleted.
+	FreeKept bool `gorm:"not null;default:false"`
+	// CanceledEndedAt is the end of a subscription, or of the Free plan, that
+	// the next two are about, null for none: CanceledTold is what the admins were told last, and
 	// CanceledDeletesAt the date they were told that the data is deleted.
 	CanceledEndedAt   *time.Time
 	CanceledTold      CanceledTold `gorm:"not null;default:0"`

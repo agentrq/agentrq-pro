@@ -215,3 +215,30 @@ type Payment struct {
 	OnItsWay   bool   `json:"onItsWay,omitempty"`
 	Discounted bool   `json:"discounted,omitempty"`
 }
+
+// Founded are the subscriptions that end with what a person founded.
+type Founded struct {
+	Subscriptions []FoundedSubscription `json:"subscriptions"`
+}
+
+// FoundedSubscription is one of them. Standing is "runs", "canceled", "late",
+// "byHand" or "elsewhere", and DataDays is missing where the data stays.
+type FoundedSubscription struct {
+	OrganizationID string     `json:"organizationId"`
+	Name           string     `json:"name"`
+	Standing       string     `json:"standing"`
+	Trial          bool       `json:"trial,omitempty"`
+	Until          *time.Time `json:"until,omitempty"`
+	Waits          bool       `json:"waits,omitempty"`
+	DataDays       int        `json:"dataDays,omitempty"`
+}
+
+// CancelFounded asks to have one end at Until, the end that was shown.
+type CancelFounded struct {
+	Until time.Time `json:"until"`
+}
+
+// CanceledFounded is when it ends.
+type CanceledFounded struct {
+	Until *time.Time `json:"until"`
+}

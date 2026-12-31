@@ -29,37 +29,69 @@ const (
 
 // EndFree has the Free plan of organizations end.
 type EndFree struct {
-	// EndsAt is when; zero takes a date back.
-	EndsAt time.Time
+	// EndsAt is when; zero takes a date back. DeletesAt is when the data of who
+	// has no plan by then is deleted; zero for never.
+	EndsAt, DeletesAt time.Time
 	// OrganizationID is the one it is for; 0 for all, or, with Was, for those
-	// that end then.
+	// that end then and have their data deleted at WasDeletes.
+	OrganizationID  int64
+	Was, WasDeletes time.Time
+}
+
+// DeleteFree has the data be deleted at DeletesAt, zero for never, of the
+// organizations whose Free plan has ended and that have Was as the date for it,
+// zero for none.
+type DeleteFree struct{ DeletesAt, Was time.Time }
+
+// KeepFree exempts an organization from the end of the Free plan and from the
+// deletion after it, and gives it the plan if it has none. Without Keep it is
+// exempt no more.
+type KeepFree struct {
 	OrganizationID int64
-	Was            time.Time
+	Keep           bool
 }
 
 // FreePlan is what an admin sees of the end of the Free plan.
 type FreePlan struct {
-	// Organizations is how many have it.
-	Organizations int64
+	// Organizations is how many have it and are not exempt, and Kept how many
+	// are.
+	Organizations, Kept int64
 	// Endings are the dates that are set, the first one first.
 	Endings []FreeEnding
-	// Mail is whether the server sends email.
-	Mail bool
+	// Ended are those whose plan has ended, by the date on which their data is
+	// deleted, and Deleted is how many had it deleted.
+	Ended   []FreeEnding
+	Deleted int64
+	// Mail is whether the server sends email, and Selling whether anybody could
+	// choose a plan: without either nothing is deleted.
+	Mail, Selling bool
 }
 
-// FreeEnding is how many organizations have their Free plan end at EndsAt, and
-// how many of them no email told so far.
+// FreeEnding is how many organizations have their Free plan end at EndsAt, zero
+// for those where it has, and their data deleted at DeletesAt, zero for never.
+// Untold is how many of them no email told so far.
 type FreeEnding struct {
-	EndsAt                time.Time
+	EndsAt, DeletesAt     time.Time
 	Organizations, Untold int64
 }
 
-// FreeOrganization is one that has the Free plan; EndsAt is zero while it
-// keeps it.
+// FreeOrganization is one that has the Free plan, had it or can get it. EndsAt
+// and DeletesAt are zero for never, and DeletedAt while its data is there.
+// Admins are the email addresses of its admins.
 type FreeOrganization struct {
-	ID     int64
-	Name   string
-	EndsAt time.Time
+	ID                           int64
+	Name                         string
+	Admins                       []string
+	Status                       Status
+	Kept                         bool
+	EndsAt, DeletesAt, DeletedAt time.Time
+}
+
+// FreeOrganizations are some of those that have the Free plan or had it, whose
+// data is deleted first, and Count is how many there are in all.
+type FreeOrganizations struct {
+	Organizations []FreeOrganization
+	Count         int64
 }
 
 // ErrNoAddress is somebody who has no email address.

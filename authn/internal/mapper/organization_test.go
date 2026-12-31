@@ -98,8 +98,8 @@ func TestJoinedToEntity(t *testing.T) {
 
 func TestWorkplacesToView(t *testing.T) {
 	for want, ws := range map[string][]entity.Workplace{
-		`{"accounts":[{"accountId":"00000000007","name":"Personal","role":"admin"},{"accountId":"00000000008","name":"Bob","role":"member"}],"canCreate":false}`: {
-			{AccountID: 7, Name: "Personal", Role: entity.RoleAdmin}, {AccountID: 8, Name: "Bob", Role: entity.RoleMember},
+		`{"accounts":[{"accountId":"00000000007","name":"Personal","role":"admin","founder":true},{"accountId":"00000000008","name":"Bob","role":"member"}],"canCreate":false}`: {
+			{AccountID: 7, Name: "Personal", Role: entity.RoleAdmin, Founder: true}, {AccountID: 8, Name: "Bob", Role: entity.RoleMember},
 		},
 		`{"accounts":[],"canCreate":false}`: nil,
 	} {

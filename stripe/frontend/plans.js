@@ -144,6 +144,15 @@ export const canceledSays = (o, deletes) => ({
       : deletes ? 'No date yet' : 'Its data stays',
 })
 
+const PLAN = { freeEnded: 'Free has ended', ended: 'Its subscription ended', none: 'No plan' }
+
+/** Whose organization it is that has Free, had it or could, how its plan stands and what becomes of its data: { who, plan, data }. */
+export const freeSays = (o) => ({
+  who: canceledSays(o).who,
+  plan: PLAN[o.status] ?? (o.kept ? 'Keeps Free for good' : o.endsAt ? `Free until ${date(o.endsAt)}` : 'Free, no end'),
+  data: canceledSays(o).data,
+})
+
 /** What of an organization would be deleted, as one sentence. */
 export function contentsSay({ workspaces, tasks, files, others }) {
   const all = [[workspaces, 'workspace'], [tasks, 'task'], [files, 'file'], [others, 'other record']].filter(([n]) => n).map(([n, one]) => plural(n, one))

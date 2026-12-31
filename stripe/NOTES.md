@@ -52,8 +52,30 @@
 - **Free's row is never deleted**: it tells a later start that the first plans
   were made, so that a deleted Pro does not come back.
 - **Free that an admin ended is not a subscription that ended.** The two have
-  a status each. After the first nothing is ever deleted, however long ago it
-  was: do not add a number of days.
+  a status each. After the first the data goes on a date that an admin set for
+  it (`free_deletes_at`) and never by a number of days, nor by
+  `AGENTRQ_STRIPE_DELETE_CANCELED_DATA`: without that date it stays, however
+  long ago it was.
+- **From the end of Free on, a date for the data is seen to as a cancelled one's**
+  (`stepCanceled`, `SaveFreeEnded` fills its columns): one way to delete, one set
+  of safeguards. Do not write a second one.
+- **`free_deletes_told` is the date in the last email, not whether one went.** It
+  is 1970 while an email may have gone and nobody knows: any date is told anew
+  then. Empty would have a date that was changed there and back count as told.
+- **Those of Free do not wait for the 10 a day** (`itsTurn`): 840 with one date
+  would take three months. At most `mostAfterFree` go in each `soon`, on all
+  servers, and who waits is not asked about at Stripe until it is their turn.
+- **Whether an invoice is open is asked of the customer, not of the newest
+  one** (`Service.Owes`): an unpaid one can stand behind a later draft. It is
+  asked after Free alone: Stripe leaves the last one of a subscription open that
+  it gave up on, and those would never be deleted.
+- **The list of who loses their data is read whole, never by an offset**
+  (`ListFree`): whoever was deleted goes to its end, and a page would skip those
+  that moved up.
+- **`free_kept` stands above every date**: no date for all reaches such an
+  organization, and what they bought later and cancelled deletes nothing of
+  theirs either. An admin gives them Free again then: it does not come back by
+  itself. Root's own never gets a date for its data.
 - **What the admins of a cancelled organization were told is of one end**
   (`canceled_ended_at`), and counts for that one alone (`DeletesAt`). Without
   that, who subscribed and cancelled again while the server was away would lose
@@ -461,6 +483,10 @@
   (`organizationDeleted`), in the deletion's transaction. Its row here is found
   by the organization not being there, never by its mark: whoever makes a new
   one before Stripe confirmed removes the marked row (`anew_test.go`).
+- **What is lost with a subscription is said in `keptAtDeletion`**, the one
+  sentence of an add-on that the server's own dialog for an account shows. Both
+  dialogs read it, so the Organization tab says nothing of its own. It is for
+  founders (`isFounder`): another's organization goes on without who leaves.
 - **Who is closed is read from the database alone** (`ClosedAccounts`), never
   from Stripe: a Stripe that does not answer would close everybody.
 - **A closed account keeps the answers to its person's invitations and the ways
@@ -477,7 +503,8 @@
   open, not closed. Do not make `away` shorter than a night.
 - **The ends of Free are moved in the same step** (`delayFree`). The first round
   would otherwise end those that came meanwhile, and close people who heard of
-  it long ago or never.
+  it long ago or never. So it is when a server ran on but could write nothing
+  for as long (`seen`), which is why each round begins with that.
 - **The Organization tab names no plan while this add-on runs** (`limit.HasPlans`):
   the one in the row of `authn` is what everybody began with, "Free" also for
   who pays or has none.
@@ -514,3 +541,27 @@
   its own, so a server of the release before takes it and emails all of them.
   `british` is set by `SaveBritish`, cleared by a new customer, never by a
   reading.
+- **Cancelling instead of deleting (`CancelFounded`) goes by who founded the
+  organization, not by the account worked on**, as the deletion of an account
+  does: a founder may be a member alone where they are now. So its routes are not
+  in authz's table of the admins' routes, and `ListFounded` is the check.
+- **It cancels for the date that was shown, or not at all** (`ErrOtherDate`): a
+  renewal in between would have charged them, and end a period later.
+- **What waits is taken back first** (`clear`): Stripe cancels nothing beside a
+  schedule, and it would count only once the subscription is over. If Stripe goes
+  silent after that, the person is told that the change may be gone
+  (`ErrOnlyTakenBack`), never that nothing changed.
+- **The dialog is `deletionDialog`**, which AgentRQ's account settings and authn's
+  Organization tab both draw in the place of their own. The sentence of
+  `keptAtDeletion` stands under "Delete now" there, and says only what is lost.
+- **Each organization that is seen to is an `addon.Round` of its own**
+  (`seeToDue`): maintenance waits 30 seconds for a round and then holds it at its
+  next write, for hours maybe. After such a wait the time ends there, and `seen`
+  comes first in what follows: going on would end plans and delete data that came
+  due meanwhile, though nobody could have chosen a plan. Never put a round
+  around `seeToDue`: one within another hangs.
+- **What was told is written down without a time limit** while the server runs
+  (`saving`): in maintenance that write waits, and lost, they are told again.
+- **One that ends only after another payment counts as running** (`PaysAgain`):
+  cancelling moves its end to the paid day. Tried in the sandbox with Managed
+  Payments, as was cancelling twice and taking it back.

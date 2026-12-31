@@ -51,6 +51,9 @@ type (
 		// ended. ErrNoAnswer when Stripe did not say, and ErrAway when it
 		// could not be asked at all.
 		Subscriptions(ctx context.Context, customerID string) ([]Subscription, error)
+		// Owes is whether any invoice of the customer is still open, also one
+		// of a subscription that is over. Its errors are Subscriptions'.
+		Owes(ctx context.Context, customerID string) (bool, error)
 		// Customer is whose event a webhook tells of, once its signature is
 		// checked; "" for one that is about no customer. ErrForged for one
 		// that Stripe did not sign, or that is not of this key's mode.
@@ -111,6 +114,9 @@ type (
 		Payer(ctx context.Context, subscriptionID string, from time.Time) (Payer, error)
 		// Cancel ends a subscription at once, and pays nothing back.
 		Cancel(ctx context.Context, subscriptionID string) error
+		// CancelAtEnd has one end once the time paid for is over, or its trial,
+		// with nothing charged after that. Stripe refuses one with a schedule.
+		CancelAtEnd(ctx context.Context, subscriptionID string) error
 		// Refuse cancels one in its trial that is not to have been: it is read
 		// as never bought (Subscription.Refused).
 		Refuse(ctx context.Context, subscriptionID string) error
@@ -236,6 +242,18 @@ func (s *service) Subscriptions(ctx context.Context, customerID string) ([]Subsc
 		out = append(out, subscription(sub))
 	}
 	return out, nil
+}
+
+func (s *service) Owes(ctx context.Context, customerID string) (bool, error) {
+	params := &stripe.InvoiceListParams{Customer: stripe.String(customerID), Status: stripe.String(string(stripe.InvoiceStatusOpen))}
+	params.Limit = stripe.Int64(1)
+	for _, err := range s.client.V1Invoices.List(ctx, params).All(ctx) {
+		if err != nil {
+			return false, noAnswer(err)
+		}
+		return true, nil
+	}
+	return false, nil
 }
 
 // statuses are Stripe's that this release knows.
