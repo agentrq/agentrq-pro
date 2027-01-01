@@ -15,10 +15,10 @@
   <!-- The page itself does not scroll. -->
   <div v-else data-test="leads" class="flex-1 min-h-0 overflow-y-auto -mx-1 px-1 pb-1 space-y-4">
     <p v-if="answer.lacks" data-test="leads-lacks" class="text-xs/5 text-ink text-pretty">{{ answer.lacks }}</p>
-    <form data-test="leads-search" class="sm:max-w-xl" @submit.prevent="search">
+    <form data-test="leads-search" class="sm:max-w-xl" @submit.prevent="search()">
       <FormField v-slot="{ id, describedBy, invalid }" label="Find people" :error="wrong" description="Email addresses, names, and ids of accounts or organizations: several at once, each name on a line of its own or after a comma.">
         <!-- No input: it would paste a column of ids as one. -->
-        <textarea :id="id" v-model="asked" data-test="leads-search-field" rows="2" :aria-describedby="describedBy" :aria-invalid="invalid" :class="fieldClass(invalid)" @keydown.enter.exact.prevent="search" />
+        <textarea :id="id" v-model="asked" data-test="leads-search-field" rows="2" :aria-describedby="describedBy" :aria-invalid="invalid" :class="fieldClass(invalid)" @keydown.enter.exact.prevent="search()" />
       </FormField>
       <div class="mt-2 flex flex-wrap gap-2">
         <button type="submit" data-test="leads-search-button" :disabled="searching || !asked.trim()" :class="SECONDARY_BUTTON">{{ searching ? 'Searching…' : 'Search' }}</button>
@@ -128,6 +128,8 @@ const drafts = {}
 // address: that is kept by the browser, and has people's own in it.
 const asked = ref('')
 const found = ref(null)
+// What those who are shown were found by.
+let searched = ''
 const searching = ref(false)
 const wrong = ref('')
 // Who is about to be unsubscribed: one of the rows, or { email }.
@@ -163,15 +165,17 @@ function change(how) {
 }
 const replace = (lead) => change((l) => (l.id === lead.id ? lead : l))
 
-async function search() {
-  const text = asked.value.trim()
+// again reads what is shown anew, whatever is typed in the field by now.
+async function search(again = false) {
+  const text = again ? searched : asked.value.trim()
   if (!text || searching.value) return
   wrong.value = ''
   searching.value = true
   try {
     const got = await searchLeads(text)
     if (!got) return emit('signed-out')
-    noting.value = ''
+    if (!again) noting.value = ''
+    searched = text
     found.value = got
   } catch (e) {
     wrong.value = e.message
@@ -185,8 +189,11 @@ function clear() {
   asked.value = wrong.value = noting.value = ''
 }
 
+// As the server compares two addresses: letters beyond ASCII stay.
+const fold = (email) => email.replace(/[A-Z]/g, (c) => c.toLowerCase())
+
 // What is shown, read anew.
-const again = () => Promise.all([load(), found.value && search()])
+const again = () => Promise.all([load(), found.value && search(true)])
 
 async function off() {
   const who = stopping.value
@@ -195,7 +202,7 @@ async function off() {
   try {
     if (!await takeOff(who.id ? { id: who.id } : { email: who.email })) return emit('signed-out')
     // Every organization of theirs, however the address is written.
-    const same = (a) => (a.email.toLowerCase() === who.email.toLowerCase() ? { ...a, unsubscribed: true } : a)
+    const same = (a) => (fold(a.email) === fold(who.email) ? { ...a, unsubscribed: true } : a)
     change(same)
     if (found.value) found.value.addresses = found.value.addresses.map(same)
     addToast(`${who.email} is unsubscribed.`, 'success')

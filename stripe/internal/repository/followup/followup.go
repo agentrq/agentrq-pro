@@ -18,6 +18,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/agentrq/agentrq-pro/authn"
+	"github.com/agentrq/agentrq-pro/internal/people"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -55,8 +56,8 @@ type (
 		ListFounded(ctx context.Context, userIDs []int64) ([]model.Founded, error)
 		// ListPeopleOf are the ids of the people who have one of emails, and FindPeople
 		// those of at most most who have one of texts in their name or address;
-		// FindOrganizations are the organizations with one in their name. All that is
-		// looked for is in lower case.
+		// FindOrganizations are the organizations with one in their name. The emails
+		// are folded, the texts in lower case.
 		ListPeopleOf(ctx context.Context, emails []string) ([]int64, error)
 		FindPeople(ctx context.Context, texts []string, most int) ([]int64, error)
 		// ListAddresses is everybody's address, by who it is.
@@ -217,43 +218,61 @@ func (r *repository) ListFounded(ctx context.Context, userIDs []int64) (out []mo
 	return out, err
 }
 
+// everybody are all people, the newest first.
+func (r *repository) everybody(ctx context.Context) (out []model.Named, err error) {
+	err = authn.People(r.conn(ctx)).Order("id DESC").Scan(&out).Error
+	return out, err
+}
+
 func (r *repository) ListPeopleOf(ctx context.Context, emails []string) ([]int64, error) {
-	return find(authn.People(r.conn(ctx)).Where("LOWER(email) IN ?", emails), -1)
+	return find(emails, -1, func() ([]model.Named, error) { return r.everybody(ctx) },
+		func(p model.Named) bool { return slices.Contains(emails, people.FoldEmail(p.Email)) })
 }
 
 func (r *repository) ListAddresses(ctx context.Context) (map[int64]string, error) {
-	var people []model.Address
-	err := authn.People(r.conn(ctx)).Scan(&people).Error
-	out := make(map[int64]string, len(people))
-	for _, p := range people {
+	all, err := r.everybody(ctx)
+	out := make(map[int64]string, len(all))
+	for _, p := range all {
 		out[p.ID] = p.Email
 	}
 	return out, err
 }
 
 func (r *repository) FindPeople(ctx context.Context, texts []string, most int) ([]int64, error) {
-	match := r.conn(ctx).Where("1 = 0")
-	for _, text := range texts {
-		part := "%" + escaped.Replace(text) + "%"
-		match = match.Or(`LOWER(name) LIKE ? ESCAPE '\' OR LOWER(email) LIKE ? ESCAPE '\'`, part, part)
-	}
-	return find(authn.People(r.conn(ctx)).Where(match), most)
+	return find(texts, most, func() ([]model.Named, error) { return r.everybody(ctx) },
+		func(p model.Named) bool { return says(p.Name, texts) || says(p.Email, texts) })
 }
 
 func (r *repository) FindOrganizations(ctx context.Context, texts []string, most int) ([]int64, error) {
-	match := r.conn(ctx).Where("1 = 0")
-	for _, text := range texts {
-		match = match.Or(`LOWER(name) LIKE ? ESCAPE '\'`, "%"+escaped.Replace(text)+"%")
-	}
-	return find(authn.OrganizationNames(r.conn(ctx)).Where(match), most)
+	return find(texts, most, func() (out []model.Named, err error) {
+		err = authn.OrganizationNames(r.conn(ctx)).Order("id DESC").Scan(&out).Error
+		return out, err
+	}, func(o model.Named) bool { return says(o.Name, texts) })
 }
 
-// escaped is a text whose own signs mean nothing in a LIKE.
-var escaped = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+// says is whether one of texts, in lower case, is in s. It is not asked of the
+// database: the LOWER of SQLite, and of a Postgres by its locale, leaves the
+// letters beyond ASCII.
+func says(s string, texts []string) bool {
+	s = strings.ToLower(s)
+	return slices.ContainsFunc(texts, func(t string) bool { return strings.Contains(s, t) })
+}
 
-// find are the newest ids of q, at most most; -1 for all.
-func find(q *gorm.DB, most int) (ids []int64, err error) {
-	err = q.Order("id DESC").Limit(most).Pluck("id", &ids).Error
+// find are the ids of those of all that are the ones looked for, at most most; -1
+// for every one.
+func find(terms []string, most int, all func() ([]model.Named, error), is func(model.Named) bool) (ids []int64, err error) {
+	if len(terms) == 0 {
+		return nil, nil
+	}
+	rows, err := all()
+	for _, row := range rows {
+		if len(ids) == most {
+			break
+		}
+		if is(row) {
+			ids = append(ids, row.ID)
+		}
+	}
 	return ids, err
 }
 

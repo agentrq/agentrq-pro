@@ -14,6 +14,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/agentrq/agentrq-pro/internal/people"
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
@@ -190,7 +191,7 @@ func (c *controller) Chose(ctx context.Context, personID int64, email string, on
 	if !on && !c.Offered() || email == "" {
 		return nil
 	}
-	key, err := c.secret(ctx, !on)
+	key, err := c.secret(ctx, c.Offered())
 	if err != nil || key == "" {
 		return err
 	}
@@ -212,15 +213,19 @@ func (c *controller) Chose(ctx context.Context, personID int64, email string, on
 	return err
 }
 
+// justNow is how long somebody who turned the emails on is taken at their word:
+// AgentRQ hears it here first, and saves it after.
+const justNow = 10 * time.Minute
+
 // carry has whoever turned AgentRQ's news off be unsubscribed, also where that was
-// before anybody followed up here. An address that another account has too, which
-// gets news, stays: they chose for it as well.
+// before anybody followed up here. It counts for the address, unless another
+// account with it turned the emails on by itself.
 func (c *controller) carry(ctx context.Context) error {
 	refused, err := c.NewsRefused(ctx)
 	if err != nil || len(refused) == 0 {
 		return err
 	}
-	people, err := c.Repository.ListAddresses(ctx)
+	all, err := c.Repository.ListAddresses(ctx)
 	if err != nil {
 		return err
 	}
@@ -228,26 +233,32 @@ func (c *controller) carry(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	no := map[string]bool{}
+	no, others := map[string][]int64{}, map[string][]int64{}
 	for _, id := range refused {
-		if email := people[id]; email != "" {
-			no[hexOf(key, email)] = true
+		if email := people.FoldEmail(all[id]); email != "" {
+			no[email] = append(no[email], id)
 		}
-		delete(people, id)
+		delete(all, id)
 	}
-	for _, email := range people {
-		delete(no, hexOf(key, email))
+	for id, email := range all {
+		if email = people.FoldEmail(email); no[email] != nil {
+			others[email] = append(others[email], id)
+		}
 	}
-	for hashes := range slices.Chunk(slices.Sorted(maps.Keys(no)), 500) {
+	for emails := range slices.Chunk(slices.Sorted(maps.Keys(no)), 500) {
+		hashes := make([]string, len(emails))
+		for i, email := range emails {
+			hashes[i] = hexOf(key, email)
+		}
 		known, err := c.Repository.ListUnsubscribed(ctx, hashes)
 		if err != nil {
 			return err
 		}
-		for _, hash := range hashes {
-			if _, ok := known[hash]; ok {
+		for i, email := range emails {
+			if _, ok := known[hashes[i]]; ok {
 				continue
 			}
-			if _, err := c.Repository.CreateUnsubscribe(ctx, model.Unsubscribe{Hash: hash, CreatedAt: c.Now(), How: model.ByNews}); err != nil {
+			if err := c.carryOne(ctx, hashes[i], no[email], others[email]); err != nil {
 				return err
 			}
 		}
@@ -255,14 +266,39 @@ func (c *controller) carry(ctx context.Context) error {
 	return nil
 }
 
+// carryOne is carry for the address of hash, which refused had turned off and
+// others have too. It holds them, as turnOn does, so that it goes before or after
+// one who turns the emails on.
+func (c *controller) carryOne(ctx context.Context, hash string, refused, others []int64) error {
+	return c.Repository.Transaction(ctx, func(r repository.Repository) error {
+		ids := slices.Sorted(slices.Values(slices.Concat(refused, others)))
+		for _, id := range ids {
+			if err := r.HoldPerson(ctx, id); err != nil {
+				return err
+			}
+		}
+		kept, err := r.ListPeople(ctx, ids...)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if on := kept[id].OnAt; on != nil && (slices.Contains(others, id) || on.After(c.Now().Add(-justNow))) {
+				return nil
+			}
+		}
+		_, err = r.CreateUnsubscribe(ctx, model.Unsubscribe{Hash: hash, CreatedAt: c.Now(), How: model.ByNews})
+		return err
+	})
+}
+
 // noNews turns AgentRQ's news off for whoever has the address of hash, so that
 // it stays off without this add-on too.
 func (c *controller) noNews(ctx context.Context, key, hash string) error {
-	people, err := c.Repository.ListAddresses(ctx)
+	all, err := c.Repository.ListAddresses(ctx)
 	if err != nil {
 		return err
 	}
-	for id, email := range people {
+	for id, email := range all {
 		if hexOf(key, email) != hash {
 			continue
 		}
@@ -273,18 +309,30 @@ func (c *controller) noNews(ctx context.Context, key, hash string) error {
 	return nil
 }
 
-// turnOn also writes down how long it was off, as the row that said so goes.
+// turnOn is whether they were off. It writes down when, and how long they were, as
+// the row that said so goes.
 func (c *controller) turnOn(ctx context.Context, personID int64, hash string) (changed bool, err error) {
 	err = c.Repository.Transaction(ctx, func(r repository.Repository) error {
+		if err := r.HoldPerson(ctx, personID); err != nil {
+			return err
+		}
 		found, err := r.ListUnsubscribed(ctx, []string{hash})
 		if err != nil {
 			return err
 		}
-		if changed, err = r.DeleteUnsubscribe(ctx, hash); err != nil || !changed {
+		if changed, err = r.DeleteUnsubscribe(ctx, hash); err != nil {
 			return err
 		}
-		now, was := c.Now(), found[hash]
-		return r.SaveOn(ctx, model.MailPerson{UserID: personID, CreatedAt: now, OnAt: &now, OffAt: &was.CreatedAt, OffHow: was.How})
+		kept, err := r.ListPeople(ctx, personID)
+		if err != nil {
+			return err
+		}
+		now := c.Now()
+		p := model.MailPerson{UserID: personID, CreatedAt: now, OnAt: &now, OffAt: kept[personID].OffAt, OffHow: kept[personID].OffHow}
+		if was, ok := found[hash]; ok {
+			p.OffAt, p.OffHow = &was.CreatedAt, was.How
+		}
+		return r.SaveOn(ctx, p)
 	})
 	return changed, err
 }

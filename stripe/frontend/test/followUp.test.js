@@ -470,6 +470,11 @@ describe('the search', () => {
     over['PUT /c3'] = refusal(409, 'Another admin changed this.')
     await submitNote()
     expect([sent('PUT'), sent('POST /search').length]).toEqual([[['PUT /c3', { note: 'x', revision: 3, found: true }]], 2])
+    expect(one('lead-note-field').value).toBe('x')
+    // Whatever is in the field by now, those who are shown are read anew.
+    await type('leads-search-field', '')
+    await submitNote()
+    expect(sent('POST /search').map(([, body]) => body.text)).toEqual(['dee', 'dee', 'dee'])
   })
 })
 

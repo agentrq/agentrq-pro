@@ -600,6 +600,12 @@
   a no here is written there too (`noNews`), and one from there here (`carry`,
   each round and before an email goes). Both are kept: the setting goes with the
   account, the hash stays, and holds for addresses without one.
+- **AgentRQ asks here before it saves that somebody turned the emails on**, so
+  `carry` may still read the old no: for a while (`justNow`) their word counts,
+  asked while the person is held. A no counts for the address, unless another
+  account with it turned the emails on by itself.
+- **The search compares in Go, not with `LOWER`**: SQLite's leaves letters beyond
+  ASCII, and so does Postgres in some locales.
 - **The unsubscribe decides, not `addon_stripe_mail_people`**: that one holds
   only when and how, and goes with the account. What a search was for is in no
   URL and no log line.

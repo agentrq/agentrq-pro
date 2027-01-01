@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/agentrq/agentrq-pro/internal/people"
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -22,19 +23,19 @@ func (c *controller) Search(ctx context.Context, s entity.LeadSearch) (entity.Le
 		return out, err
 	}
 	var ids []int64
-	var emails, texts []string
+	var emails, folded, texts []string
 	for _, t := range s.Terms {
 		if t.ID != 0 {
 			ids = append(ids, t.ID)
 		}
-		if t.Email != "" {
-			emails = append(emails, strings.ToLower(t.Email))
+		if fold := people.FoldEmail(t.Email); fold != "" && !slices.Contains(folded, fold) {
+			emails, folded = append(emails, t.Email), append(folded, fold)
 		}
 		if t.Text != "" {
 			texts = append(texts, strings.ToLower(t.Text))
 		}
 	}
-	having, err := c.Repository.ListPeopleOf(ctx, emails)
+	having, err := c.Repository.ListPeopleOf(ctx, folded)
 	if err != nil {
 		return out, err
 	}
@@ -43,7 +44,7 @@ func (c *controller) Search(ctx context.Context, s entity.LeadSearch) (entity.Le
 	if err != nil {
 		return out, err
 	}
-	people, err := c.Repository.FindPeople(ctx, texts, entity.LeadFoundMost+1)
+	named, err := c.Repository.FindPeople(ctx, texts, entity.LeadFoundMost+1)
 	if err != nil {
 		return out, err
 	}
@@ -51,16 +52,18 @@ func (c *controller) Search(ctx context.Context, s entity.LeadSearch) (entity.Le
 	if err != nil {
 		return out, err
 	}
-	all, err := c.organizations(ctx, slices.Concat(ids, organizations))
+	// Whoever is named exactly comes first, or the many of a common word would be
+	// all there is room for.
+	exact, err := c.found(ctx, ids, slices.AppendSeq(having, maps.Values(persons)))
 	if err != nil {
 		return out, err
 	}
-	theirs, err := c.ofPeople(ctx, slices.AppendSeq(slices.Concat(having, people), maps.Values(persons)))
+	alike, err := c.found(ctx, organizations, named)
 	if err != nil {
 		return out, err
 	}
 	known := map[int64]bool{}
-	for _, l := range slices.Concat(all, theirs) {
+	for _, l := range slices.Concat(exact, alike) {
 		if !known[l.ID()] {
 			known[l.ID()] = true
 			out.Leads = append(out.Leads, l)
@@ -82,6 +85,16 @@ func (c *controller) Search(ctx context.Context, s entity.LeadSearch) (entity.Le
 	}
 	audit.SuccessFromContext(ctx, AuditSearch).Int("terms", len(s.Terms)).Int("found", len(out.Leads)).Msg("an admin searched for people to follow up on")
 	return out, nil
+}
+
+// found are the organizations among ids, and those of people.
+func (c *controller) found(ctx context.Context, ids, people []int64) ([]entity.Lead, error) {
+	all, err := c.organizations(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	theirs, err := c.ofPeople(ctx, people)
+	return append(all, theirs...), err
 }
 
 // persons are whose account each of ids is that is one, by it. Somebody who is in
@@ -156,7 +169,7 @@ func (c *controller) ofPeople(ctx context.Context, people []int64) ([]entity.Lea
 	if err != nil {
 		return nil, err
 	}
-	members, err := c.alone(ctx, slices.DeleteFunc(people, func(id int64) bool { return founders[id] }))
+	members, err := c.alone(ctx, slices.DeleteFunc(slices.Clone(people), func(id int64) bool { return founders[id] }))
 	return append(out, members...), err
 }
 
@@ -182,19 +195,19 @@ func (c *controller) asListed(ctx context.Context, all []entity.Lead) ([]entity.
 	return all, c.named(ctx, all)
 }
 
-// nobodys are those of emails that none of people has.
-func (c *controller) nobodys(ctx context.Context, emails []string, people []int64) ([]entity.LeadAddress, error) {
-	contacts, err := c.Contacts(ctx, people)
+// nobodys are those of emails, as they were typed, that none of ids has.
+func (c *controller) nobodys(ctx context.Context, emails []string, ids []int64) ([]entity.LeadAddress, error) {
+	contacts, err := c.Contacts(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
 	has := map[string]bool{}
 	for _, p := range contacts {
-		has[strings.ToLower(p.Email)] = true
+		has[people.FoldEmail(p.Email)] = true
 	}
 	var none []entity.Lead
 	for _, email := range emails {
-		if !has[email] {
+		if !has[people.FoldEmail(email)] {
 			none = append(none, entity.Lead{Email: email})
 		}
 	}

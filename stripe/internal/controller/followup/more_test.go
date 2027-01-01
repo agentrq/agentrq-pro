@@ -273,7 +273,7 @@ func TestSearch(t *testing.T) {
 	for _, tc := range []struct {
 		call   string
 		spares int
-	}{{"ListPeopleOf", 0}, {"FindOrganizations", 0}, {"FindPeople", 0}, {"ListPersons", 0}, {"ListFound", 0}, {"ListFound", 1}, {"ListFounded", 0}, {"ListPeople", 0}, {"ListRows", 0}, {"ListNames", 0}} {
+	}{{"ListPeopleOf", 0}, {"FindOrganizations", 0}, {"FindPeople", 0}, {"ListPersons", 0}, {"ListFound", 0}, {"ListFound", 1}, {"ListFound", 2}, {"ListFounded", 0}, {"ListPeople", 0}, {"ListRows", 0}, {"ListNames", 0}} {
 		w.fails, w.spares = tc.call, tc.spares
 		if _, err := w.Search(ctx, terms(10, 110, "new@example.com")); !errors.Is(err, down) {
 			t.Errorf("%+v: %v", tc, err)
@@ -299,6 +299,32 @@ func TestSearchFindsTooMany(t *testing.T) {
 	}
 	if got, err := w.Search(ctx, terms("org")); err != nil || !got.More || len(got.Leads) != entity.LeadFoundMost || got.Leads[0].Name == "" {
 		t.Errorf("found %d, more %v, %v", len(got.Leads), got.More, err)
+	}
+}
+
+// Whoever is named exactly is never cut for the many of a common word.
+func TestSearchHasTheExactFirst(t *testing.T) {
+	w := start(t)
+	w.organization(t, 10, 110, model.Subscription{Status: model.StatusActive})
+	w.organization(t, 11, 111, model.Subscription{Status: model.StatusActive})
+	must(t, w.db.Exec("UPDATE addon_authn_organizations SET name = 'Else'").Error)
+	for id := range int64(entity.LeadFoundMost) {
+		w.organization(t, 1000+id, 5000+id, model.Subscription{Status: model.StatusActive})
+	}
+	got, err := w.Search(ctx, terms("org", "p110@example.com", 11))
+	if all := found(got); err != nil || !got.More || len(all) != entity.LeadFoundMost || !slices.Contains(all, 10) || !slices.Contains(all, 11) {
+		t.Errorf("found %v, more %v, %v", all, got.More, err)
+	}
+}
+
+// Two addresses are one only as the unsubscribe has them, and what is said of one
+// is what was typed.
+func TestSearchForLettersBeyondASCII(t *testing.T) {
+	w := start(t)
+	must(t, w.TakeOff(ctx, entity.LeadOff{Email: "\u00d6mer@example.com"}))
+	got, err := w.Search(ctx, terms("\u00d6mer@Example.com", "\u00f6mer@example.com", "\u00d6MER@example.com"))
+	if want := []entity.LeadAddress{{Email: "\u00d6mer@Example.com", Unsubscribed: true}, {Email: "\u00f6mer@example.com"}}; err != nil || !slices.Equal(got.Addresses, want) {
+		t.Errorf("found %+v, %v", got.Addresses, err)
 	}
 }
 
@@ -406,7 +432,7 @@ func TestOneChoice(t *testing.T) {
 	}
 	chose(false, false)
 
-	for _, call := range []string{"ListUnsubscribed", "DeleteUnsubscribe", "SaveOn"} {
+	for _, call := range []string{"HoldPerson", "ListUnsubscribed", "DeleteUnsubscribe", "ListPeople", "SaveOn"} {
 		w.fails = call
 		if err := w.Chose(ctx, 110, email, true, false); !errors.Is(err, down) {
 			t.Errorf("%s: %v", call, err)
@@ -457,14 +483,19 @@ func TestWhoHadSaidNo(t *testing.T) {
 	w.organization(t, 10, 110, model.Subscription{Status: model.StatusNone})
 	w.account(t, 111)
 	w.account(t, 112)
-	// 112 is another account of 111's address, and gets the news.
+	// 112 is another account of 111's address, and never chose: the no counts.
 	must(t, w.db.Exec("UPDATE addon_authn_users SET email = ? WHERE id = 112", strings.ToUpper(w.people[111].Email)).Error)
 	w.noNews = []int64{110, 111, 999}
 	if _, err := w.Send(ctx, hello); !errors.Is(err, entity.ErrUnsubscribed) || len(w.mails) != 0 {
 		t.Errorf("written to: %v", err)
 	}
-	if w.gets(t, 110) || !w.gets(t, 111) {
-		t.Error("taken over for the wrong one")
+	if w.gets(t, 110) || w.gets(t, 111) {
+		t.Error("a no was not taken over")
+	}
+	// Turned on there it is on, and stays so.
+	must(t, w.Chose(ctx, 112, w.people[111].Email, true, false), w.carry(ctx))
+	if !w.gets(t, 111) {
+		t.Error("the no of another account undid a yes")
 	}
 	w.at = now.Add(time.Hour)
 	w.round(ctx)
@@ -472,7 +503,8 @@ func TestWhoHadSaidNo(t *testing.T) {
 		t.Errorf("kept %+v, %v", got, err)
 	}
 	// Every fault leaves them out.
-	for _, call := range []string{"ListAddresses", "ListUnsubscribed", "GetKey"} {
+	must(t, w.db.Exec("DELETE FROM addon_stripe_unsubscribes").Error)
+	for _, call := range []string{"ListAddresses", "ListUnsubscribed", "GetKey", "HoldPerson", "ListPeople"} {
 		w.restart()
 		w.fails = call
 		if err := w.carry(ctx); !errors.Is(err, down) {
@@ -488,6 +520,37 @@ func TestWhoHadSaidNo(t *testing.T) {
 	w.fails, w.newsDown = "", down
 	if _, err := w.Send(ctx, hello); !errors.Is(err, down) || len(w.mails) != 0 {
 		t.Errorf("written to without knowing: %v", err)
+	}
+}
+
+// Whoever turns the emails on is not taken off by the setting as it was before,
+// which AgentRQ saves only after it has asked here.
+func TestTurnedOnJustNow(t *testing.T) {
+	w := start(t)
+	w.organization(t, 10, 110, model.Subscription{Status: model.StatusNone})
+	email := w.people[110].Email
+	for _, wasKnown := range []bool{false, true} {
+		w.noNews = []int64{110}
+		must(t, w.db.Exec("DELETE FROM addon_stripe_unsubscribes").Error, w.db.Exec("DELETE FROM addon_stripe_mail_people").Error)
+		if wasKnown {
+			must(t, w.carry(ctx))
+		}
+		must(t, w.Chose(ctx, 110, email, true, false), w.carry(ctx))
+		if !w.gets(t, 110) {
+			t.Errorf("known before %v: off again", wasKnown)
+		}
+		// It was never saved: then the setting is what counts.
+		w.at = now.Add(justNow)
+		if must(t, w.carry(ctx)); w.gets(t, 110) {
+			t.Errorf("known before %v: on, and the setting says off", wasKnown)
+		}
+		w.at = now
+	}
+	// What was written down before stays where nothing was off.
+	w.noNews = nil
+	must(t, w.Chose(ctx, 110, email, true, false), w.Chose(ctx, 110, email, true, false))
+	if got, err := w.Export(ctx, 110); err != nil || got.Person.OffHow != entity.ByNews || got.Person.OffAt.IsZero() || got.Person.OnAt.IsZero() {
+		t.Errorf("kept %+v, %v", got.Person, err)
 	}
 }
 

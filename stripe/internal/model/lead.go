@@ -97,10 +97,10 @@ const (
 	ByNews Unsubscribing = 3
 )
 
-// Address is somebody's.
-type Address struct {
-	ID    int64
-	Email string
+// Named is somebody, or an organization, which has no address.
+type Named struct {
+	ID          int64
+	Name, Email string
 }
 
 // MailPerson is what is kept of a person whom the admins can write to, and goes

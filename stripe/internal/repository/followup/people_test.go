@@ -67,6 +67,7 @@ func TestFinding(t *testing.T) {
 		account(t, db, 110, "Ada 100%", "Ada@Example.com")
 		account(t, db, 111, "Bob", "bob_b@example.com")
 		account(t, db, 112, "Gone", "gone@example.com")
+		account(t, db, 109, "\u00d6mer Kaya", "\u00d6k@example.net")
 		must(t, db.Exec("UPDATE addon_authn_users SET deleted_at = ? WHERE id = 112", now).Error)
 		organization(t, db, 10, 110, 110, &model.Subscription{Status: model.StatusTrial, PaidUntil: &ends})
 		organization(t, db, 11, 210, 110, nil)
@@ -83,6 +84,9 @@ func TestFinding(t *testing.T) {
 			{texts: []string{"ada"}, most: 9, want: []int64{110}},
 			{texts: []string{"example.com"}, most: 9, want: []int64{111, 110}},
 			{texts: []string{"example.com"}, most: 1, want: []int64{111}},
+			// Both databases know a letter beyond ASCII in either case.
+			{texts: []string{"\u00f6mer"}, most: 9, want: []int64{109}},
+			{emails: []string{"\u00d6k@example.net"}, want: []int64{109}}, {emails: []string{"\u00f6k@example.net"}},
 			// Its own signs are only signs.
 			{texts: []string{"0%", "b_b", `\\`}, most: 9, want: []int64{111, 110}},
 			{texts: []string{"a%m"}, most: 9}, {texts: []string{"gone"}, most: 9}, {most: 9},
