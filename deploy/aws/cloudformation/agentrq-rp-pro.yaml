@@ -15,7 +15,7 @@ Metadata:
       - Label: { default: Deployment }
         Parameters: [Domain, AdminEmail, Image, Rollout, TaskCount, RpLicenseKey, ProLicenseKey, ProLicenseEdition, SignInEnabled]
       - Label: { default: Network }
-        Parameters: [VpcId, PublicSubnetIds, PrivateSubnetIds, HostedZoneId]
+        Parameters: [VpcId, PublicSubnetIds, PrivateSubnetIds, HostedZoneId, ClientAddress, LoadBalancerNetworks]
       - Label: { default: Email }
         Parameters: [MailDomain]
       - Label: { default: Sizes }
@@ -97,6 +97,26 @@ Parameters:
     Type: String
     Default: ""
     Description: A Route 53 hosted zone for the domain, to create app.<domain> and mcp.<domain>. Empty to point DNS at the load balancer yourself, while the stack is being made (deploy/aws/README.md, "After the first deploy").
+  # No default: an update of a stack from an earlier template has to answer it.
+  ClientAddress:
+    Type: String
+    AllowedValues: [header, source, source-and-header, header-and-source]
+    Description: >-
+      How a task learns a client's address. header for a new stack: the load
+      balancer names the client in a PROXY protocol v2 header. source is how
+      earlier templates did it, and can lose a new connection now and then: for
+      the first update of a stack from one, and for an image whose agentrq-rp
+      does not read the header. From source to header go through
+      source-and-header, and back through header-and-source, each an update of
+      its own (deploy/aws/README.md, "The client's address").
+  LoadBalancerNetworks:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^[0-9]{1,3}(\\.[0-9]{1,3}){3}/[0-9]{1,2}(,[0-9]{1,3}(\\.[0-9]{1,3}){3}/[0-9]{1,2})*$"
+    Description: >-
+      The networks (IPv4 CIDR) of PublicSubnetIds, all of them, comma-separated:
+      10.0.0.0/24,10.0.1.0/24. Only from there is the header believed. Needed
+      unless ClientAddress is source.
   CpuArchitecture:
     Type: String
     Default: ARM64
@@ -174,6 +194,13 @@ Parameters:
       /admin/config (deploy/aws/README.md, "Email").
 
 Rules:
+  TheHeaderNeedsItsNetworks:
+    RuleCondition: !Not [!Equals [!Ref ClientAddress, source]]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref LoadBalancerNetworks, ""]]
+        AssertDescription: >-
+          LoadBalancerNetworks must name the networks of PublicSubnetIds, unless
+          ClientAddress is source (deploy/aws/README.md, "The client's address").
   # (DbConnectionsPerTask + 5) x TaskCount x 2 + 20 within the class's
   # max_connections: 80, 180, 400, 850. A rule cannot count, so each pool size
   # lists the TaskCounts that fit. stop-first is held to the same: the one task
@@ -273,6 +300,11 @@ Conditions:
   SignInOn: !Equals [!Ref SignInEnabled, "true"]
   StopsFirst: !Equals [!Ref Rollout, stop-first]
   OtherDatabase: !Not [!Equals [!Ref DatabaseAddress, ""]]
+  # New connections go to the target groups with the header.
+  ByHeader: !Or [!Equals [!Ref ClientAddress, header], !Equals [!Ref ClientAddress, header-and-source]]
+  BothPairs: !Or [!Equals [!Ref ClientAddress, source-and-header], !Equals [!Ref ClientAddress, header-and-source]]
+  InSourceGroups: !Not [!Equals [!Ref ClientAddress, header]]
+  InHeaderGroups: !Not [!Equals [!Ref ClientAddress, source]]
 
 Resources:
   # ---- one key for everything at rest: the bucket, the database, the
@@ -667,6 +699,9 @@ Resources:
             - { Name: AGENTRQ_RP_ACME_EMAIL, Value: !Ref AdminEmail }
             - { Name: AGENTRQ_RP_ACME_DIRECTORY, Value: !Ref AcmeDirectory }
             - { Name: AGENTRQ_RP_CLUSTER, Value: "true" }
+            # Whose header is believed. Only the load balancer's security group
+            # reaches the ports that read it.
+            - !If [InHeaderGroups, { Name: AGENTRQ_RP_PROXY_PROTOCOL_FROM, Value: !Ref LoadBalancerNetworks }, !Ref AWS::NoValue]
             # agentrq-pro: the proxy sets its port, cluster mode, SSL off and
             # the trusted proxy itself.
             - { Name: ENV, Value: production }
@@ -760,7 +795,7 @@ Resources:
               awslogs-region: !Ref AWS::Region
               awslogs-stream-prefix: rekey
 
-  # ---- the load balancer: TCP through, the client's address kept.
+  # ---- the load balancer: TCP through, and the client's address with it.
   LoadBalancer:
     Type: AWS::ElasticLoadBalancingV2::LoadBalancer
     Properties:
@@ -808,13 +843,58 @@ Resources:
         - { Key: preserve_client_ip.enabled, Value: "true" }
         - { Key: deregistration_delay.timeout_seconds, Value: "60" }
 
+  # The same two with the PROXY protocol header. A pair of its own, so that a
+  # stack in use changes over without a gap: AWS does not say that two
+  # attributes of one group change at the same moment. The health checks bring
+  # the header too, so only a task that reads it is healthy here.
+  HttpsByHeader:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      TargetType: ip
+      Protocol: TCP
+      Port: 8080
+      VpcId: !Ref VpcId
+      HealthCheckProtocol: HTTP
+      HealthCheckPort: "9090"
+      HealthCheckPath: /readyz
+      HealthCheckIntervalSeconds: 10
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 3
+      TargetGroupAttributes:
+        - { Key: preserve_client_ip.enabled, Value: "false" }
+        - { Key: proxy_protocol_v2.enabled, Value: "true" }
+        - { Key: deregistration_delay.timeout_seconds, Value: "60" }
+
+  HttpByHeader:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      TargetType: ip
+      Protocol: TCP
+      Port: 8081
+      VpcId: !Ref VpcId
+      HealthCheckProtocol: HTTP
+      HealthCheckPort: "9090"
+      HealthCheckPath: /healthz
+      HealthCheckIntervalSeconds: 10
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 3
+      TargetGroupAttributes:
+        - { Key: preserve_client_ip.enabled, Value: "false" }
+        - { Key: proxy_protocol_v2.enabled, Value: "true" }
+        - { Key: deregistration_delay.timeout_seconds, Value: "60" }
+
   HttpsListener:
     Type: AWS::ElasticLoadBalancingV2::Listener
     Properties:
       LoadBalancerArn: !Ref LoadBalancer
       Protocol: TCP
       Port: 443
-      DefaultActions: [{ Type: forward, TargetGroupArn: !Ref HttpsTargets }]
+      DefaultActions:
+        - Type: forward
+          ForwardConfig:
+            TargetGroups:
+              - { TargetGroupArn: !If [ByHeader, !Ref HttpsByHeader, !Ref HttpsTargets], Weight: 1 }
+              - !If [BothPairs, { TargetGroupArn: !If [ByHeader, !Ref HttpsTargets, !Ref HttpsByHeader], Weight: 0 }, !Ref AWS::NoValue]
 
   HttpListener:
     Type: AWS::ElasticLoadBalancingV2::Listener
@@ -822,11 +902,19 @@ Resources:
       LoadBalancerArn: !Ref LoadBalancer
       Protocol: TCP
       Port: 80
-      DefaultActions: [{ Type: forward, TargetGroupArn: !Ref HttpTargets }]
+      DefaultActions:
+        - Type: forward
+          ForwardConfig:
+            TargetGroups:
+              - { TargetGroupArn: !If [ByHeader, !Ref HttpByHeader, !Ref HttpTargets], Weight: 1 }
+              - !If [BothPairs, { TargetGroupArn: !If [ByHeader, !Ref HttpTargets, !Ref HttpByHeader], Weight: 0 }, !Ref AWS::NoValue]
 
   # With rolling, new tasks are ready before old ones stop. With stop-first,
   # one task, and nothing beside it: ECS counts the tasks that run against 100%
   # of the count, so the count must not rise in the same update.
+  # The listeners change before the service does (DependsOn): new connections
+  # never go to a group the tasks are not in, as long as ClientAddress changes
+  # in the order its description says.
   Service:
     Type: AWS::ECS::Service
     DependsOn: [HttpsListener, HttpListener, TaskFromTasks]
@@ -856,8 +944,10 @@ Resources:
           Subnets: !Ref PrivateSubnetIds
           SecurityGroups: [!Ref TaskSecurityGroup]
       LoadBalancers:
-        - { ContainerName: agentrq, ContainerPort: 8080, TargetGroupArn: !Ref HttpsTargets }
-        - { ContainerName: agentrq, ContainerPort: 8081, TargetGroupArn: !Ref HttpTargets }
+        - !If [InSourceGroups, { ContainerName: agentrq, ContainerPort: 8080, TargetGroupArn: !Ref HttpsTargets }, !Ref AWS::NoValue]
+        - !If [InSourceGroups, { ContainerName: agentrq, ContainerPort: 8081, TargetGroupArn: !Ref HttpTargets }, !Ref AWS::NoValue]
+        - !If [InHeaderGroups, { ContainerName: agentrq, ContainerPort: 8080, TargetGroupArn: !Ref HttpsByHeader }, !Ref AWS::NoValue]
+        - !If [InHeaderGroups, { ContainerName: agentrq, ContainerPort: 8081, TargetGroupArn: !Ref HttpByHeader }, !Ref AWS::NoValue]
 
   # ---- DNS, given a hosted zone
   AppRecord:

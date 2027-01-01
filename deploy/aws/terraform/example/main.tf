@@ -34,6 +34,9 @@ module "agentrq" {
   # stop-first for the first apply over an earlier module's deployment, to go
   # back to an older image, and to change database_address (../../README.md).
   rollout = "rolling"
+  # An earlier module's deployment: source first (../../README.md, "The
+  # client's address").
+  client_address = "header"
   # true for a new deployment; an existing one: docs/SIGN-IN-UPGRADE.md first.
   sign_in_enabled = true
 
