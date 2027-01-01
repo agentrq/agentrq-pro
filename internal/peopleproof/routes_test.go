@@ -435,6 +435,8 @@ var routes = map[string]route{
 	"POST /api/v1/billing/change/undo": {of: ofOrganization, body: `{}`, member: "an admin's"},
 	// What a person founded, wherever they work now; nobody founded this one.
 	"GET /api/v1/billing/founded":                         own,
+	"GET /api/v1/team-emails":                             own,
+	"PUT /api/v1/team-emails":                             {of: ofPerson, body: `{"on":true}`},
 	"POST /api/v1/billing/founded/:organizationId/cancel": {of: ofPerson, ids: "=1", body: `{"until":"2027-02-10T00:00:00Z"}`},
 
 	// The operator's.
@@ -465,6 +467,8 @@ var routes = map[string]route{
 	"PATCH /admin/v1/hooks/:id":                                 {of: ofOperator, ids: "=1"},
 	"POST /admin/v1/addons/stripe/follow-up/:id/letter":         {of: ofOperator, ids: "=1"},
 	"POST /admin/v1/addons/stripe/follow-up/:id/letter/preview": {of: ofOperator, ids: "=1"},
+	"POST /admin/v1/addons/stripe/follow-up/search":             operator,
+	"POST /admin/v1/addons/stripe/follow-up/unsubscribe":        operator,
 	"POST /admin/v1/addons/stripe/free/find":                    operator,
 	"POST /admin/v1/addons/stripe/plans":                        operator,
 	"POST /admin/v1/addons/stripe/undecided":                    operator,
@@ -493,6 +497,7 @@ var routes = map[string]route{
 	"GET /auth/admin/oidc/callback":                 nobody,
 	"GET /auth/admin/oidc/login":                    nobody,
 	"GET /storage/*":                                {of: ofNobody, ids: "=1"},
+	"GET /api/v1/public/addons/stripe/emails":       nobody,
 	"GET /api/v1/public/addons/stripe/unsubscribe":  nobody,
 	"POST /api/v1/public/addons/stripe/unsubscribe": nobody,
 	"POST /api/v1/public/addons/stripe/webhook":     nobody,

@@ -206,18 +206,89 @@ func (b broken) CreateKey(ctx context.Context, sealed string, at time.Time) erro
 	return b.Repository.CreateKey(ctx, sealed, at)
 }
 
-func (b broken) ListUnsubscribed(ctx context.Context, hashes []string) (map[string]time.Time, error) {
+func (b broken) ListUnsubscribed(ctx context.Context, hashes []string) (map[string]model.Unsubscribe, error) {
 	if err := b.fails("ListUnsubscribed"); err != nil {
 		return nil, err
 	}
 	return b.Repository.ListUnsubscribed(ctx, hashes)
 }
 
-func (b broken) CreateUnsubscribe(ctx context.Context, hash string, at time.Time) (bool, error) {
+func (b broken) CreateUnsubscribe(ctx context.Context, u model.Unsubscribe) (bool, error) {
 	if err := b.fails("CreateUnsubscribe"); err != nil {
 		return false, err
 	}
-	return b.Repository.CreateUnsubscribe(ctx, hash, at)
+	return b.Repository.CreateUnsubscribe(ctx, u)
+}
+
+func (b broken) DeleteUnsubscribe(ctx context.Context, hash string) (bool, error) {
+	if err := b.fails("DeleteUnsubscribe"); err != nil {
+		return false, err
+	}
+	return b.Repository.DeleteUnsubscribe(ctx, hash)
+}
+
+func (b broken) SaveOn(ctx context.Context, p model.MailPerson) error {
+	return errors.Join(b.fails("SaveOn"), b.Repository.SaveOn(ctx, p))
+}
+
+func (b broken) SaveContact(ctx context.Context, p model.MailPerson) error {
+	if err := b.fails("SaveContact"); err != nil {
+		return err
+	}
+	return b.Repository.SaveContact(ctx, p)
+}
+
+func (b broken) BeginPeople(ctx context.Context, at time.Time) error {
+	return errors.Join(b.fails("BeginPeople"), b.Repository.BeginPeople(ctx, at))
+}
+
+func (b broken) ListPeople(ctx context.Context, ids ...int64) (map[int64]model.MailPerson, error) {
+	if err := b.fails("ListPeople"); err != nil {
+		return nil, err
+	}
+	return b.Repository.ListPeople(ctx, ids...)
+}
+
+func (b broken) ListPersons(ctx context.Context, ids []int64) (map[int64]int64, error) {
+	if err := b.fails("ListPersons"); err != nil {
+		return nil, err
+	}
+	return b.Repository.ListPersons(ctx, ids)
+}
+
+func (b broken) ListFound(ctx context.Context, ids []int64) ([]model.LeadRow, error) {
+	if err := b.fails("ListFound"); err != nil {
+		return nil, err
+	}
+	return b.Repository.ListFound(ctx, ids)
+}
+
+func (b broken) ListFounded(ctx context.Context, ids []int64) ([]model.Founded, error) {
+	if err := b.fails("ListFounded"); err != nil {
+		return nil, err
+	}
+	return b.Repository.ListFounded(ctx, ids)
+}
+
+func (b broken) ListPeopleOf(ctx context.Context, emails []string) ([]int64, error) {
+	if err := b.fails("ListPeopleOf"); err != nil {
+		return nil, err
+	}
+	return b.Repository.ListPeopleOf(ctx, emails)
+}
+
+func (b broken) FindPeople(ctx context.Context, texts []string, most int) ([]int64, error) {
+	if err := b.fails("FindPeople"); err != nil {
+		return nil, err
+	}
+	return b.Repository.FindPeople(ctx, texts, most)
+}
+
+func (b broken) FindOrganizations(ctx context.Context, texts []string, most int) ([]int64, error) {
+	if err := b.fails("FindOrganizations"); err != nil {
+		return nil, err
+	}
+	return b.Repository.FindOrganizations(ctx, texts, most)
 }
 
 // world is a server with the list, and what it sent.
@@ -241,6 +312,8 @@ type world struct {
 	counted []string
 	// sending is what happens while an email goes out.
 	sending func()
+	// noCopy are the addresses that no copy reaches.
+	noCopy map[string]error
 	// unknown has nobody be able to say who people are, and sealed is the
 	// server's key being another.
 	unknown, sealed error
@@ -253,7 +326,7 @@ func start(t *testing.T) *world {
 	conns, err := db.DB()
 	must(t, err)
 	t.Cleanup(func() { _ = conns.Close() })
-	must(t, addontest.Migrate(db), db.AutoMigrate(authn.AddOn.Models...), db.AutoMigrate(&model.Subscription{}, &model.Plan{}, &model.Consent{}, &model.Lead{}, &model.LeadTold{}, &model.LeadAlert{}, &model.Unsubscribe{}, &model.MailKey{}),
+	must(t, addontest.Migrate(db), db.AutoMigrate(authn.AddOn.Models...), db.AutoMigrate(&model.Subscription{}, &model.Plan{}, &model.Consent{}, &model.Lead{}, &model.LeadTold{}, &model.LeadAlert{}, &model.Unsubscribe{}, &model.MailKey{}, &model.MailPerson{}),
 		db.Create(&model.Plan{ID: entity.PlanFree, Name: "Early"}).Error)
 	w := &world{db: db, at: now, before: map[string]func(){}, people: map[int64]entity.Contact{}}
 	w.params = Params{
@@ -269,10 +342,22 @@ func start(t *testing.T) *world {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
+			if err := w.noCopy[m.DeliverTo]; m.DeliverTo != "" && err != nil {
+				return err
+			}
 			if w.refuses == nil {
 				w.mails = append(w.mails, m)
 			}
 			return w.refuses
+		},
+		// As the server does it, near enough.
+		Fill: func(text, name string) (string, error) {
+			first, _, _ := strings.Cut(name, " ")
+			text = strings.ReplaceAll(strings.ReplaceAll(text, "Hi {{name}}", strings.TrimSpace("Hi "+first)), "{{name}}", first)
+			if strings.Contains(text, "{{") {
+				return "", errors.New("no such placeholder")
+			}
+			return text, nil
 		},
 		Page: func(m entity.Mail) string { return m.Subject + "|" + m.Body + "|" + m.Footer + "|" + m.Unsubscribe },
 		Alert: func(_ context.Context, m entity.Mail) error {
@@ -317,6 +402,14 @@ func (w *world) organization(t testing.TB, id, user int64, s model.Subscription)
 	must(t, w.db.Exec("INSERT INTO addon_authn_organizations (id, created_at, updated_at, name, plan) VALUES (?, ?, ?, ?, 1)", id, now, now, fmt.Sprintf("org %d", id)).Error,
 		w.db.Exec("INSERT INTO addon_authn_members (id, created_at, organization_id, user_id, role, founded) VALUES (?, ?, ?, ?, 1, ?)", account, now, id, user, account != user).Error,
 		w.db.Create(&s).Error)
+	w.account(t, user)
+}
+
+// account is that of somebody called Person <id>.
+func (w *world) account(t testing.TB, id int64) {
+	t.Helper()
+	w.people[id] = entity.Contact{Name: fmt.Sprintf("Person %d", id), Email: fmt.Sprintf("p%d@example.com", id)}
+	must(t, w.db.Exec("INSERT INTO addon_authn_users (id, created_at, updated_at, email, name) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING", id, now, now, w.people[id].Email, w.people[id].Name).Error)
 }
 
 func (w *world) subscribes(t testing.TB, id int64) {
@@ -439,6 +532,7 @@ func TestSave(t *testing.T) {
 
 func TestLetter(t *testing.T) {
 	w := start(t)
+	w.controller.Setting.Bcc = "copy@example.com"
 	opened := now.Add(-time.Hour)
 	over := opened.Add(time.Minute)
 	w.organization(t, 10, 110, model.Subscription{Status: model.StatusNone})
@@ -449,31 +543,31 @@ func TestLetter(t *testing.T) {
 	w.organization(t, 13, 113, trial(30*day))
 	must(t, w.db.Exec("INSERT INTO telemetries (user_id, workspace_id, occurred_at, action, actor, client_id, sub_action_id) VALUES (113, 1, 1, 1, 1, 0, 0)").Error)
 	for id, want := range map[int64]struct {
-		reason        entity.LeadReason
 		subject, says string
 	}{
-		10: {entity.LeadNoPlan, "Can we help you choose a plan?", "See the plans: https://app.example/plan/10"},
-		11: {entity.LeadPayment, "Did something go wrong with the payment?", "See the plans: https://app.example/plan/11"},
-		12: {entity.LeadTrialEnds, "Your trial ends soon: do you have any questions?", "ends on November 16, 2023."},
-		13: {entity.LeadTrialIdle, "Can we help you connect your first agent?", "Open AgentRQ: https://app.example/"},
+		10: {"Can we help you choose a plan?", "See the plans: https://app.example/plan/10"},
+		11: {"Did something go wrong with the payment?", "See the plans: https://app.example/plan/11"},
+		12: {"Your trial ends soon: do you have any questions?", "ends on November 16, 2023."},
+		13: {"Can we help you connect your first agent?", "Open AgentRQ: https://app.example/"},
 	} {
-		l, err := w.Letter(ctx, id)
-		if err != nil || l.Reason != want.reason || l.Subject != want.subject || !strings.HasPrefix(l.Body, "Hi,\n\n") || !strings.Contains(l.Body, want.says) || !strings.Contains(l.Body, fmt.Sprintf("\"org %d\"", id)) || l.Check() != nil || !l.ContactedAt.IsZero() {
+		l, err := w.Letter(ctx, id, false)
+		if err != nil || *l.Bcc != "copy@example.com" || l.Subject != want.subject || !strings.HasPrefix(l.Body, "Hi {{name}},\n\n") || !strings.Contains(l.Body, want.says) || !strings.Contains(l.Body, fmt.Sprintf("\"org %d\"", id)) || l.Check() != nil || !l.ContactedAt.IsZero() {
 			t.Errorf("%d: %+v, %v", id, l, err)
 		}
 	}
-	if _, err := w.Letter(ctx, 99); !errors.Is(err, entity.ErrNoLead) {
+	if _, err := w.Letter(ctx, 99, false); !errors.Is(err, entity.ErrNoLead) {
 		t.Errorf("to nobody: %v", err)
 	}
 	w.fails = "LastContact"
-	if _, err := w.Letter(ctx, 10); !errors.Is(err, down) {
+	if _, err := w.Letter(ctx, 10, false); !errors.Is(err, down) {
 		t.Errorf("last: %v", err)
 	}
 }
 
 func TestPreview(t *testing.T) {
 	w := start(t)
-	l := entity.Letter{OrganizationID: 10, Subject: " Hello ", Body: "Hi,\r\n\r\nhow are you? "}
+	w.organization(t, 10, 110, model.Subscription{Status: model.StatusNone})
+	l := entity.Letter{ID: 10, Subject: " Hello ", Body: "Hi,\r\n\r\nhow are you? "}
 	got, err := w.Preview(ctx, l)
 	if want := "Hello|Hi,\n\nhow are you?\n|Example Ltd, 1 Example Street, Exampletown. You get this email because you have an account on https://app.example.|https://app.example" + UnsubscribePath; err != nil || got != want {
 		t.Errorf("got %q, %v", got, err)
@@ -497,7 +591,7 @@ func TestPreview(t *testing.T) {
 	}
 }
 
-var hello = entity.Letter{OrganizationID: 10, AdminID: 5, Subject: "Hello", Body: "Hi,\n\nhow are you?"}
+var hello = entity.Letter{ID: 10, AdminID: 5, Subject: "Hello", Body: "Hi,\n\nhow are you?"}
 
 func TestSend(t *testing.T) {
 	w := start(t)
@@ -505,8 +599,9 @@ func TestSend(t *testing.T) {
 	w.organization(t, 11, 110, model.Subscription{Status: model.StatusNone})
 	gone, cancel := context.WithCancel(ctx)
 	w.sending = cancel // whoever clicked closes the page
-	l, err := w.Send(gone, hello)
-	if err != nil || !l.ContactedAt.Equal(now) || l.ContactedAdminID != 5 || len(w.mails) != 1 || !slices.Equal(w.counted, []string{ActionSend}) {
+	got, err := w.Send(gone, hello)
+	l := got.Lead
+	if err != nil || len(got.NoCopy) != 0 || !l.ContactedAt.Equal(now) || l.ContactedAdminID != 5 || len(w.mails) != 1 || !slices.Equal(w.counted, []string{ActionSend}) {
 		t.Fatalf("sent %+v, %v: %v", l, err, w.mails)
 	}
 	m := w.mails[0]
@@ -515,15 +610,15 @@ func TestSend(t *testing.T) {
 	}
 	// A second click, also for another organization of theirs, sends nothing.
 	again := hello
-	again.OrganizationID = 11
+	again.ID = 11
 	for _, l := range []entity.Letter{hello, again} {
 		if _, err := w.Send(ctx, l); !errors.Is(err, entity.ErrContacted) || len(w.mails) != 1 {
-			t.Errorf("a second time for %d: %v, %d emails", l.OrganizationID, err, len(w.mails))
+			t.Errorf("a second time for %d: %v, %d emails", l.ID, err, len(w.mails))
 		}
 	}
 	// Whoever saw that they were written to may do so again.
 	w.at = now.Add(time.Hour)
-	seen, err := w.Letter(ctx, 11)
+	seen, err := w.Letter(ctx, 11, false)
 	if err != nil || !seen.ContactedAt.Equal(now) || seen.ContactedAdminID != 5 {
 		t.Errorf("another admin sees %+v, %v", seen, err)
 	}
@@ -537,10 +632,10 @@ func TestSendRefuses(t *testing.T) {
 	w := start(t)
 	w.organization(t, 10, 110, model.Subscription{Status: model.StatusNone})
 	var wrong entity.WrongError
-	if _, err := w.Send(ctx, entity.Letter{OrganizationID: 10}); !errors.As(err, &wrong) {
+	if _, err := w.Send(ctx, entity.Letter{ID: 10}); !errors.As(err, &wrong) {
 		t.Errorf("an empty one: %v", err)
 	}
-	if _, err := w.Send(ctx, entity.Letter{OrganizationID: 99, Subject: "s", Body: "b"}); !errors.Is(err, entity.ErrNoLead) {
+	if _, err := w.Send(ctx, entity.Letter{ID: 99, Subject: "s", Body: "b"}); !errors.Is(err, entity.ErrNoLead) {
 		t.Errorf("to nobody: %v", err)
 	}
 	w.people[110] = entity.Contact{}
@@ -555,7 +650,7 @@ func TestSendRefuses(t *testing.T) {
 		}
 	}
 	w.fails = ""
-	if l, err := w.Letter(ctx, 10); err != nil || !l.ContactedAt.IsZero() || len(w.mails) != 0 {
+	if l, err := w.Letter(ctx, 10, false); err != nil || !l.ContactedAt.IsZero() || len(w.mails) != 0 {
 		t.Errorf("it is written down that one was sent: %+v, %v", l, err)
 	}
 
@@ -564,7 +659,7 @@ func TestSendRefuses(t *testing.T) {
 	if _, err := w.Send(ctx, hello); !errors.Is(err, entity.ErrNotSent) {
 		t.Errorf("a mail server that is down: %v", err)
 	}
-	if l, err := w.Letter(ctx, 10); err != nil || !l.ContactedAt.IsZero() {
+	if l, err := w.Letter(ctx, 10, false); err != nil || !l.ContactedAt.IsZero() {
 		t.Errorf("it is written down as sent: %+v, %v", l, err)
 	}
 	// That it cannot be taken back is only logged.
@@ -578,8 +673,9 @@ func TestSendRefuses(t *testing.T) {
 	seen.ContactedAt = now
 	w.refuses, w.fails, w.spares = nil, "ListRows", 1
 	w.at = now.Add(time.Hour)
-	if l, err := w.Send(ctx, seen); err != nil || len(w.mails) != 1 || !l.ContactedAt.Equal(w.at) || l.ContactedAdminID != 5 {
-		t.Errorf("read no more after: %+v, %v", l, err)
+	got, err := w.Send(ctx, seen)
+	if l := got.Lead; err != nil || len(w.mails) != 1 || !l.ContactedAt.Equal(w.at) || l.ContactedAdminID != 5 {
+		t.Errorf("read no more after: %+v, %v", got, err)
 	}
 }
 
@@ -595,7 +691,7 @@ func TestSendTimesOut(t *testing.T) {
 	if _, err := w.Send(ctx, hello); !errors.Is(err, entity.ErrNotSent) {
 		t.Errorf("answered %v", err)
 	}
-	if l, err := w.Letter(ctx, 10); err != nil || !l.ContactedAt.IsZero() {
+	if l, err := w.Letter(ctx, 10, false); err != nil || !l.ContactedAt.IsZero() {
 		t.Errorf("it is written down as sent: %+v, %v", l, err)
 	}
 }
@@ -612,7 +708,7 @@ func TestMaybeSent(t *testing.T) {
 	if _, err := w.Send(ctx, hello); !errors.Is(err, entity.ErrContacted) || len(w.mails) != 0 {
 		t.Errorf("sent again: %v", err)
 	}
-	if l, err := w.Letter(ctx, 10); err != nil || !l.ContactedAt.Equal(now) {
+	if l, err := w.Letter(ctx, 10, false); err != nil || !l.ContactedAt.Equal(now) {
 		t.Errorf("nobody is told: %+v, %v", l, err)
 	}
 }
@@ -682,11 +778,11 @@ func TestUnsubscribe(t *testing.T) {
 	w.organization(t, 20, 220, model.Subscription{Status: model.StatusNone})
 	w.people[220] = entity.Contact{Email: "p110@example.com"}
 	to := hello
-	to.OrganizationID = 20
+	to.ID = 20
 	if _, err := w.Send(ctx, to); !errors.Is(err, entity.ErrUnsubscribed) || len(w.mails) != 1 {
 		t.Errorf("written to all the same: %v", err)
 	}
-	if l, err := w.Letter(ctx, 20); err != nil || !l.Unsubscribed {
+	if l, err := w.Letter(ctx, 20, false); err != nil || !l.Unsubscribed {
 		t.Errorf("an admin sees %+v, %v", l, err)
 	}
 	var rows []model.Unsubscribe

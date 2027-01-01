@@ -37,8 +37,11 @@ func (f *fakeLeads) Save(_ context.Context, c entity.LeadChange) (entity.Lead, e
 	return entity.Lead{OrganizationID: 1}, f.err
 }
 
-func (f *fakeLeads) Letter(_ context.Context, id int64) (entity.Letter, error) {
+func (f *fakeLeads) Letter(_ context.Context, id int64, found bool) (entity.Letter, error) {
 	f.did = fmt.Sprintf("letter %d", id)
+	if found {
+		f.did += " found"
+	}
 	return entity.Letter{Subject: "Hello"}, f.err
 }
 
@@ -47,9 +50,31 @@ func (f *fakeLeads) Preview(_ context.Context, l entity.Letter) (string, error) 
 	return "<p>", f.err
 }
 
-func (f *fakeLeads) Send(_ context.Context, l entity.Letter) (entity.Lead, error) {
-	f.did = fmt.Sprintf("send %s to %d by %d", l.Subject, l.OrganizationID, l.AdminID)
-	return entity.Lead{OrganizationID: 1}, f.err
+func (f *fakeLeads) Send(_ context.Context, l entity.Letter) (entity.Sent, error) {
+	f.did = fmt.Sprintf("send %s to %d by %d", l.Subject, l.ID, l.AdminID)
+	return entity.Sent{Lead: entity.Lead{OrganizationID: 1}, NoCopy: []string{"copy@example.com"}}, f.err
+}
+
+func (f *fakeLeads) Search(_ context.Context, s entity.LeadSearch) (entity.LeadsFound, error) {
+	f.did = fmt.Sprintf("search %d", len(s.Terms))
+	return entity.LeadsFound{More: true}, f.err
+}
+
+func (f *fakeLeads) TakeOff(_ context.Context, who entity.LeadOff) error {
+	f.did = fmt.Sprintf("off %d %s", who.ID, who.Email)
+	return f.err
+}
+
+func (f *fakeLeads) Offered() bool { return f.err == nil }
+
+func (f *fakeLeads) Preference(_ context.Context, id int64) (entity.Preference, error) {
+	f.did = fmt.Sprintf("preference of %d", id)
+	return entity.Preference{Offered: true, On: true}, f.err
+}
+
+func (f *fakeLeads) SavePreference(_ context.Context, id int64, on bool) (entity.Preference, error) {
+	f.did = fmt.Sprintf("preference of %d %v", id, on)
+	return entity.Preference{Offered: true, On: on}, f.err
 }
 
 func (f *fakeLeads) KnowsLink(_ context.Context, token string) error {
@@ -96,10 +121,18 @@ func TestLeadsOfAnAdmin(t *testing.T) {
 		{"PUT", one, `{"note":"n"}`, entity.ErrLeadChanged, 409, "save 1 n by 5 at 0", "Another admin"},
 		{"GET", one + "/letter", "", nil, 200, "letter 1", `"subject":"Hello"`},
 		{"GET", one + "/letter", "", entity.ErrNoLead, 404, "letter 1", "not on the list"},
+		{"GET", one + "/letter?found=1", "", nil, 200, "letter 1 found", `"subject":"Hello"`},
+		{"POST", "/follow-up/search", `{"text":"a@example.com, Ada"}`, nil, 200, "search 2", `"more":true`},
+		{"POST", "/follow-up/search", "{", nil, 400, "", "too long"},
+		{"POST", "/follow-up/search", `{"text":""}`, entity.WrongError{Field: "search", Text: "Type."}, 400, "search 0", `"field":"search"`},
+		{"POST", "/follow-up/unsubscribe", `{"id":"00000000001"}`, nil, 200, "off 1 ", `"unsubscribed":true`},
+		{"POST", "/follow-up/unsubscribe", `{"email":"a@example.com"}`, nil, 200, "off 0 a@example.com", `"unsubscribed":true`},
+		{"POST", "/follow-up/unsubscribe", "{", nil, 400, "", "not valid JSON"},
+		{"POST", "/follow-up/unsubscribe", "{}", entity.ErrNoLead, 404, "off 0 ", "not on the list"},
 		{"POST", one + "/letter/preview", letter, nil, 200, "preview Hello", `{"html":"\u003cp\u003e"}`},
 		{"POST", one + "/letter/preview", "{", nil, 400, "", "not valid JSON"},
 		{"POST", one + "/letter/preview", letter, entity.ErrWriteOff{Lacks: "Set it."}, 409, "preview Hello", "Set it."},
-		{"POST", one + "/letter", letter, nil, 200, "send Hello to 1 by 5", `"id":"00000000001"`},
+		{"POST", one + "/letter", letter, nil, 200, "send Hello to 1 by 5", `"noCopy":["copy@example.com"]`},
 		{"POST", one + "/letter", "{", nil, 400, "", "not valid JSON"},
 		{"POST", one + "/letter", letter, entity.ErrContacted, 409, "send Hello to 1 by 5", "Somebody has written"},
 		{"POST", one + "/letter", letter, entity.ErrUnsubscribed, 409, "send Hello to 1 by 5", "unsubscribed"},
@@ -149,6 +182,35 @@ func TestUnsubscribe(t *testing.T) {
 			if got := res.Header.Get(name); !strings.Contains(got, want) {
 				t.Errorf("%s is %q", name, got)
 			}
+		}
+	}
+}
+
+// A person's own setting, which is there only where the admins follow up.
+func TestPreference(t *testing.T) {
+	down := errors.New("the database's address")
+	for _, tc := range []struct {
+		method, body string
+		on           bool
+		err          error
+		status       int
+		did, answer  string
+	}{
+		{"GET", "", true, nil, 200, "preference of 5", `{"offered":true,"on":true}`},
+		{"GET", "", true, down, 500, "preference of 5", "internal server error"},
+		{"GET", "", false, nil, 404, "", ""},
+		{"PUT", `{"on":false}`, true, nil, 200, "preference of 5 false", `{"offered":true,"on":false}`},
+		{"PUT", `{"on":true}`, true, down, 500, "preference of 5 true", "internal server error"},
+		{"PUT", `{}`, true, nil, 400, "", "not valid JSON"},
+	} {
+		f := &fakeLeads{err: tc.err}
+		if res, body := ask(t, Billing(f.params(tc.on)), tc.method, "/team-emails", tc.body); res.StatusCode != tc.status || f.did != tc.did || !strings.Contains(body, tc.answer) {
+			t.Errorf("%s %s: %d %s, did %q", tc.method, tc.body, res.StatusCode, body, f.did)
+		}
+	}
+	for want, err := range map[string]error{`{"offered":true}`: nil, `{"offered":false}`: down} {
+		if res, body := ask(t, Public((&fakeLeads{err: err}).params(true)), "GET", "/emails", ""); res.StatusCode != 200 || body != want {
+			t.Errorf("who signs up is told %d %s", res.StatusCode, body)
 		}
 	}
 }

@@ -50,7 +50,7 @@ func onEachDatabase(t *testing.T, run func(t *testing.T, db *gorm.DB)) {
 		conns, err := db.DB()
 		must(t, err)
 		t.Cleanup(func() { _ = conns.Close() })
-		must(t, addontest.Migrate(db), db.AutoMigrate(authn.AddOn.Models...), db.AutoMigrate(&model.Subscription{}, &model.Plan{}, &model.Consent{}, &model.Lead{}, &model.LeadTold{}, &model.LeadAlert{}, &model.Unsubscribe{}, &model.MailKey{}))
+		must(t, addontest.Migrate(db), db.AutoMigrate(authn.AddOn.Models...), db.AutoMigrate(&model.Subscription{}, &model.Plan{}, &model.Consent{}, &model.Lead{}, &model.LeadTold{}, &model.LeadAlert{}, &model.Unsubscribe{}, &model.MailKey{}, &model.MailPerson{}))
 		run(t, db)
 	}
 	t.Run("sqlite", func(t *testing.T) {
@@ -277,13 +277,13 @@ func TestUnsubscribes(t *testing.T) {
 		if key, err := r.GetKey(ctx); err != nil || key != "first" {
 			t.Errorf("the key is %q, %v", key, err)
 		}
-		if isNew, err := r.CreateUnsubscribe(ctx, "aa", now); err != nil || !isNew {
+		if isNew, err := r.CreateUnsubscribe(ctx, model.Unsubscribe{Hash: "aa", CreatedAt: now, How: model.BySettings}); err != nil || !isNew {
 			t.Errorf("new %v, %v", isNew, err)
 		}
-		if isNew, err := r.CreateUnsubscribe(ctx, "aa", now.Add(time.Hour)); err != nil || isNew {
+		if isNew, err := r.CreateUnsubscribe(ctx, model.Unsubscribe{Hash: "aa", CreatedAt: now.Add(time.Hour)}); err != nil || isNew {
 			t.Errorf("again: %v, %v", isNew, err)
 		}
-		if found, err := r.ListUnsubscribed(ctx, []string{"aa", "bb"}); err != nil || len(found) != 1 || !found["aa"].Equal(now) {
+		if found, err := r.ListUnsubscribed(ctx, []string{"aa", "bb"}); err != nil || len(found) != 1 || !found["aa"].CreatedAt.Equal(now) || found["aa"].How != model.BySettings {
 			t.Errorf("found %v, %v", found, err)
 		}
 	})
@@ -300,6 +300,7 @@ func TestErrors(t *testing.T) {
 		"PersonOf":         func() error { _, err := r.PersonOf(ctx, 1); return err },
 		"ListAgents":       func() error { _, err := r.ListAgents(ctx, []int64{1}); return err },
 		"ListNames":        func() error { _, err := r.ListNames(ctx, []int64{1}); return err },
+		"BeginPeople":      func() error { return r.BeginPeople(ctx, now) },
 		"GetLead":          func() error { _, err := r.GetLead(ctx, 1); return err },
 		"StartAlerts":      func() error { _, _, err := r.StartAlerts(ctx, now); return err },
 		"ListUnsubscribed": func() error { _, err := r.ListUnsubscribed(ctx, []string{"a"}); return err },

@@ -12,8 +12,10 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"net/mail"
+	"net/url"
 	"regexp"
 	"strings"
 	"sync"
@@ -32,6 +34,7 @@ import (
 	"github.com/agentrq/agentrq-pro/stripe/internal/stripetest"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addon/servertest"
+	"github.com/agentrq/agentrq/backend/audit"
 )
 
 // mailbox is a mail server of the test's own, on this machine: nothing it takes
@@ -40,6 +43,10 @@ type mailbox struct {
 	port  int
 	mu    sync.Mutex
 	mails []string
+	// to are who each of them was for, as the mail server was told.
+	to []string
+	// refuses is whom it takes no email for.
+	refuses string
 	// hangsUp has it take an email and say nothing of it.
 	hangsUp atomic.Bool
 }
@@ -67,12 +74,20 @@ func (m *mailbox) talk(conn net.Conn) {
 	in := bufio.NewReader(conn)
 	say := func(s string) { _, _ = io.WriteString(conn, s+"\r\n") }
 	say("220 test")
+	to := ""
 	for {
 		line, err := in.ReadString('\n')
 		if err != nil {
 			return
 		}
-		switch verb, _, _ := strings.Cut(strings.TrimSpace(line), " "); strings.ToUpper(verb) {
+		switch verb, rest, _ := strings.Cut(strings.TrimSpace(line), " "); strings.ToUpper(verb) {
+		case "RCPT":
+			to = strings.Trim(strings.TrimPrefix(strings.ToUpper(rest), "TO:"), "<> ")
+			if m.refuses != "" && strings.EqualFold(to, m.refuses) {
+				say("550 no such mailbox")
+				continue
+			}
+			say("250 ok")
 		case "EHLO":
 			say("250-test\r\n250 AUTH PLAIN")
 		case "AUTH":
@@ -84,7 +99,7 @@ func (m *mailbox) talk(conn net.Conn) {
 				text.WriteString(line)
 			}
 			m.mu.Lock()
-			m.mails = append(m.mails, text.String())
+			m.mails, m.to = append(m.mails, text.String()), append(m.to, strings.ToLower(to))
 			m.mu.Unlock()
 			if m.hangsUp.Load() {
 				return
@@ -116,8 +131,6 @@ func open(s *servertest.Server, method, path, body string) (int, string) {
 	return rc.Code, rc.Body.String()
 }
 
-// An admin writes to Ada, who has no plan. She unsubscribes, which outlives her
-// account.
 // contacted is when the person was last written to, as the next email says it saw.
 func contacted(t *testing.T, s *servertest.Server, path string) string {
 	t.Helper()
@@ -127,6 +140,8 @@ func contacted(t *testing.T, s *servertest.Server, path string) string {
 	return l.ContactedAt
 }
 
+// An admin writes to Ada, who has no plan. She unsubscribes, which outlives her
+// account.
 func TestFollowingUp(t *testing.T) {
 	t.Cleanup(func() { following = "" })
 	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
@@ -257,6 +272,160 @@ func TestFollowingUp(t *testing.T) {
 			if must(t, s.DB().Table(table).Count(&n).Error); n != want {
 				t.Errorf("%d rows of %s, want %d", n, table, want)
 			}
+		}
+	})
+}
+
+const setUp = "followUp: true\nfollowUpReplyTo: help@example.com\nfollowUpCompany: Example Ltd\nfollowUpAddress: 1 Example Street\n"
+
+// A copy goes to others, which the person does not see, and what they chose in
+// their settings holds.
+func TestCopiesAndPreference(t *testing.T) {
+	t.Cleanup(func() { following = "" })
+	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
+		box := newMailbox(t)
+		box.refuses = "away@example.com"
+		config["smtp"] = fmt.Sprintf("enabled: true\nhost: 127.0.0.1\nport: %d\nusername: u\npassword: p\nfrom: no-reply@example.com\n", box.port)
+		following = ""
+		s := start(t, config, true, stripetest.Key)
+		comes(t, s, ada, "Ada")
+		comes(t, s, bob, "Bob")
+		// None of it shows while nobody follows up.
+		if status, _ := s.Call(ada, "GET", "/team-emails", ""); status != 404 {
+			t.Errorf("the setting is there: %d", status)
+		}
+		if _, body := open(s, "GET", "/api/v1/public/addons/stripe/emails", ""); body != `{"offered":false}` {
+			t.Errorf("who signs up is told of it: %s", body)
+		}
+
+		following = setUp + "followUpBcc: copy@example.com, away@example.com\n"
+		s = start(t, config, true, stripetest.Key)
+		if _, body := open(s, "GET", "/api/v1/public/addons/stripe/emails", ""); body != `{"offered":true}` {
+			t.Errorf("who signs up is told nothing: %s", body)
+		}
+		must(t, s.DB().Exec("UPDATE addon_authn_users SET name = 'Ada Example' WHERE id = ?", ada).Error,
+			s.DB().Exec("UPDATE addon_stripe_subscriptions SET status = ?", model.StatusActive).Error)
+		me := monoflake.ID(ada).String()
+		var found struct {
+			Organizations []struct{ ID, Email, Standing string }
+			Missing       []string
+		}
+		status, body := s.CallAdmin("POST", "/addons/stripe/follow-up/search", `{"text":"`+me+` 0000000001A"}`)
+		if must(t, json.Unmarshal([]byte(body), &found)); status != 200 || len(found.Organizations) != 1 || found.Organizations[0].Standing != "subscribed" || len(found.Missing) != 1 {
+			t.Fatalf("found %d %s", status, body)
+		}
+		if status, _ := s.Call(ada, "POST", "/addons/stripe/follow-up/search", `{"text":"bob"}`); status == 200 {
+			t.Error("who is no admin searches")
+		}
+		path, email := "/addons/stripe/follow-up/"+found.Organizations[0].ID, found.Organizations[0].Email
+		const letter = `{"subject":"For {{name}}","body":"Hi {{name}},\n\na question","found":true}`
+		status, body = s.CallAdmin("POST", path+"/letter", letter)
+		if status != 200 || !strings.Contains(body, `"noCopy":["away@example.com"]`) || len(box.got()) != 2 {
+			t.Fatalf("sent %d %s, %d emails", status, body, len(box.got()))
+		}
+		theirs, copied := box.got()[0], box.got()[1]
+		if box.to[0] != strings.ToLower(email) || box.to[1] != "copy@example.com" {
+			t.Errorf("they went to %v", box.to)
+		}
+		// The word by itself may be in the random mark between the parts.
+		bcc := regexp.MustCompile(`(?im)^bcc:`)
+		if bcc.MatchString(theirs) || strings.Contains(theirs, "copy@") || strings.Contains(theirs, "away@") || !strings.Contains(theirs, "List-Unsubscribe") || !strings.Contains(theirs, "Hi Ada,") || !strings.Contains(theirs, "For Ada") {
+			t.Errorf("theirs is\n%s", theirs)
+		}
+		if strings.Contains(copied, "nsubscribe") || strings.Contains(copied, "token=") || bcc.MatchString(copied) || !strings.Contains(copied, "Hi Ada,") {
+			t.Errorf("the copy is\n%s", copied)
+		}
+		if m, err := mail.ReadMessage(strings.NewReader(copied)); err != nil || !strings.Contains(m.Header.Get("To"), email) {
+			t.Errorf("the copy is to %v, %v", m, err)
+		}
+		// It went, and is not sent again for the copy that did not.
+		if status, _ := s.CallAdmin("POST", path+"/letter", letter); status != 409 || len(box.got()) != 2 {
+			t.Errorf("sent again: %d, %d emails", status, len(box.got()))
+		}
+		if status, body := s.CallAdmin("POST", path+"/letter/preview", `{"subject":"s","body":"Hi {{firstname}},","found":true}`); status != 400 || !strings.Contains(body, "{{firstname}} is not known") || !strings.Contains(body, `"field":"body"`) {
+			t.Errorf("another placeholder: %d %s", status, body)
+		}
+
+		// Her own setting, which an admin turns off only.
+		if status, body := s.Call(ada, "GET", "/team-emails", ""); status != 200 || body != `{"offered":true,"on":true}` {
+			t.Errorf("at first %d %s", status, body)
+		}
+		if status, body := s.CallAdmin("POST", "/addons/stripe/follow-up/unsubscribe", `{"id":"`+found.Organizations[0].ID+`"}`); status != 200 {
+			t.Errorf("an admin: %d %s", status, body)
+		}
+		if _, body := s.Call(ada, "GET", "/team-emails", ""); body != `{"offered":true,"on":false}` {
+			t.Errorf("after an admin %s", body)
+		}
+		if _, body := s.Call(bob, "GET", "/team-emails", ""); body != `{"offered":true,"on":true}` {
+			t.Errorf("somebody else's %s", body)
+		}
+		// Without a plan nothing else works, and this does.
+		must(t, s.DB().Exec("UPDATE addon_stripe_subscriptions SET status = ?", model.StatusNone).Error)
+		if status, body := s.Call(ada, "PUT", "/team-emails", `{"on":true}`); status != 200 || body != `{"offered":true,"on":true}` {
+			t.Errorf("on again %d %s", status, body)
+		}
+		_, file := accountdatatest.Export(s, ada)
+		if section := string(accountdatatest.Section(file, "stripe")); !strings.Contains(section, `"turnedOffBy":"admin"`) || !strings.Contains(section, "turnedOnAt") {
+			t.Errorf("exported %s", section)
+		}
+
+		actions := map[string]bool{}
+		for _, line := range s.Log() {
+			if action, _ := line["action"].(string); strings.Contains(action, "follow_up") {
+				actions[action] = true
+				if text, _ := json.Marshal(line); regexp.MustCompile("(?i)a question|@example").Match(text) {
+					t.Errorf("the log says too much: %s", text)
+				}
+			}
+		}
+		for _, a := range []audit.Action{followup.AuditSearch, followup.AuditSend, followup.AuditCopy, followup.AuditTakeOff, followup.AuditSubscribe} {
+			if !actions[string(a)] {
+				t.Errorf("%s is not in the log", a)
+			}
+		}
+	})
+}
+
+// idp signs in whoever comes as the address it is.
+type idp string
+
+func (p idp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	switch r.URL.Path {
+	case "/authorize":
+		q := r.URL.Query()
+		http.Redirect(w, r, q.Get("redirect_uri")+"?"+url.Values{"code": {"c"}, "state": {q.Get("state")}}.Encode(), http.StatusFound)
+	case "/token":
+		_, _ = io.WriteString(w, `{"access_token":"t","token_type":"Bearer"}`)
+	default:
+		_, _ = fmt.Fprintf(w, `{"sub":%q,"email":%q,"email_verified":true,"name":"Carol Example"}`, string(p), string(p))
+	}
+}
+
+// Whoever signs up is on the list from their first page on, whatever they do
+// next.
+func TestWhoSignsUpIsListed(t *testing.T) {
+	t.Cleanup(func() { following, pretended = "", nil })
+	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
+		following, pretended = "followUp: true\n", map[string]http.Handler{"idp.example": idp("carol@example.com")}
+		config["auth"] = `oauth2Providers: [{id: idp, name: Example ID, clientId: a, clientSecret: b, authUrl: "https://idp.example/authorize", tokenUrl: "https://idp.example/token", userInfoUrl: "https://idp.example/userinfo", scopes: [openid, email]}]`
+		s := start(t, config, true, stripetest.Key)
+		listed := func() bool {
+			status, body := s.CallAdmin("GET", "/addons/stripe/follow-up", "")
+			return status == 200 && strings.Contains(body, `"email":"carol@example.com"`) && strings.Contains(body, `"reason":"noPlan"`)
+		}
+		if listed() {
+			t.Fatal("she is there before she came")
+		}
+		browser := s.Browser()
+		for _, path := range []string{"/auth/oauth2/idp/login", "/auth/user"} {
+			res, err := browser.Get("http://localhost:3000/api/v1" + path)
+			must(t, err)
+			must(t, res.Body.Close())
+			t.Logf("after %s: %d, listed %v", path, res.StatusCode, listed())
+		}
+		if !listed() {
+			t.Error("she signed up and is not on the list")
 		}
 	})
 }

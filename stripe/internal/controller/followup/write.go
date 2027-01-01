@@ -5,6 +5,7 @@
 package followup
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -291,11 +292,10 @@ func (c *controller) claim(ctx context.Context, lead entity.Lead, l entity.Lette
 	is.Revision = was.Revision + 1
 	return is, func(ctx context.Context) error {
 		was.Revision, was.UpdatedAt = is.Revision, c.Now()
-		saved, err := c.Repository.SaveLead(ctx, was)
-		if err == nil && !saved {
-			err = entity.ErrLeadChanged
+		if saved, err := c.Repository.SaveLead(ctx, was); !saved {
+			return cmp.Or(err, error(entity.ErrLeadChanged))
 		}
-		return err
+		return nil
 	}, err
 }
 

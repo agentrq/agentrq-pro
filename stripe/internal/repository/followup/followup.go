@@ -345,20 +345,16 @@ func (r *repository) ForgetPerson(ctx context.Context, userID int64) error {
 
 func (r *repository) BeginPeople(ctx context.Context, now time.Time) error {
 	db := r.conn(ctx)
-	for {
-		var ids []int64
-		err := authn.People(db).Where("id NOT IN (?)", db.Model(&model.MailPerson{}).Select("user_id")).Order("id").Limit(1000).Pluck("id", &ids).Error
-		if err != nil || len(ids) == 0 {
-			return err
-		}
-		rows := make([]model.MailPerson, len(ids))
-		for i, id := range ids {
-			rows[i] = model.MailPerson{UserID: id, CreatedAt: now}
-		}
-		if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error; err != nil {
-			return err
-		}
+	var ids []int64
+	err := authn.People(db).Where("id NOT IN (?)", db.Model(&model.MailPerson{}).Select("user_id")).Order("id").Pluck("id", &ids).Error
+	if err != nil || len(ids) == 0 {
+		return err
 	}
+	rows := make([]model.MailPerson, len(ids))
+	for i, id := range ids {
+		rows[i] = model.MailPerson{UserID: id, CreatedAt: now}
+	}
+	return db.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(rows, 1000).Error
 }
 
 func (r *repository) ListPeople(ctx context.Context, userIDs ...int64) (map[int64]model.MailPerson, error) {

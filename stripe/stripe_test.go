@@ -53,6 +53,9 @@ var deletes string
 // line.
 var following string
 
+// pretended are other hosts that the next server reaches, each by its name.
+var pretended map[string]http.Handler
+
 // authorizing has the next server ask the permissions add-on too.
 var authorizing bool
 
@@ -60,7 +63,10 @@ var authorizing bool
 // next, with the add-on on or not, and with key as Stripe's.
 func start(t *testing.T, config map[string]string, on bool, key string, pretend ...*stripetest.Stripe) *servertest.Server {
 	t.Helper()
-	hosts := map[string]http.Handler{}
+	hosts := maps.Clone(pretended)
+	if hosts == nil {
+		hosts = map[string]http.Handler{}
+	}
 	for _, p := range pretend {
 		hosts[strings.TrimPrefix(p.URL, "http://")] = p
 	}

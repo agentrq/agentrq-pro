@@ -12,9 +12,9 @@ import (
 
 // No column names an account, so nothing here moves when root's id does.
 func TestEveryAccountColumnMoves(t *testing.T) {
-	for _, problem := range accountidtest.Problems([]any{&Subscription{}, &Plan{}, &Product{}, &Price{}, &Record{}, &Trial{}, &Consent{}, &Notice{}, &Lead{}, &LeadTold{}, &LeadAlert{}, &Unsubscribe{}, &MailKey{}}, accountidtest.Columns{
-		Accounts: []string{"addon_stripe_subscriptions.checkout_user_id", "addon_stripe_trials.user_id", "addon_stripe_consents.user_id", "addon_stripe_leads.contacted_user_id"},
-		Unique:   []string{"addon_stripe_trials.user_id"},
+	for _, problem := range accountidtest.Problems([]any{&Subscription{}, &Plan{}, &Product{}, &Price{}, &Record{}, &Trial{}, &Consent{}, &Notice{}, &Lead{}, &LeadTold{}, &LeadAlert{}, &Unsubscribe{}, &MailKey{}, &MailPerson{}}, accountidtest.Columns{
+		Accounts: []string{"addon_stripe_subscriptions.checkout_user_id", "addon_stripe_trials.user_id", "addon_stripe_consents.user_id", "addon_stripe_leads.contacted_user_id", "addon_stripe_mail_people.user_id"},
+		Unique:   []string{"addon_stripe_trials.user_id", "addon_stripe_mail_people.user_id"},
 		Others: map[string]string{
 			"addon_stripe_leads.organization_id":            "an organization",
 			"addon_stripe_leads.contacted_admin_id":         "an admin of the server, who is no account",
@@ -26,6 +26,7 @@ func TestEveryAccountColumnMoves(t *testing.T) {
 			"addon_stripe_mail_keys.id":                     "its one row's",
 			"addon_stripe_lead_alerts.next_at":              "a time",
 			"addon_stripe_lead_alerts.seen_at":              "a time",
+			"addon_stripe_mail_people.contacted_admin_id":   "an admin of the server, who is no account",
 			"addon_stripe_unsubscribes.hash":                "a hash of an address",
 			"addon_stripe_mail_keys.secret":                 "a key",
 			"addon_stripe_subscriptions.organization_id":    "an organization",

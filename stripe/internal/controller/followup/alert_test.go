@@ -211,7 +211,7 @@ func TestAlertFails(t *testing.T) {
 
 func TestStart(t *testing.T) {
 	for name, off := range map[string]func(*world){
-		"no follow-up": func(w *world) { w.On = false }, "nobody to tell": func(w *world) { w.controller.Setting.AlertTo = "" }, "no mail": func(w *world) { w.noMail = true },
+		"no follow-up": func(w *world) { w.On = false }, "nobody to tell": func(w *world) { w.controller.Setting.AlertTo, w.controller.Setting.Company = "", "" }, "no mail": func(w *world) { w.noMail = true },
 	} {
 		w := start(t)
 		off(w)
