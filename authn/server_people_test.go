@@ -215,13 +215,16 @@ func TestAWorkspaceGoesToAnotherOrganization(t *testing.T) {
 	})
 }
 
-// A move that waits too long for who holds an organization says so.
+// A move that waits too long for who holds an organization, or is ended for
+// another's sake, says that it can be tried again.
 func TestAMoveThatIsLockedOut(t *testing.T) {
-	move := moveWorkspace(func(context.Context, int64, int64, int64, func(*gorm.DB) error) error {
-		return &pgconn.PgError{Code: "55P03"}
-	})
-	if err := move(t.Context(), 1, 2, 3, nil); !errors.Is(err, controller.ErrBusy) {
-		t.Errorf("%v, want %v", err, controller.ErrBusy)
+	for code, busy := range map[string]bool{"55P03": true, "40P01": true, "40001": true, "23505": false} {
+		move := moveWorkspace(func(context.Context, int64, int64, int64, func(*gorm.DB) error) error {
+			return &pgconn.PgError{Code: code}
+		})
+		if err := move(t.Context(), 1, 2, 3, nil); err == nil || errors.Is(err, controller.ErrBusy) != busy {
+			t.Errorf("%s: %v", code, err)
+		}
 	}
 }
 

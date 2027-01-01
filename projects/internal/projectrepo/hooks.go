@@ -93,9 +93,22 @@ func Hooks(slot *HookSlot) addon.Hooks {
 			return deleteTaskLinks(tx, taskIDs)
 		},
 		WorkspaceArchived: h.leaveProjects,
-		// The account it goes to is none of the team's.
+		// The account it goes to is none of the team's. Its pages are told here:
+		// no event of a move follows, as one does of an archived workspace.
 		WorkspaceMoved: func(tx *gorm.DB, workspaceID, from, _ int64) error {
-			return h.leaveProjects(tx, workspaceID, from, time.Now().UTC())
+			var teamIDs []int64
+			if err := tx.Model(&projectmodel.ProjectWorkspace{}).Where("workspace_id = ?", workspaceID).Distinct().Pluck("team_id", &teamIDs).Error; err != nil {
+				return err
+			}
+			if err := h.leaveProjects(tx, workspaceID, from, time.Now().UTC()); err != nil {
+				return err
+			}
+			h.tell(tx, func(ctx context.Context, n Notifier) {
+				for _, id := range teamIDs {
+					n.PartsDropped(ctx, id)
+				}
+			})
+			return nil
 		},
 		WorkspaceDeleting: func(tx *gorm.DB, workspaceID, userID int64, at time.Time) error {
 			// Its tasks and its forks' leave the issues they work on, which

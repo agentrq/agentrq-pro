@@ -147,7 +147,7 @@ test.describe('sign-in', () => {
     await expect(page.getByTestId('move-target')).toHaveText('Weavers')
     await page.getByRole('dialog').getByRole('button', { name: 'Move workspace' }).click()
 
-    await expect(page).toHaveURL(new RegExp(`/workspaces/${workspace.id}$`))
+    await expect(page).toHaveURL(new RegExp(`/workspaces/${workspace.id}\\?moved=${workspace.id}$`))
     await expect(page.getByText('Weave a scarf').first()).toBeVisible()
     await page.goto(`${server.url}/settings?tab=addon-authn-organization`)
     await expect(page.getByTestId('organization-name'), 'the page is in the other organization now').toHaveValue('Weavers')

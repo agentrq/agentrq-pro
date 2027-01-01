@@ -80,7 +80,8 @@ async function move() {
     moving.value = false
     return
   }
-  // It is gone from here: the app goes on where it is now.
-  await goToAccount(to.value, { page: `/workspaces/${props.workspaceId}` })
+  // It is gone from here: the app goes on where it is now. Named as moved for
+  // supervisor.js, as it may be that account's first.
+  await goToAccount(to.value, { page: `/workspaces/${props.workspaceId}?moved=${props.workspaceId}` })
 }
 </script>

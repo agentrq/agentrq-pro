@@ -171,8 +171,10 @@ func emptyAccount(empty func(ctx context.Context, userID int64, stillDue func(tx
 func moveWorkspace(move func(ctx context.Context, workspaceID, from, to int64, allowed func(tx *gorm.DB) error) error) func(context.Context, int64, int64, int64, func(repository.Repository) error) error {
 	return func(ctx context.Context, workspaceID, from, to int64, allowed func(repository.Repository) error) error {
 		err := move(ctx, workspaceID, from, to, func(tx *gorm.DB) error { return allowed(repository.Within(tx)) })
-		if LockedOut(err) {
-			return controller.ErrBusy // no wait of that transaction is a long one
+		// No wait of that transaction is a long one, and what ends it for
+		// another's sake is over when it is asked again.
+		if LockedOut(err) || repository.WrittenMeanwhile(err) {
+			return controller.ErrBusy
 		}
 		return err
 	}

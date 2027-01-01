@@ -80,6 +80,29 @@ describe('moving a workspace to another organization', () => {
     expect(tabs()).toEqual([])
   })
 
+  it('knows nothing of who was signed in before, nor an older list', async () => {
+    const answers = []
+    const read = () => {
+      const done = addOn.accounts()
+      return { done, answer: answers.shift() }
+    }
+    const fetched = globalThis.fetch
+    vi.stubGlobal('fetch', vi.fn((url, init) => (url.endsWith('/organizations')
+      ? new Promise((resolve) => answers.push((accounts) => resolve({ ok: true, status: 200, headers: new Headers(), json: async () => ({ accounts }) })))
+      : fetched(url, init))))
+    const before = read()
+    forgetPersonState()
+    before.answer([own, acme])
+    await before.done
+    expect(places.value).toEqual([])
+    const [older, newer] = [read(), read()]
+    newer.answer([own, engine])
+    await newer.done
+    older.answer([own, acme])
+    await older.done
+    expect(places.value).toEqual([own, engine])
+  })
+
   it('offers the other organizations, and moves it once confirmed', async () => {
     await open()
     expect([...one('move-organization').options].map((o) => o.textContent)).toEqual(['Choose an organization', 'Acme', 'Engine Works'])
@@ -94,7 +117,7 @@ describe('moving a workspace to another organization', () => {
     button('Move workspace').click()
     await settled()
     expect(state.moves).toEqual([['/api/v1/organization/workspaces/w1/move', 'POST', 'fetch', '{"accountId":"9"}']])
-    expect(goToAccount).toHaveBeenCalledWith('9', { page: '/workspaces/w1' })
+    expect(goToAccount).toHaveBeenCalledWith('9', { page: '/workspaces/w1?moved=w1' })
   })
 
   it('leaves out the organization worked on', async () => {

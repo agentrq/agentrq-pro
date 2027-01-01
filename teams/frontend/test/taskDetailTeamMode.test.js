@@ -23,10 +23,10 @@ vi.mock('vue-router', () => ({
 import { unref } from 'vue'
 const connect = vi.fn()
 const events = ref([])
-let streamOf = null
+let streamsOf = []
 vi.mock('../../../agentrq/frontend/src/useEventBus', () => ({
   useEventBus: (workspaceId) => {
-    streamOf = workspaceId
+    streamsOf.push(workspaceId)
     return { connect, disconnect() {}, onEvent: () => () => {}, events }
   },
 }))
@@ -130,12 +130,14 @@ afterEach(() => {
 
 describe('a teammate\'s task in team mode', () => {
   it('is read through the team, never cached, and live on your account stream', async () => {
+    streamsOf = []
     const el = await mount()
     expect(getTeamTask).toHaveBeenCalledWith('tm1', 't1')
     expect(getTask).not.toHaveBeenCalled()
     expect(cacheTask).not.toHaveBeenCalled()
     expect(connect).toHaveBeenCalled()
-    expect(unref(streamOf)).toBe('')
+    // The task's, and that of the tasks linked to it: none is a workspace's.
+    expect(streamsOf.map(unref)).toEqual(['', undefined])
     expect(el.querySelector('[data-test="task-title"]').textContent.trim()).toBe('Fix the login page')
   })
 

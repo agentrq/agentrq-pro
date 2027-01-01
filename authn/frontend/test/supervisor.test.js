@@ -45,6 +45,18 @@ describe('the supervisor workspace of an account in an organization', () => {
     expect(api.ensureSupervisorWorkspace).not.toHaveBeenCalled()
   })
 
+  it('is made beside one just moved there, its first, and its forks', async () => {
+    history.replaceState(null, '', '/workspaces/1?moved=1')
+    api.fetchWorkspaces.mockResolvedValue({ workspaces: [{ id: '1' }, { id: '2', forkOfId: '1' }] })
+    await supervisorPart.signedIn()
+    expect(api.ensureSupervisorWorkspace).toHaveBeenCalledOnce()
+    supervisorPart.forgetPerson()
+    api.fetchWorkspaces.mockResolvedValue({ workspaces: [{ id: '1' }, { id: '3' }] })
+    await supervisorPart.signedIn()
+    expect(api.ensureSupervisorWorkspace).toHaveBeenCalledOnce()
+    history.replaceState(null, '', '/')
+  })
+
   it.each([
     ['nobody', null],
     ['somebody with no account named', { id: 'P' }],

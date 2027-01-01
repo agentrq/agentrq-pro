@@ -232,6 +232,13 @@ func (r *repo) MoveWorkspaceWebhooks(ctx context.Context, oldID, newID int64) er
 	return r.Repository.MoveWorkspaceWebhooks(ctx, oldID, newID)
 }
 
+func (r *repo) SaveWorkspaceOwner(ctx context.Context, workspaceID, userID int64) error {
+	if err := r.err("SaveWorkspaceOwner"); err != nil {
+		return err
+	}
+	return r.Repository.SaveWorkspaceOwner(ctx, workspaceID, userID)
+}
+
 // repoInTx is repo in a transaction, with the failures to inject there.
 type repoInTx struct {
 	Repository

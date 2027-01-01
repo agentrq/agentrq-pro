@@ -10,6 +10,7 @@
 // A workspace's settings have where to move it, for who is in several.
 // The login page draws its buttons itself, from the providers the server says
 // it signs people in with.
+import { personEpoch } from '../../agentrq/frontend/src/utils/personState'
 import { adminConfig } from './adminConfig'
 import { fetchMyInvitations, fetchWorkplaces } from './api'
 import { places } from './places'
@@ -23,9 +24,13 @@ const ORGANIZATION_ICON = 'M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-
 // The profile menu's: whom this person can work for, and as what, then the
 // invitations waiting for their answer, which a server without them lacks. Last,
 // for who may make an organization, the page that does.
+let reads = 0
 async function accounts() {
+  const read = ++reads
+  const epoch = personEpoch()
   const [{ accounts: mine, canCreate }, invitations] = await Promise.all([fetchWorkplaces(), fetchMyInvitations().catch(() => [])])
-  places.value = mine
+  // Not the last person's, answered late, nor an older list over a newer one.
+  if (read === reads && epoch === personEpoch()) places.value = mine
   return [
     ...mine.map((a) => ({ id: a.accountId, name: a.name, note: named(a.role) })),
     ...invitations.map((i) => ({ id: `invitation-${i.id}`, name: i.organizationName, note: 'Invited', to: '/organization-invitation?list=1' })),
