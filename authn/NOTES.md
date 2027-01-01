@@ -119,7 +119,9 @@
   makes it.
 - **The API takes no organization id.** One that does must check that the
   person is a member. `/organization` goes by the account worked on, which the
-  server has asked `WorksOn` about, and `/organizations` by the person.
+  server has asked `WorksOn` about, and `/organizations` by the person. A
+  workspace's move names the account it goes to, and asks for the membership
+  behind both accounts again in the write, with the organizations held.
 - **`WorksOn` reads the row each time, and keeps nothing.** It is asked at
   every request on an account that is not the person's id, agents' too: a cache
   would let somebody removed go on, on the other instances most of all. A read

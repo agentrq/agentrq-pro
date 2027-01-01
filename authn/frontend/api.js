@@ -102,6 +102,11 @@ async function post(path, fallback, body) {
   return res.status === 204 ? null : res.json()
 }
 
+/** Moves a workspace of the account worked on to another account of the person's. */
+export function moveWorkspace(workspaceId, accountId) {
+  return post(`/organization/workspaces/${enc(workspaceId)}/move`, 'Failed to move the workspace', { accountId })
+}
+
 // Answering one's own invitation.
 const answer = (path, fallback) => post(`/organization-invitations${path}`, fallback)
 

@@ -216,6 +216,7 @@ Somebody who is in no organization gets the page at `/no-organization` instead o
 | `PUT /members/:userId` | `{role}` |
 | `DELETE /members/:userId` | Removes a member |
 | `DELETE /membership` | Leaves the organization |
+| `POST /workspaces/:id/move` | `{accountId}`: moves a workspace to another account of the person's. Needs an `X-Requested-With` header |
 
 They work on the account the person is on. A refusal has a `reason`, such as `notAdmin` or `noSeat`, and with `noSeat` the `url` of the page with the plans. A yes that lets nobody in now is refused with `notNow`, and a change while others hold the organization with `busy`: both can be tried again.
 
@@ -230,6 +231,15 @@ They work on the account the person is on. A refusal has a `reason`, such as `no
 Before a sign-in, `POST /api/v1/auth/invitation` with `{token}` answers the invitation of a link, and `POST /api/v1/auth/invitation/yes` keeps the yes for the sign-in that is started next with `invitation=yes`. A link that is of no use, for whatever reason, is answered with 410 and `invitationGone`.
 
 While the database cannot be read, requests are refused with a 503 and nobody is signed out.
+
+### Moving a workspace to another organization
+
+Somebody in two or more organizations has an **Organization** tab in the settings of each of their workspaces. It moves the workspace, with its forks, to another of their organizations: it is then no longer in the one it was in. Everybody in an organization has workspaces of their own, so each person moves theirs, and it needs no admin.
+
+- **What goes along** is its tasks with their messages and files, its memory, presets, settings, webhooks and statistics. Its address stays.
+- **What stays behind** belongs to the organization: machines, skills, Pano docs, event triggers, workflow steps, the Slack channel, Git Sync, shared websites, teams and projects. Moving it back does not bring these back.
+- **Afterwards** its agent is connected again, and each person turns its browser notifications on again. Tasks an agent was working on start over, and its open questions are closed.
+- **It is refused** while an agent runs in the workspace or a fork, while an open task of it waits on one in another workspace or holds one back, and to an organization without a running plan. The supervisor workspace cannot be moved, and a fork moves with the workspace it was made from.
 
 ### Deleting an organization
 
