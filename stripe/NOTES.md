@@ -575,3 +575,20 @@
 - **One that ends only after another payment counts as running** (`PaysAgain`):
   cancelling moves its end to the paid day. Tried in the sandbox with Managed
   Payments, as was cancelling twice and taking it back.
+- **The list to follow up on is made at each look, from the subscriptions**
+  (`LeadFacts.Reasons`): only what an admin wrote is stored. That a payment page
+  is over is known by `CheckoutPlanID` being 0, which a webhook or the look at
+  Stripe every few minutes sets. Do not go by `PayableUntil` alone: it may have
+  been paid, with the webhook missed.
+- **An admin's id in `addon_stripe_leads` is called `...AdminID`**, not `...By`:
+  an admin is no account, and would move with an account's id reset.
+- **Who is written to is written down before the email goes** (`claim`), with the
+  person held: after it two clicks would send two. Only a mail server that did
+  not take it puts that back.
+- **Without the key of `addon_stripe_mail_keys` nobody is written to**: who
+  unsubscribed is known only by a hash made with it. Never make a new one while
+  there is a row, nor take an error for "nobody unsubscribed".
+- **The page to unsubscribe is there also with `followUp` off**: links that are
+  out have to work. Its GET changes nothing, as mail scanners open links.
+- **The first look of the emails to the admin sends none**, nor one after a day
+  without: all who are on the list then are taken as told (`begin`).

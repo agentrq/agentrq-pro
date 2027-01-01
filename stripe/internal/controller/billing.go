@@ -372,8 +372,11 @@ func (c *controller) back(from string, who entity.Buyer) string {
 }
 
 // billingOf is the Billing page, naming the organization that it is meant for.
-func (c *controller) billingOf(organization int64) string {
-	return c.Origin + billingPath + "&organization=" + monoflake.ID(organization).String()
+func (c *controller) billingOf(organization int64) string { return BillingOf(c.Origin, organization) }
+
+// BillingOf is the page of the server at origin to subscribe on.
+func BillingOf(origin string, organization int64) string {
+	return origin + billingPath + "&organization=" + monoflake.ID(organization).String()
 }
 
 // stillOffered refuses a plan that is not on sale any more. It waits for who

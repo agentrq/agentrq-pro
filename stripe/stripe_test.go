@@ -49,6 +49,10 @@ func must(t testing.TB, errs ...error) {
 // deletes is what the environment of the next server says of deleting.
 var deletes string
 
+// following is what the next server's block says of following up, one setting a
+// line.
+var following string
+
 // authorizing has the next server ask the permissions add-on too.
 var authorizing bool
 
@@ -73,7 +77,7 @@ func start(t *testing.T, config map[string]string, on bool, key string, pretend 
 		return AddOn.Build(h)
 	}
 	config = maps.Clone(config)
-	config["stripe"] = fmt.Sprintf("enabled: %v", on)
+	config["stripe"] = fmt.Sprintf("enabled: %v\n%s", on, following)
 	addOns := accountidtest.SigningIn(authntest.AddOn(t, time.Time{}), tested)
 	if teaming {
 		addOns, config["teamroutes"] = append(addOns, teamsRoutes), "enabled: true"
@@ -612,6 +616,9 @@ func TestBuildRefuses(t *testing.T) {
 	}
 	if err := check(blocks{block: `{"SupportEmail":"ask us"}`}); err == nil {
 		t.Error("an address that nobody can write to is accepted")
+	}
+	if err := check(blocks{block: `{"FollowUpAlerts":true}`}); err == nil || !strings.Contains(err.Error(), "followUpAlertsTo") {
+		t.Errorf("nobody to tell: %v", err)
 	}
 	if err := check(blocks{block: `{}`}); err != nil {
 		t.Errorf("a good block is refused: %v", err)

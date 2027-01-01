@@ -11,6 +11,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -24,10 +25,13 @@ import (
 	"github.com/agentrq/agentrq-pro/internal/accountid"
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/stripe/internal/controller"
+	"github.com/agentrq/agentrq-pro/stripe/internal/controller/followup"
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/handler"
+	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
 	"github.com/agentrq/agentrq-pro/stripe/internal/repository"
+	followuprepo "github.com/agentrq/agentrq-pro/stripe/internal/repository/followup"
 	"github.com/agentrq/agentrq-pro/stripe/internal/service"
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -52,13 +56,14 @@ const (
 
 // AddOn is the add-on as it registers.
 var AddOn = addon.AddOn{
-	Name:       "stripe",
-	Block:      block,
-	Defaults:   []byte("enabled: false\nallowLiveKey: false\nmanagedPayments: true\npromotionCodes: false\ntermsVersion: \"\"\nsupportEmail: \"\"\n"),
-	Telemetry:  []addon.TelemetryAction{{Name: controller.ActionPromotionCheckout}, {Name: controller.ActionCancelFounded}, {Name: controller.ActionFreeDeletion, NotStored: true}},
+	Name:  "stripe",
+	Block: block,
+	Defaults: []byte("enabled: false\nallowLiveKey: false\nmanagedPayments: true\npromotionCodes: false\ntermsVersion: \"\"\nsupportEmail: \"\"\n" +
+		"followUp: false\nfollowUpReplyTo: \"\"\nfollowUpCompany: \"\"\nfollowUpAddress: \"\"\nfollowUpAlerts: false\nfollowUpAlertsTo: \"\"\n"),
+	Telemetry:  []addon.TelemetryAction{{Name: controller.ActionPromotionCheckout}, {Name: controller.ActionCancelFounded}, {Name: controller.ActionFreeDeletion, NotStored: true}, {Name: followup.ActionSend}, {Name: followup.ActionUnsubscribe}},
 	EnabledEnv: "AGENTRQ_STRIPE_ENABLED",
-	Models:     []any{&model.Subscription{}, &model.Plan{}, &model.Product{}, &model.Price{}, &model.Record{}, &model.Trial{}, &model.Consent{}, &model.Notice{}},
-	Sealed:     &addon.Sealed{}, // no table holds anything sealed
+	Models:     []any{&model.Subscription{}, &model.Plan{}, &model.Product{}, &model.Price{}, &model.Record{}, &model.Trial{}, &model.Consent{}, &model.Notice{}, &model.Lead{}, &model.LeadTold{}, &model.LeadAlert{}, &model.Unsubscribe{}, &model.MailKey{}},
+	Sealed:     &addon.Sealed{Columns: []addon.SealedColumn{{Model: &model.MailKey{}, Column: "secret"}}},
 	Hooks:      addon.Hooks{AccountDeleted: accountDeleted, AccountIDReset: accountIDReset},
 	Check:      check,
 	Build:      build,
@@ -88,6 +93,24 @@ type config struct {
 	// SupportEmail is whom customers write to for their money back, where the
 	// law gives it to them; empty for none.
 	SupportEmail string `yaml:"supportEmail"`
+	// FollowUp has the admins see who has no subscription, and write to them.
+	FollowUp bool `yaml:"followUp"`
+	// The others are who the emails are from, and where the answers go.
+	FollowUpReplyTo string `yaml:"followUpReplyTo"`
+	FollowUpCompany string `yaml:"followUpCompany"`
+	FollowUpAddress string `yaml:"followUpAddress"`
+	// FollowUpAlerts has FollowUpAlertsTo be told by email of who is new there.
+	FollowUpAlerts   bool   `yaml:"followUpAlerts"`
+	FollowUpAlertsTo string `yaml:"followUpAlertsTo"`
+}
+
+// followUp is what the block says of following up.
+func (c config) followUp() entity.FollowUp {
+	out := entity.FollowUp{Company: c.FollowUpCompany, Address: c.FollowUpAddress, ReplyTo: c.FollowUpReplyTo}
+	if c.FollowUpAlerts {
+		out.AlertTo = c.FollowUpAlertsTo
+	}
+	return out
 }
 
 // These are what a test replaces: whether the sign-in add-on was built in this
@@ -111,7 +134,7 @@ func load(c addon.Config) (config, entity.Terms, error) {
 	if err := errors.Join(c.Populate(block, &cfg), c.Populate("app", &app)); err != nil {
 		return cfg, entity.Terms{}, err
 	}
-	return cfg, entity.Terms{URL: app.TermsURL, Version: cfg.TermsVersion}, errors.Join(entity.CheckVersion(cfg.TermsVersion), entity.CheckSupport(cfg.SupportEmail))
+	return cfg, entity.Terms{URL: app.TermsURL, Version: cfg.TermsVersion}, errors.Join(entity.CheckVersion(cfg.TermsVersion), entity.CheckSupport(cfg.SupportEmail), entity.CheckFollowUp(cfg.followUp(), cfg.FollowUpAlerts))
 }
 
 // check refuses a block that would stop the next start. A key that cannot be
@@ -205,14 +228,53 @@ func build(h addon.Host) (addon.Parts, error) {
 			authn.AnswerRoutes(), authn.RemovalRoutes(), handler.BillingRoutes),
 	})
 	limit.HavePlans(&limit.Plans{Of: planOf(terms), OfEach: plansOf(terms), Member: isMember, All: c.LimitedPlans, Closed: c.ListClosed, Unsubscribed: unsubscribed(terms, asked.Account())})
-	routes := handler.Params{Controller: c, Request: h.Request, Identity: h.Identity, AccountID: h.AccountID}
+	f := followup.New(followup.Params{
+		Repository: followuprepo.New(h.DB), Now: time.Now, Origin: h.Origin, Setting: cfg.followUp(), On: cfg.FollowUp,
+		Billing: func(id int64) string { return controller.BillingOf(h.Origin, id) },
+		MailOn:  h.MailOn, Alert: h.Mail,
+		Send:     func(ctx context.Context, m entity.Mail) error { return h.SendMail(ctx, addon.Mail(m)) },
+		Page:     func(m entity.Mail) string { return h.MailPage(addon.Mail(m)) },
+		Contacts: func(ctx context.Context, ids []int64) (map[int64]entity.Contact, error) { return contacts(ctx, h, ids) },
+		Called:   authn.Called, Seal: h.Seal, Open: h.Open, Count: h.Count, Every: every, Grace: 5 * time.Second,
+	})
+	routes := handler.Params{Controller: c, Request: h.Request, Identity: h.Identity, AccountID: h.AccountID, PersonID: h.PersonID, FollowUp: f, FollowUpOn: cfg.FollowUp}
 	return addon.Parts{
 		Routes:       handler.Billing(routes),
 		AdminRoutes:  handler.Admin(routes),
 		PublicRoutes: handler.Public(routes),
-		Start:        c.Start,
-		Stop:         c.Stop,
+		AccountData:  accountData(f),
+		Start:        func(ctx context.Context) error { return errors.Join(c.Start(ctx), f.Start(ctx)) },
+		Stop:         func(ctx context.Context) error { return errors.Join(c.Stop(ctx), f.Stop(ctx)) },
 	}, nil
+}
+
+// accountData is what is kept of a person for the admins, in the export of their
+// account's data. An import brings none of it in: it is another server's.
+func accountData(f followup.Controller) *addon.AccountData {
+	skips := func(*gorm.DB, addon.AccountDataImport) (addon.AccountDataResult, error) {
+		return addon.AccountDataResult{Skipped: []string{"What the admins of the other server wrote down about you is not imported."}}, nil
+	}
+	return &addon.AccountData{
+		Version: mapper.LeadExportVersion,
+		Export: func(ctx context.Context, accountID int64) (json.RawMessage, error) {
+			kept, err := f.Export(ctx, accountID)
+			if err != nil {
+				return nil, err
+			}
+			return mapper.LeadExportToSection(kept), nil
+		},
+		Check: skips, Write: skips,
+	}
+}
+
+// contacts are what people are called, and their addresses.
+func contacts(ctx context.Context, h addon.Host, ids []int64) (map[int64]entity.Contact, error) {
+	users, err := h.Users(ctx, ids)
+	out := make(map[int64]entity.Contact, len(users))
+	for id, u := range users {
+		out[id] = entity.Contact{Name: u.Name, Email: u.Email}
+	}
+	return out, err
 }
 
 // names are what people are called: their address without a name.
@@ -320,14 +382,16 @@ var deleted = make(chan struct{}, 1)
 func accountDeleted(tx *gorm.DB, userID int64, _ time.Time) error {
 	lookForGone(tx)
 	ctx, r := repository.In(tx)
-	return controller.AccountDeleted(ctx, r, userID)
+	_, kept := followuprepo.In(tx)
+	return errors.Join(controller.AccountDeleted(ctx, r, userID), followup.Forget(ctx, kept, userID))
 }
 
 // organizationDeleted is an organization its founder deleted.
 func organizationDeleted(tx *gorm.DB) error {
 	lookForGone(tx)
 	ctx, r := repository.In(tx)
-	return controller.OrganizationGone(ctx, r)
+	_, kept := followuprepo.In(tx)
+	return errors.Join(controller.OrganizationGone(ctx, r), followup.OrganizationGone(ctx, kept))
 }
 
 // lookForGone has the add-on look for what to cancel, once tx is in.

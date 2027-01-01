@@ -150,7 +150,7 @@ func serve(t *testing.T, blocks ...map[string]string) *site {
 		_, _ = io.WriteString(w, `{"error":{"type":"invalid_request_error","code":"resource_missing"}}`)
 	})
 	config := map[string]string{"license": "{edition: polyform-noncommercial, key: " + licenseKey(t) + "}", "auth": providers, "authn": "{enabled: true, invitePeople: true}", "projects": "maxCreatesPerMinute: 0",
-		"teams": "{maxInvitesPerDay: 100000, maxInvitesPerUserPerDay: 100000}", "hooks": "allowUserHooks: true"}
+		"teams": "{maxInvitesPerDay: 100000, maxInvitesPerUserPerDay: 100000}", "hooks": "allowUserHooks: true", "stripe": "followUp: true"}
 	for _, b := range blocks {
 		maps.Copy(config, b)
 	}

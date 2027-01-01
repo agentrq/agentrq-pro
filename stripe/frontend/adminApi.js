@@ -81,3 +81,23 @@ export const fetchFreeOrganizations = (most) => ask(`/free/organizations?most=${
 // The organizations on Free, and those that could get it, that whoever has the
 // address is an admin of, as fetchFreeOrganizations has them.
 export const findFree = (email) => ask('/free/find', 'POST', { email }, 'The server could not look for it. Try again.')
+
+// Organizations without a subscription that an admin may want to follow up on,
+// the latest first, for a reason or '' for all: { organizations: [{ id,
+// organization, name, email, since, reasons: [{ reason, since }], trialEndsAt,
+// note, contactedAt, contactedBy, done, doneAt, doneBy, unsubscribed, revision }],
+// count, page, pageSize, reasons: [{ reason, count }], free, freeName, lacks }.
+// contactedBy and doneBy are admins' ids, free is how many have the plan that an
+// admin gives, and lacks why nobody can be written to.
+export const fetchLeads = (reason, page) => ask(`/follow-up?${new URLSearchParams({ reason, page })}`, 'GET', null, 'Failed to load who to follow up on')
+// Writes down { note, done, contacted }, what of it is there, and answers the
+// organization after it. Refused, with 409, when somebody else changed it since.
+export const saveLead = (id, change) => ask(`/follow-up/${id}`, 'PUT', change, 'The server could not confirm it. Reload to see what is stored.')
+// The email to begin with: { organization, name, email, subject, body,
+// contactedAt, contactedBy, unsubscribed }.
+export const fetchLetter = (id) => ask(`/follow-up/${id}/letter`, 'GET', null, 'The email could not be opened. Try again.', false)
+// How it looks to whoever gets it: { html }.
+export const previewLetter = (id, letter) => ask(`/follow-up/${id}/letter/preview`, 'POST', letter, 'The preview could not be made. Try again.')
+// Sends it, once. contactedAt is the one of fetchLetter: refused, with 409, when
+// somebody has written to the person since.
+export const sendLetter = (id, letter) => ask(`/follow-up/${id}/letter`, 'POST', letter, 'The server could not confirm that it was sent. Reload the list before you try again: it says whether they were contacted.')

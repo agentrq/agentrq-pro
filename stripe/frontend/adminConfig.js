@@ -12,5 +12,11 @@ export const adminConfig = {
     'stripe.promotionCodes': 'Let customers enter a promotion code on Stripe’s checkout page. Create codes in Stripe. Off by default. Restart to apply. AGENTRQ_STRIPE_PROMOTION_CODES=true turns it on.',
     'stripe.termsVersion': 'Which terms are at the address in app.termsUrl, such as their date: whoever subscribes has to accept them. With an address and no version nobody can subscribe. Change it whenever they change: whoever subscribes next accepts the new ones. Takes effect at the next start.',
     'stripe.supportEmail': 'Where customers write to cancel with money back, where the law gives them that: private buyers in the United Kingdom are told it by email. Empty, the email names the support of Link, which sells for you, or the server alone. Takes effect at the next start.',
+    'stripe.followUp': 'Shows the admins who has no subscription, or a trial that ends or stands still, on the Plans page, and lets them write to one person at a time. Nothing is sent by itself. Off by default. Takes effect at the next start.',
+    'stripe.followUpReplyTo': 'Where the answers to these emails go: one email address that somebody reads. Needed to write to anybody. Takes effect at the next start.',
+    'stripe.followUpCompany': 'The name of the company that sends these emails, at the end of each. Needed to write to anybody. Takes effect at the next start.',
+    'stripe.followUpAddress': 'The postal address of that company, on one line, at the end of each email. Needed to write to anybody. Takes effect at the next start.',
+    'stripe.followUpAlerts': 'Sends an email to followUpAlertsTo when somebody new is on that list: at most one an hour, several people together. It names the organizations, and no address. Off by default. Takes effect at the next start.',
+    'stripe.followUpAlertsTo': 'The one email address that is told of somebody new on that list. Takes effect at the next start.',
   },
 }

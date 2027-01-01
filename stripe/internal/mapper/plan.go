@@ -173,7 +173,7 @@ func DecidedToView(p entity.Plans, decided int) view.DecideResponse {
 func PlansToView(p entity.Plans) view.PlansResponse {
 	out := view.PlansResponse{
 		Plans: make([]view.Plan, len(p.Plans)), Lacks: p.Lacks, Undecided: p.Undecided, Reopened: p.Reopened, Waiting: p.Waiting, UnknownPrice: p.UnknownPrice, Canceled: p.Canceled, Deletes: p.Deletes,
-		FreeEndsAt: timeToModel(p.FreeEnds.EndsAt), FreeEnding: p.FreeEnds.Organizations, FreeEndsForAll: p.FreeEndsForAll,
+		FreeEndsAt: timeToModel(p.FreeEnds.EndsAt), FreeEnding: p.FreeEnds.Organizations, FreeEndsForAll: p.FreeEndsForAll, FollowUp: p.FollowUp,
 	}
 	for i, plan := range p.Plans {
 		state := stateNames[plan.State]
