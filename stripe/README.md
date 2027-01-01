@@ -147,9 +147,9 @@ Off by default. With it on, **Plans → Follow up** shows the server's admins wh
 | `followUp` | Turns it on. |
 | `followUpReplyTo` | Where the answers go: one address that somebody reads. |
 | `followUpCompany`, `followUpAddress` | The company that sends the emails and its postal address, at the end of each. Without these three and email, **Write** is off and the page says what is missing. |
-| `followUpAlerts`, `followUpAlertsTo` | Sends an email to that address when somebody new is on the list: at most one an hour, several organizations together. It names no person and no address. |
+| `followUpAlerts`, `followUpAlertsTo` | Sends an email to that address when somebody new is on the list: at most one an hour, several organizations together. It has no email address in it. |
 
-- **Who is on the list**: organizations that signed up and have no plan, also once a subscription or the plan that an admin gave has ended; that opened the payment page and did not finish; whose trial ends within 3 days; and in a trial to which no agent has ever connected, as far as the server's statistics say. Whoever subscribes leaves by themselves, and the note stays.
+- **Who is on the list**: organizations that signed up and have no plan, also once a subscription or the plan that an admin gave has ended; that opened the payment page and did not finish; whose trial ends within 3 days; and in a trial to which no agent has ever connected, nor to another organization of whoever founded it, as far as the server's statistics say. Whoever subscribes leaves by themselves, and the note stays.
 - **Who is not**: those on the plan that an admin gives, until it ends (their number is below the list), deleted ones, those without a decision, and people who were only invited.
 - **For each** there is a note in plain text, when and by which admin they were contacted, and **Done**, which ends once a new reason comes.
 - **Nothing is sent by itself.** One click on **Send email** is one email to one person. Who was contacted in the last 14 days is said before, and of two admins who write at once only one sends.

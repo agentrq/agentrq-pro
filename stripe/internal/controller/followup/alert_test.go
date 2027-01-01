@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
+	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
 	"github.com/agentrq/agentrq-pro/stripe/internal/model"
 	"github.com/agentrq/agentrq/backend/addon/addontest"
 )
@@ -83,6 +85,62 @@ func TestAlert(t *testing.T) {
 	w.organization(t, 14, 114, model.Subscription{Status: model.StatusNone})
 	if got := w.look(t, now.Add(50*time.Hour)); got != nil {
 		t.Errorf("after days off: %v", got)
+	}
+}
+
+// Who opens a payment page again is no news, neither while it is open nor after.
+func TestAlertOfASecondPaymentPage(t *testing.T) {
+	w := start(t)
+	w.look(t, now)
+	page := func(opened time.Time, plan int16) {
+		t.Helper()
+		must(t, w.db.Create(&model.Consent{CheckoutID: fmt.Sprint("c", opened.Unix()), OrganizationID: 10, UserID: 110, CreatedAt: opened}).Error,
+			w.db.Model(&model.Subscription{}).Where("organization_id = 10").Updates(map[string]any{"checkout_plan_id": plan, "payable_until": opened.Add(time.Hour)}).Error)
+	}
+	over := func() {
+		t.Helper()
+		must(t, w.db.Model(&model.Subscription{}).Where("organization_id = 10").Update("checkout_plan_id", entity.PlanNone).Error)
+	}
+	w.organization(t, 10, 110, model.Subscription{Status: model.StatusNone})
+	page(now.Add(time.Minute), entity.PlanNone)
+	if got := w.look(t, now.Add(2*time.Hour)); len(got) != 1 || !strings.Contains(got[0], "- org 10: opened the payment page, not finished\n") {
+		t.Fatalf("the first page: %v", got)
+	}
+	page(now.Add(5*time.Hour), 2)
+	if got := w.look(t, now.Add(5*time.Hour+time.Minute)); got != nil {
+		t.Errorf("while they may be paying: %v", got)
+	}
+	over()
+	if got := w.look(t, now.Add(8*time.Hour)); got != nil {
+		t.Errorf("the second page: %v", got)
+	}
+}
+
+// Somebody with no other name than their address is in the email by an id.
+func TestAlertHasNoAddress(t *testing.T) {
+	w := start(t)
+	w.look(t, now)
+	w.organization(t, 10, 110, model.Subscription{Status: model.StatusNone})
+	must(t, w.db.Exec("UPDATE addon_authn_organizations SET name = 'Personal' WHERE id = 10").Error)
+	for _, p := range []entity.Contact{{Email: "p110@example.com"}, {Name: "p110@example.com", Email: "p110@example.com"}} {
+		w.people[110] = p
+		must(t, w.db.Exec("DELETE FROM addon_stripe_lead_tolds").Error, w.db.Exec("UPDATE addon_stripe_lead_alerts SET next_at = 0").Error)
+		if got := w.look(t, now.Add(time.Minute)); len(got) != 1 || strings.Contains(got[0], "p110") || !strings.Contains(got[0], "- organization "+mapper.IDToView(10)+": signed up, no plan\n") {
+			t.Errorf("%+v: %v", p, got)
+		}
+	}
+}
+
+// One that may have gone is not sent again.
+func TestAlertMaySend(t *testing.T) {
+	w := start(t)
+	w.look(t, now)
+	w.organization(t, 10, 110, model.Subscription{Status: model.StatusNone})
+	w.refuses, w.at = errors.Join(entity.ErrMaybeSent, down), now.Add(time.Minute)
+	must(t, w.alert(ctx))
+	w.refuses = nil
+	if got := w.look(t, now.Add(3*time.Hour)); got != nil {
+		t.Errorf("sent again: %v", got)
 	}
 }
 

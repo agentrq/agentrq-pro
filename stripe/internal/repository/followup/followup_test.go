@@ -172,6 +172,12 @@ func TestListAgents(t *testing.T) {
 		if err != nil || !slices.Equal(got, want) {
 			t.Errorf("got %+v, %v", got, err)
 		}
+		// The workspace that an agent was in moved to another organization of theirs.
+		organization(t, db, 20, 120, 110, nil)
+		must(t, db.Exec("INSERT INTO telemetries (user_id, workspace_id, occurred_at, action, actor, client_id, sub_action_id) VALUES (120, 1, 1, ?, 1, 0, 0)", model.ActionToolCall).Error)
+		if got, err := r.ListAgents(ctx, []int64{10}); err != nil || len(got) != 1 || !got[0].Connected {
+			t.Errorf("after a move: %+v, %v", got, err)
+		}
 		if got, err := r.ListAgents(ctx, nil); err != nil || got != nil {
 			t.Errorf("of none: %v, %v", got, err)
 		}

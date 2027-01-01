@@ -46,7 +46,7 @@
               <textarea :id="id" ref="area" v-model="typed" data-test="lead-note-field" rows="3" maxlength="4000" :aria-describedby="describedBy" :class="FIELD" />
             </FormField>
             <div :class="BUTTON_ROW">
-              <button type="button" data-test="lead-contacted-button" :disabled="busy" :class="[SECONDARY_BUTTON, 'mr-auto']" @click="save(l, { contacted: true })">Contacted elsewhere</button>
+              <button type="button" data-test="lead-contacted-button" :disabled="busy" :class="[SECONDARY_BUTTON, 'mr-auto']" @click="save(l, { contacted: true, ...(typed !== l.note && { note: typed }) })">Contacted elsewhere</button>
               <button type="button" :class="CANCEL_BUTTON" @click="noting = ''">Cancel</button>
               <button type="submit" data-test="lead-note-save" :disabled="busy || typed === l.note" :class="PRIMARY_BUTTON">Save note</button>
             </div>

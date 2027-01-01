@@ -93,7 +93,7 @@ func failedLead(c fiber.Ctx, err error) error {
 	switch {
 	case errors.Is(err, entity.ErrNoLead):
 		return refused(c, http.StatusNotFound, err.Error(), "")
-	case errors.Is(err, entity.ErrLeadChanged), errors.Is(err, entity.ErrContacted), errors.Is(err, entity.ErrUnsubscribed), errors.As(err, &off):
+	case errors.Is(err, entity.ErrLeadChanged), errors.Is(err, entity.ErrContacted), errors.Is(err, entity.ErrUnsubscribed), errors.Is(err, entity.ErrMaybeSent), errors.As(err, &off):
 		return refused(c, http.StatusConflict, err.Error(), "")
 	case errors.Is(err, entity.ErrNotSent):
 		return refused(c, http.StatusFailedDependency, err.Error(), "")

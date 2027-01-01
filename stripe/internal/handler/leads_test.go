@@ -104,6 +104,7 @@ func TestLeadsOfAnAdmin(t *testing.T) {
 		{"POST", one + "/letter", letter, entity.ErrContacted, 409, "send Hello to 1 by 5", "Somebody has written"},
 		{"POST", one + "/letter", letter, entity.ErrUnsubscribed, 409, "send Hello to 1 by 5", "unsubscribed"},
 		{"POST", one + "/letter", letter, entity.ErrNotSent, 424, "send Hello to 1 by 5", "did not take"},
+		{"POST", one + "/letter", letter, entity.ErrMaybeSent, 409, "send Hello to 1 by 5", "may have been sent"},
 		{"POST", one + "/letter", letter, entity.WrongError{Field: "body", Text: "No."}, 400, "send Hello to 1 by 5", `"field":"body"`},
 	} {
 		f := &fakeLeads{err: tc.err}

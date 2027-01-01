@@ -6,6 +6,7 @@ package followup
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -116,7 +117,8 @@ func (c *controller) alert(ctx context.Context) error {
 	subject, body := c.news(fresh)
 	mail, cancel := context.WithTimeout(ctx, mailTime)
 	defer cancel()
-	if err := c.Alert(mail, c.Setting.AlertTo, subject, body); err != nil {
+	// One that may have gone is not sent again: the list has them all.
+	if err := c.Alert(mail, entity.Mail{To: c.Setting.AlertTo, Subject: subject, Body: body}); err != nil && !errors.Is(err, entity.ErrMaybeSent) {
 		return c.again(ctx, next, now, err)
 	}
 	audit.SuccessFromContext(ctx, AuditAlert).Int("organizations", len(fresh)).Msg("the admin was told by email who is new without a subscription")
@@ -149,7 +151,8 @@ func (c *controller) begin(ctx context.Context, all []entity.Lead, now time.Time
 }
 
 // fresh are those of all with a reason that the admin was not told of, with such
-// reasons alone. A reason that is over is forgotten.
+// reasons alone. What was told of an organization is forgotten once it is off the
+// list.
 func (c *controller) fresh(ctx context.Context, all []entity.Lead) ([]entity.Lead, error) {
 	rows, err := c.Repository.ListTold(ctx)
 	if err != nil {
@@ -158,15 +161,18 @@ func (c *controller) fresh(ctx context.Context, all []entity.Lead) ([]entity.Lea
 	known := make(map[told]bool, len(rows))
 	for _, row := range rows {
 		known[told{row.OrganizationID, row.Reason}] = true
+		// Who opens a payment page again has no plan meanwhile, which is no news.
+		if row.Reason == model.LeadPayment {
+			known[told{row.OrganizationID, model.LeadNoPlan}] = true
+		}
 	}
-	is := map[told]bool{}
+	listed := map[int64]bool{}
 	var out []entity.Lead
 	for _, l := range all {
+		listed[l.OrganizationID] = true
 		var news []entity.LeadSince
 		for _, r := range l.Reasons {
-			t := told{l.OrganizationID, mapper.LeadReasonToStored(r.Reason)}
-			is[t] = true
-			if !known[t] {
+			if !known[told{l.OrganizationID, mapper.LeadReasonToStored(r.Reason)}] {
 				news = append(news, r)
 			}
 		}
@@ -177,7 +183,7 @@ func (c *controller) fresh(ctx context.Context, all []entity.Lead) ([]entity.Lea
 	}
 	for _, row := range rows {
 		// What a later release wrote is left to that release.
-		if !is[told{row.OrganizationID, row.Reason}] && row.Reason <= model.LeadReasonLast {
+		if !listed[row.OrganizationID] && row.Reason <= model.LeadReasonLast {
 			if err := c.Repository.DeleteTold(ctx, row); err != nil {
 				return nil, err
 			}
@@ -194,6 +200,15 @@ var reasons = map[entity.LeadReason]string{
 	entity.LeadTrialIdle: "in the trial, but no agent has ever connected",
 }
 
+// inAlert is what an organization is called there: by its id where its name has an
+// address in it, as of somebody who signed up with no other name.
+func inAlert(l entity.Lead) string {
+	if strings.Contains(l.Organization, "@") {
+		return "organization " + mapper.IDToView(l.OrganizationID)
+	}
+	return oneLine(l.Organization)
+}
+
 // news is the email to the admin. It has no address: those stay on the server.
 func (c *controller) news(fresh []entity.Lead) (subject, body string) {
 	subject = "1 organization to follow up on"
@@ -207,7 +222,7 @@ func (c *controller) news(fresh []entity.Lead) (subject, body string) {
 		for i, r := range l.Reasons {
 			why[i] = reasons[r.Reason]
 		}
-		fmt.Fprintf(&out, "- %s: %s\n", oneLine(l.Organization), strings.Join(why, "; "))
+		fmt.Fprintf(&out, "- %s: %s\n", inAlert(l), strings.Join(why, "; "))
 	}
 	if more := len(fresh) - mostNamed; more > 0 {
 		fmt.Fprintf(&out, "- and %d more\n", more)

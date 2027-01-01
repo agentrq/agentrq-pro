@@ -80,7 +80,13 @@ func (f LeadFacts) Reasons(now time.Time) []LeadSince {
 			since = f.EndedAt
 		}
 		if f.OpenedAt.After(since) && f.CheckoutPlanID == PlanNone && f.PayableUntil.Before(now) {
-			return []LeadSince{{LeadPayment, f.OpenedAt}}
+			// Since it was over: whoever was done with the lead while the page was
+			// open knew nothing of it.
+			over := f.OpenedAt
+			if f.PayableUntil.After(over) {
+				over = f.PayableUntil
+			}
+			return []LeadSince{{LeadPayment, over}}
 		}
 		return []LeadSince{{LeadNoPlan, since}}
 	case StatusTrial:
@@ -276,6 +282,8 @@ const (
 	ErrUnsubscribed err = "This person unsubscribed from these emails. Nothing was sent."
 	// ErrNotSent is an email that the mail server did not take.
 	ErrNotSent err = "The mail server did not take the email. Nothing was sent."
+	// ErrMaybeSent is a mail server that did not say whether it took the email.
+	ErrMaybeSent err = "The mail server did not confirm the email. It may have been sent: send it again only if they can get it twice."
 	// ErrBadLink is a link to unsubscribe that is none of ours.
 	ErrBadLink err = "This link does not work."
 )

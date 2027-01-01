@@ -275,11 +275,11 @@ func start(t *testing.T) *world {
 			return w.refuses
 		},
 		Page: func(m entity.Mail) string { return m.Subject + "|" + m.Body + "|" + m.Footer + "|" + m.Unsubscribe },
-		Alert: func(_ context.Context, to, subject, body string) error {
+		Alert: func(_ context.Context, m entity.Mail) error {
 			w.mu.Lock()
 			defer w.mu.Unlock()
 			if w.refuses == nil {
-				w.alerts = append(w.alerts, entity.Mail{To: to, Subject: subject, Body: body})
+				w.alerts = append(w.alerts, m)
 			}
 			return w.refuses
 		},
@@ -583,10 +583,44 @@ func TestSendRefuses(t *testing.T) {
 	}
 }
 
+// A mail server that answers nothing takes all the time there is, and what is
+// written down of the email is put right all the same.
+func TestSendTimesOut(t *testing.T) {
+	w := start(t)
+	w.organization(t, 10, 110, model.Subscription{Status: model.StatusNone})
+	was := mailTime
+	t.Cleanup(func() { mailTime = was })
+	mailTime = 20 * time.Millisecond
+	w.sending = func() { time.Sleep(2 * mailTime) }
+	if _, err := w.Send(ctx, hello); !errors.Is(err, entity.ErrNotSent) {
+		t.Errorf("answered %v", err)
+	}
+	if l, err := w.Letter(ctx, 10); err != nil || !l.ContactedAt.IsZero() {
+		t.Errorf("it is written down as sent: %+v, %v", l, err)
+	}
+}
+
+// One that may have gone stays written down, so that the next one is warned of.
+func TestMaybeSent(t *testing.T) {
+	w := start(t)
+	w.organization(t, 10, 110, model.Subscription{Status: model.StatusNone})
+	w.refuses = errors.Join(entity.ErrMaybeSent, down)
+	if _, err := w.Send(ctx, hello); !errors.Is(err, entity.ErrMaybeSent) {
+		t.Errorf("answered %v", err)
+	}
+	w.refuses = nil
+	if _, err := w.Send(ctx, hello); !errors.Is(err, entity.ErrContacted) || len(w.mails) != 0 {
+		t.Errorf("sent again: %v", err)
+	}
+	if l, err := w.Letter(ctx, 10); err != nil || !l.ContactedAt.Equal(now) {
+		t.Errorf("nobody is told: %+v, %v", l, err)
+	}
+}
+
 func TestReason(t *testing.T) {
 	for want, err := range map[string]error{
 		"invalid": entity.WrongError{}, "off": entity.ErrWriteOff{}, "not_listed": entity.ErrNoLead, "unsubscribed": entity.ErrUnsubscribed,
-		"contacted_since": entity.ErrContacted, "mail_server": entity.ErrNotSent, "error": down,
+		"contacted_since": entity.ErrContacted, "mail_server": entity.ErrNotSent, "unclear": entity.ErrMaybeSent, "error": down,
 	} {
 		if got := reason(err); got != want {
 			t.Errorf("%v is %q, want %q", err, got, want)

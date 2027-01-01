@@ -583,8 +583,9 @@
 - **An admin's id in `addon_stripe_leads` is called `...AdminID`**, not `...By`:
   an admin is no account, and would move with an account's id reset.
 - **Who is written to is written down before the email goes** (`claim`), with the
-  person held: after it two clicks would send two. Only a mail server that did
-  not take it puts that back.
+  person held: after it two clicks would send two. Only a mail server that
+  certainly did not take it puts that back (`ErrMaybeSent` does not), and not in
+  the time the email had: that may be over.
 - **Without the key of `addon_stripe_mail_keys` nobody is written to**: who
   unsubscribed is known only by a hash made with it. Never make a new one while
   there is a row, nor take an error for "nobody unsubscribed".

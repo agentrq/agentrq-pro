@@ -21,8 +21,9 @@ import (
 	"github.com/agentrq/agentrq/backend/audit"
 )
 
-// mailTime is how long one email can take.
-const mailTime = time.Minute
+// mailTime is how long one email can take, and afterTime what is written down
+// and read after it, also when the email took all of its own.
+var mailTime, afterTime = time.Minute, 10 * time.Second
 
 // lacks is why nobody can be written to; "" when they can.
 func (c *controller) lacks() string {
@@ -114,6 +115,8 @@ func reason(err error) string {
 		return "contacted_since"
 	case errors.Is(err, entity.ErrNotSent):
 		return "mail_server"
+	case errors.Is(err, entity.ErrMaybeSent):
+		return "unclear"
 	}
 	return "error"
 }
@@ -146,13 +149,20 @@ func (c *controller) send(ctx context.Context, l entity.Letter) (entity.Lead, er
 	}
 	// It is on its way though whoever clicked is gone.
 	mail, cancel := context.WithTimeout(context.WithoutCancel(ctx), mailTime)
+	err = c.Params.Send(mail, c.mail(l, lead.Email, c.link(key, lead.Email)))
+	cancel()
+	after, cancel := context.WithTimeout(context.WithoutCancel(ctx), afterTime)
 	defer cancel()
-	if err := c.Params.Send(mail, c.mail(l, lead.Email, c.link(key, lead.Email))); err != nil {
-		zlog.Warn().Err(err).Int64("organization_id", lead.OrganizationID).Msg("[stripe] the mail server did not take an admin's email")
-		c.release(mail, was, is)
+	if err != nil {
+		zlog.Warn().Err(err).Int64("organization_id", lead.OrganizationID).Msg("[stripe] the mail server did not take an admin's email, or did not say so")
+		// It may have gone, and stays written down: sent again it comes twice.
+		if errors.Is(err, entity.ErrMaybeSent) {
+			return entity.Lead{}, entity.ErrMaybeSent
+		}
+		c.release(after, was, is)
 		return entity.Lead{}, entity.ErrNotSent
 	}
-	return c.sent(mail, lead, is), nil
+	return c.sent(after, lead, is), nil
 }
 
 // claim writes down that the person is written to now: was is the row before, and

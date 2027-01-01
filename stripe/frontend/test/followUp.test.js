@@ -237,6 +237,14 @@ describe('what is written down', () => {
     expect([sent('PUT')[2], text('lead-contacted'), one('lead-note-form')]).toEqual([['PUT /a1', { contacted: true, revision: 4 }], expect.stringContaining('by eve@example.com'), undefined])
   })
 
+  it('keeps a note that was typed when they were contacted elsewhere', async () => {
+    await open()
+    await click('lead-note-button')
+    await type('lead-note-field', 'Called her')
+    await click('lead-contacted-button')
+    expect([sent('PUT'), text('lead-note')]).toEqual([[['PUT /a1', { contacted: true, note: 'Called her', revision: 3 }]], 'Called her'])
+  })
+
   it('reads the list again when another admin was first, and keeps what was typed', async () => {
     await open()
     await click('lead-note-button')

@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -39,6 +40,8 @@ type mailbox struct {
 	port  int
 	mu    sync.Mutex
 	mails []string
+	// hangsUp has it take an email and say nothing of it.
+	hangsUp atomic.Bool
 }
 
 func newMailbox(t *testing.T) *mailbox {
@@ -83,6 +86,9 @@ func (m *mailbox) talk(conn net.Conn) {
 			m.mu.Lock()
 			m.mails = append(m.mails, text.String())
 			m.mu.Unlock()
+			if m.hangsUp.Load() {
+				return
+			}
 			say("250 ok")
 		case "QUIT":
 			say("221 bye")
@@ -112,6 +118,15 @@ func open(s *servertest.Server, method, path, body string) (int, string) {
 
 // An admin writes to Ada, who has no plan. She unsubscribes, which outlives her
 // account.
+// contacted is when the person was last written to, as the next email says it saw.
+func contacted(t *testing.T, s *servertest.Server, path string) string {
+	t.Helper()
+	var l struct{ ContactedAt string }
+	_, body := s.CallAdmin("GET", path+"/letter", "")
+	must(t, json.Unmarshal([]byte(body), &l))
+	return l.ContactedAt
+}
+
 func TestFollowingUp(t *testing.T) {
 	t.Cleanup(func() { following = "" })
 	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
@@ -166,6 +181,15 @@ func TestFollowingUp(t *testing.T) {
 		if status, body := s.CallAdmin("POST", path+"/letter", letter); status != 200 || strings.Contains(body, `"contactedAt":null`) {
 			t.Fatalf("sent: %d %s", status, body)
 		}
+		// A mail server that hangs up at the end may have it.
+		box.hangsUp.Store(true)
+		if status, body := s.CallAdmin("POST", path+"/letter", `{"subject":"A private subject","body":"b","contactedAt":"`+contacted(t, s, path)+`"}`); status != 409 || !strings.Contains(body, "may have been sent") {
+			t.Errorf("the mail server hung up: %d %s", status, body)
+		}
+		box.hangsUp.Store(false)
+		box.mu.Lock()
+		box.mails = box.mails[:1]
+		box.mu.Unlock()
 		if status, body := s.CallAdmin("POST", path+"/letter", letter); status != 409 || len(box.got()) != 1 {
 			t.Errorf("a second click: %d %s, %d emails", status, body, len(box.got()))
 		}

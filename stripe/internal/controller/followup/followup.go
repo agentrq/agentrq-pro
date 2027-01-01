@@ -62,7 +62,7 @@ type (
 		MailOn func() bool
 		Send   func(ctx context.Context, m entity.Mail) error
 		Page   func(m entity.Mail) string
-		Alert  func(ctx context.Context, to, subject, body string) error
+		Alert  func(ctx context.Context, m entity.Mail) error
 		// Contacts are people's names and addresses, without those who are not
 		// there, and Called what an organization of that name is called, whose
 		// account is of owner.

@@ -24,7 +24,8 @@ func TestReasons(t *testing.T) {
 		"ended":                    {LeadFacts{Status: StatusEnded, CreatedAt: made, EndedAt: ended}, []LeadSince{{LeadNoPlan, ended}}},
 		"the given plan ended":     {LeadFacts{Status: StatusFreeEnded, CreatedAt: made, EndedAt: ended}, []LeadSince{{LeadNoPlan, ended}}},
 		"ended, nobody knows when": {LeadFacts{Status: StatusEnded, CreatedAt: made}, []LeadSince{{LeadNoPlan, made}}},
-		"the page is over":         {LeadFacts{Status: StatusNone, CreatedAt: made, OpenedAt: opened, PayableUntil: opened.Add(time.Hour)}, []LeadSince{{LeadPayment, opened}}},
+		"the page is over":         {LeadFacts{Status: StatusNone, CreatedAt: made, OpenedAt: opened, PayableUntil: opened.Add(time.Hour)}, []LeadSince{{LeadPayment, opened.Add(time.Hour)}}},
+		"nobody knows its end":     {LeadFacts{Status: StatusNone, CreatedAt: made, OpenedAt: opened}, []LeadSince{{LeadPayment, opened}}},
 		"the page is open":         {LeadFacts{Status: StatusNone, CreatedAt: made, OpenedAt: opened, CheckoutPlanID: 2, PayableUntil: now.Add(time.Minute)}, []LeadSince{{LeadNoPlan, made}}},
 		// Stripe may say yet that it was paid.
 		"Stripe was not asked": {LeadFacts{Status: StatusNone, CreatedAt: made, OpenedAt: opened, CheckoutPlanID: 2, PayableUntil: opened.Add(time.Hour)}, []LeadSince{{LeadNoPlan, made}}},

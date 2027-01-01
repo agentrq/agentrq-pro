@@ -160,8 +160,10 @@ func (r *repository) ListAgents(ctx context.Context, ids []int64) ([]model.LeadA
 	db := r.conn(ctx)
 	for some := range slices.Chunk(ids, batch) {
 		// Asked of each account by itself, which ends at the first row: one that
-		// works has very many.
-		accounts := db.Raw("SELECT id, organization_id FROM addon_authn_members WHERE organization_id IN ? UNION ALL SELECT id, organization_id FROM addon_authn_frozen WHERE organization_id IN ?", some, some)
+		// works has very many. The founder's in every organization count: a
+		// workspace that moves to another takes its telemetries along.
+		accounts := db.Raw("SELECT id, organization_id FROM addon_authn_members WHERE organization_id IN ? UNION ALL SELECT id, organization_id FROM addon_authn_frozen WHERE organization_id IN ?"+
+			" UNION ALL SELECT m.id, f.organization_id FROM (?) AS f JOIN addon_authn_members AS m ON m.user_id = f.user_id WHERE f.organization_id IN ?", some, some, authn.Founders(db), some)
 		var rows []model.LeadAgents
 		err := db.Table("(?) AS a", accounts).
 			Select("a.organization_id, MAX(CASE WHEN EXISTS (SELECT 1 FROM telemetries AS t WHERE t.user_id = a.id) THEN 1 ELSE 0 END) = 1 AS counted, MAX(CASE WHEN EXISTS (SELECT 1 FROM telemetries AS t WHERE t.user_id = a.id AND t.action IN ?) THEN 1 ELSE 0 END) = 1 AS connected", model.AgentActions).

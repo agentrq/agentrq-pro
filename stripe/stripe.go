@@ -228,11 +228,12 @@ func build(h addon.Host) (addon.Parts, error) {
 			authn.AnswerRoutes(), authn.RemovalRoutes(), handler.BillingRoutes),
 	})
 	limit.HavePlans(&limit.Plans{Of: planOf(terms), OfEach: plansOf(terms), Member: isMember, All: c.LimitedPlans, Closed: c.ListClosed, Unsubscribed: unsubscribed(terms, asked.Account())})
+	send := func(ctx context.Context, m entity.Mail) error { return sent(h.SendMail(ctx, addon.Mail(m))) }
 	f := followup.New(followup.Params{
 		Repository: followuprepo.New(h.DB), Now: time.Now, Origin: h.Origin, Setting: cfg.followUp(), On: cfg.FollowUp,
 		Billing: func(id int64) string { return controller.BillingOf(h.Origin, id) },
-		MailOn:  h.MailOn, Alert: h.Mail,
-		Send:     func(ctx context.Context, m entity.Mail) error { return h.SendMail(ctx, addon.Mail(m)) },
+		MailOn:  h.MailOn,
+		Alert:   send, Send: send,
 		Page:     func(m entity.Mail) string { return h.MailPage(addon.Mail(m)) },
 		Contacts: func(ctx context.Context, ids []int64) (map[int64]entity.Contact, error) { return contacts(ctx, h, ids) },
 		Called:   authn.Called, Seal: h.Seal, Open: h.Open, Count: h.Count, Every: every, Grace: 5 * time.Second,
@@ -265,6 +266,14 @@ func accountData(f followup.Controller) *addon.AccountData {
 		},
 		Check: skips, Write: skips,
 	}
+}
+
+// sent is the server's answer to an email, where it says that it may have gone.
+func sent(err error) error {
+	if errors.Is(err, addon.ErrMailUnclear) {
+		return errors.Join(entity.ErrMaybeSent, err)
+	}
+	return err
 }
 
 // contacts are what people are called, and their addresses.
