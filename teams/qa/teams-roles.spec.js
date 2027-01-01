@@ -173,7 +173,7 @@ test('a stranger gets nothing; any member can invite, rename, remove, leave and 
   await expect(owner).toHaveURL(/\/tasks\/active$/)
   const kept = owner.getByRole('heading', { name: title })
   await expect(kept).toHaveCount(1)
-  await expect(kept.locator('..').getByTestId('task-workspace')).toHaveText(workspace.name)
+  await expect(kept.locator('xpath=preceding::*[@data-test="section-workspace"][1]'), 'the workspace it is under').toHaveText(workspace.name)
   await expect(owner.getByTestId('team-mode-bar')).toHaveCount(0)
   await expect(owner.getByTestId('team-workspace')).toHaveCount(0)
   for (const theirs of [renamedTo, team.name, beaWs.name, beaTitle, cyWs.name, cyTitle]) {
