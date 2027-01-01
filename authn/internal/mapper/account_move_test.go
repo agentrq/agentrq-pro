@@ -15,8 +15,8 @@ import (
 
 func TestAMoveAsTheAPIAnswersIt(t *testing.T) {
 	for want, v := range map[string]any{
-		`{"name":"Acme","refusals":[],"staying":[]}`:                                    MovePreviewToView(entity.MovePreview{Name: "Acme"}),
-		`{"name":"","refusals":["No."],"staying":[{"title":"Teams","names":["Crew"]}]}`: MovePreviewToView(entity.MovePreview{Refusals: []string{"No."}, Staying: StayingToEntity([]accountmove.Staying{{Title: "Teams", Names: []string{"Crew"}}})}),
+		`{"name":"Acme","refusals":[],"staying":[],"losesGitLab":false}`:                                   MovePreviewToView(entity.MovePreview{Name: "Acme"}),
+		`{"name":"","refusals":["No."],"staying":[{"title":"Teams","names":["Crew"]}],"losesGitLab":true}`: MovePreviewToView(entity.MovePreview{LosesGitLab: true, Refusals: []string{"No."}, Staying: StayingToEntity([]accountmove.Staying{{Title: "Teams", Names: []string{"Crew"}}})}),
 		`{"state":""}`: MoveStatusToView(MoveStatusToEntity(addon.AccountMoveStatus{})),
 		`{"state":"failed","accountId":"00000000009","why":"Busy."}`: MoveStatusToView(MoveStatusToEntity(addon.AccountMoveStatus{State: addon.AccountMoveFailed, ToUserID: 9, Why: "Busy."})),
 	} {

@@ -83,6 +83,9 @@ type MovePreviewResponse struct {
 	Name     string    `json:"name"`
 	Refusals []string  `json:"refusals"`
 	Staying  []Staying `json:"staying"`
+	// LosesGitLab is whether the GitLab connection here is removed, as the other
+	// account has one.
+	LosesGitLab bool `json:"losesGitLab"`
 }
 
 // Staying is one list of what stays with the organization that is left.

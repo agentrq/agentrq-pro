@@ -19,6 +19,9 @@ type (
 		// Refusals are why it cannot be moved, none when it can.
 		Refusals []string
 		Staying  []Staying
+		// LosesGitLab is whether its GitLab connection is removed: an account has
+		// one, and the other has its own.
+		LosesGitLab bool
 	}
 
 	// MoveStatus is how far the latest move from an account is.

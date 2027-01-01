@@ -412,7 +412,8 @@ func TestRemovalRoutes(t *testing.T) {
 		}
 	}
 	slices.Sort(found)
-	want := []string{"DELETE /organization/invitations/:id", "DELETE /organization/members/:userId", "DELETE /organization/membership", "GET /organization/invitations"}
+	want := []string{"DELETE /organization/invitations/:id", "DELETE /organization/members/:userId", "DELETE /organization/membership", "GET /organization/invitations",
+		"GET /organization/move", "GET /organization/move/:accountId", "POST /organization/move"}
 	if !slices.Equal(found, want) {
 		t.Errorf("%q, want %q", found, want)
 	}
@@ -478,7 +479,7 @@ func TestMoveAccountRoutes(t *testing.T) {
 		body, asked           string
 	}{
 		{http.MethodGet, path, "", http.StatusOK, `{"state":"moved","accountId":"00000000009"}`, "status {8 7}"},
-		{http.MethodGet, path + "/00000000009", "", http.StatusOK, `{"name":"Acme","refusals":[],"staying":[]}`, "preview {8 7} to 9"},
+		{http.MethodGet, path + "/00000000009", "", http.StatusOK, `{"name":"Acme","refusals":[],"staying":[],"losesGitLab":false}`, "preview {8 7} to 9"},
 		{http.MethodPost, path, payload, http.StatusAccepted, `{"state":"stopping","accountId":"00000000009"}`, "start {8 7} to 9 Acme"},
 	} {
 		if status, body, asked := answered(t, nil, r.method, r.path, r.payload); status != r.status || body != r.body || !slices.Equal(asked, []string{r.asked}) {

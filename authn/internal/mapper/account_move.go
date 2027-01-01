@@ -29,7 +29,7 @@ func MoveStatusToEntity(s addon.AccountMoveStatus) entity.MoveStatus {
 
 // MovePreviewToView is a preview as the API answers it, with no list null.
 func MovePreviewToView(p entity.MovePreview) view.MovePreviewResponse {
-	out := view.MovePreviewResponse{Name: p.Name, Refusals: append([]string{}, p.Refusals...), Staying: make([]view.Staying, len(p.Staying))}
+	out := view.MovePreviewResponse{Name: p.Name, Refusals: append([]string{}, p.Refusals...), Staying: make([]view.Staying, len(p.Staying)), LosesGitLab: p.LosesGitLab}
 	for i, s := range p.Staying {
 		out.Staying[i] = view.Staying(s)
 	}

@@ -41,8 +41,9 @@ func (d *Data) WhyNotMove(ctx context.Context, from, to int64, short func(ctx co
 }
 
 // tooOld is how many finished tasks of the account from its new organization
-// would delete, and after how many days it does; 0 when it deletes none. A
-// number of days that does not count yet will soon.
+// would delete, and after how many days it does; 0 when it deletes none, or none
+// that the one it leaves keeps. A number of days that does not count yet will
+// soon.
 func (d *Data) tooOld(ctx context.Context, from, to int64) (tasks, days int64, err error) {
 	if away, err := d.PlansAway(ctx); err != nil || away {
 		return 0, 0, err
@@ -55,7 +56,15 @@ func (d *Data) tooOld(ctx context.Context, from, to int64) (tasks, days int64, e
 	if err != nil {
 		return 0, 0, err
 	}
-	if days, _ = set.days(plan, d.Now()); days == 0 {
+	days, due := set.days(plan, d.Now())
+	if days == 0 {
+		return 0, 0, nil
+	}
+	here, err := d.PlanOf(ctx, from)
+	if err != nil {
+		return 0, 0, err
+	}
+	if now, counts := set.days(here, d.Now()); !here.KeepsData && now > 0 && now <= days && (counts || !due) {
 		return 0, 0, nil
 	}
 	tasks, err = d.Count(ctx, from, before(d.Now(), days))

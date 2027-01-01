@@ -28,7 +28,7 @@ type Staying struct {
 // Part is what one add-on says. A nil func says nothing.
 type Part struct {
 	// Stays lists what the account from has part in that is other people's too.
-	Stays func(ctx context.Context, from int64) ([]Staying, error)
+	Stays func(db *gorm.DB, from int64) ([]Staying, error)
 	// Refuses says in sentences what the account to has no place for, and by how
 	// much.
 	Refuses func(ctx context.Context, from, to int64) ([]string, error)
@@ -42,8 +42,9 @@ var (
 	parts = map[string]Part{}
 )
 
-// Have sets what the add-on called name says, from its Build on. A zero Part
-// says nothing.
+// Have sets what the add-on called name says. What it has rows for it says from
+// its init on, as its hooks move them whether it is on or not; what only holds
+// while it is on, from its Build. A zero Part says nothing.
 func Have(name string, p Part) {
 	mu.Lock()
 	defer mu.Unlock()
@@ -68,15 +69,17 @@ func all() []Part {
 	return out
 }
 
-// Stays is what stays of the account from, lists with no names left out.
-func Stays(ctx context.Context, from int64) ([]Staying, error) {
+// Stays is what stays of the account from, lists with no names left out, read
+// from db within ctx.
+func Stays(ctx context.Context, db *gorm.DB, from int64) ([]Staying, error) {
+	db = db.WithContext(ctx)
 	var out []Staying
 	var errs []error
 	for _, p := range all() {
 		if p.Stays == nil {
 			continue
 		}
-		some, err := p.Stays(ctx, from)
+		some, err := p.Stays(db, from)
 		out, errs = append(out, some...), append(errs, err)
 	}
 	return slices.DeleteFunc(out, func(s Staying) bool { return len(s.Names) == 0 }), errors.Join(errs...)

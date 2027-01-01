@@ -61,6 +61,7 @@ func init() {
 	addon.Register(AddOn)
 	limit.Register(teamrepo.Teams)
 	frozen.On(accountFrozen)
+	accountmove.Have("teams", accountmove.Part{Stays: teamrepo.Staying, Uses: teamrepo.UsesWorkspace})
 }
 
 // build makes the team code on the host, once the license covers it: the team rows' store, the
@@ -135,7 +136,6 @@ func build(h addon.Host) (addon.Parts, error) {
 		AuditRefused: h.AuditRefused,
 		SendFile:     h.SendFile,
 	})
-	accountmove.Have("teams", accountmove.Part{Stays: store.Staying, Uses: teamrepo.UsesWorkspace})
 	w := &worker{h: h, store: store, teams: teams, live: live, sweep: invitationSweep, now: time.Now}
 	parts.Start = w.start
 	parts.Stop = w.stop

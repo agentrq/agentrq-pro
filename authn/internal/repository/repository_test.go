@@ -323,6 +323,15 @@ func TestWhereAPersonWorks(t *testing.T) {
 				t.Errorf("the organization of %d for %d: %d, %v", no[1], no[0], id, err)
 			}
 		}
+		for _, account := range []int64{8, 3} {
+			if both, err := s.HaveGitLab(ctx, 8, 3); both || err != nil {
+				t.Errorf("before %d: %v, %v", account, both, err)
+			}
+			s.must(s.db.Exec("INSERT INTO gitlab_connections (id, user_id) VALUES (?, ?)", account, account).Error)
+		}
+		if both, err := s.HaveGitLab(ctx, 8, 3); !both || err != nil {
+			t.Errorf("both: %v, %v", both, err)
+		}
 		joined, err := s.ListJoined(ctx, 8)
 		want := []model.Joined{
 			{AccountID: 8, OwnerID: 8, Name: "Personal", Role: model.RoleAdmin},
@@ -349,6 +358,10 @@ func TestWhereAPersonWorks(t *testing.T) {
 		}
 		if got, err := s.ListJoined(ctx, 8); len(got) != 0 || !errors.Is(err, errDown) {
 			t.Errorf("not read: %v, %v", got, err)
+		}
+		s.fail("query", 1)
+		if both, err := s.HaveGitLab(ctx, 8, 3); both || !errors.Is(err, errDown) {
+			t.Errorf("not read: %v, %v", both, err)
 		}
 	})
 }

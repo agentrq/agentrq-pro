@@ -253,7 +253,9 @@ Somebody in two or more organizations can also take all they have in one of them
 - **The supervisor** becomes the one of the organization it comes to. The one they had there is deleted if it was never used, and is an ordinary workspace named after the organization otherwise.
 - **What is other people's too stays**, and is listed before they confirm: teams, projects, and what they shared with them. They are still in those teams, and a member of the organization, with an empty account. No subscription changes.
 - **All of it moves or nothing does**, also when the server restarts meanwhile. The page can be closed. Older messages and statistics may take a few minutes more to follow.
-- **It is refused** to an organization without a running plan, or whose [limits](../limits/README.md) leave no place for their machines or would delete finished tasks of theirs, with how many. An import, an export or a deletion that is running has to end first. Root's account cannot be moved.
+- **It is refused** to an organization without a running plan, or whose [limits](../limits/README.md) leave no place for their machines or would delete finished tasks of theirs that are kept now, with how many. An import, an export or a deletion that is running has to end first. Root's account cannot be moved.
+- **Without a plan it can still be left.** Somebody whose organization has none takes everything to one that has a plan, as they can export their data.
+- **A GitLab connection** is one per account. If they have one in both organizations, the one they had here is removed, and Git Sync uses the other from then on. The dialog says so.
 - **What was connected by hand** with the token of a workspace or of the supervisor needs a new one afterwards. A machine keeps its own.
 
 ### Deleting an organization

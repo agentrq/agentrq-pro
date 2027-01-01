@@ -69,6 +69,7 @@ func init() {
 	hooks.TeamData, hooks.ImportTeamData = teamData, importTeamData
 	teams.AddHooks(hooks)
 	limit.Register(projectrepo.Projects)
+	accountmove.Have("projects", accountmove.Part{Stays: projectrepo.Staying})
 }
 
 // now is the clock license keys are checked by, checkLicense the check a
@@ -128,7 +129,6 @@ func build(h addon.Host) (addon.Parts, error) {
 	issues := issue.New(issue.Params{Repository: repo, CreateTask: h.CreateTask, Bodies: links, Agents: agentNames(h.AgentNames), Users: users, NextID: h.NextID,
 		Events: live, Caller: h.Caller, Limiter: limits, Origin: h.Origin, Origins: h.Origins, Caps: projectconfig.IssueCaps(cfg)})
 	ws := workspacetools.TeamParts{Projects: projects, Issues: issues, Workspace: reach.NewWorkspace(projects, issues, repo)}
-	accountmove.Have("projects", accountmove.Part{Stays: account.Staying})
 	hookSlot.Set(projectrepo.HookHost{Caller: h.Caller, Notify: live})
 	brings.Store(&bringer{data: data, store: account})
 	return addon.Parts{

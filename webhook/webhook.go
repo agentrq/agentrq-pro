@@ -66,7 +66,10 @@ var AddOn = addon.AddOn{
 	LicensedBy:   licensedBy,
 }
 
-func init() { addon.Register(AddOn) }
+func init() {
+	addon.Register(AddOn)
+	accountmove.Have("webhook", accountmove.Part{Uses: usesWorkspace})
+}
 
 // The server calls these in a transaction of its own.
 
@@ -189,7 +192,6 @@ func build(h addon.Host) (addon.Parts, error) {
 		slot.Release()
 		return addon.Parts{}, fmt.Errorf("webhook queue: %w", err)
 	}
-	accountmove.Have("webhook", accountmove.Part{Uses: usesWorkspace})
 	ctrl := webhookctrl.New(webhookctrl.Params{
 		Repository: repository.New(h.DB),
 		Host:       h,

@@ -49,7 +49,7 @@ func TestMoveAccount(t *testing.T) {
 		moveRows(t, db)
 		hooks := &hookRecorder{}
 		r := New(func(context.Context) *gorm.DB { return db }, hooks.deps())
-		got, err := r.Staying(context.Background(), 10)
+		got, err := Staying(db, 10)
 		if want := "[{Teams [core]} {Workspaces no longer shared with a team [of 10 (core)]} {Pano docs no longer shared with a team [of 10 (core)]} {Git Sync of team workspaces, which you set up [of 10 (core)]}]"; err != nil || fmt.Sprint(got) != want {
 			t.Errorf("what stays is %v, %v, want %s", got, err, want)
 		}
@@ -74,7 +74,7 @@ func TestMoveAccount(t *testing.T) {
 		if n := countTeamRows(db, &teammodel.TeamMember{}, "team_id = ?", 1); n != 2 {
 			t.Errorf("%d are in the team", n)
 		}
-		if got, err := r.Staying(context.Background(), 10); err != nil || fmt.Sprint(got[1:]) != "[{Workspaces no longer shared with a team []} {Pano docs no longer shared with a team []} {Git Sync of team workspaces, which you set up []}]" {
+		if got, err := Staying(db, 10); err != nil || fmt.Sprint(got[1:]) != "[{Workspaces no longer shared with a team []} {Pano docs no longer shared with a team []} {Git Sync of team workspaces, which you set up []}]" {
 			t.Errorf("afterwards %v, %v", got, err)
 		}
 		for id, want := range map[int64]bool{101: false, 102: true} {
@@ -92,7 +92,7 @@ func TestMoveAccountFails(t *testing.T) {
 			t.Fatal(err)
 		}
 		r := New(func(context.Context) *gorm.DB { return db }, Deps{})
-		_, stays := r.Staying(context.Background(), 10)
+		_, stays := Staying(db, 10)
 		_, used := UsesWorkspace(db, 100)
 		moved := r.MoveAccount(db, 10)
 		switch table.(type) {
