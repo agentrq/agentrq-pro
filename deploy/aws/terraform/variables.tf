@@ -94,6 +94,17 @@ variable "vpc_id" {
   type = string
 }
 
+variable "client_address" {
+  description = "How a task learns a client's address. header for a new deployment: the load balancer names the client in a PROXY protocol v2 header. source is how earlier modules did it, and can lose a new connection now and then: for the first apply over a deployment from one, and for an image whose agentrq-rp does not read the header. From source to header go through source-and-header, and back through header-and-source, each an apply of its own (../README.md, \"The client's address\")."
+  type        = string
+  nullable    = false
+
+  validation {
+    condition     = contains(["header", "source", "source-and-header", "header-and-source"], var.client_address)
+    error_message = "header, source, source-and-header or header-and-source."
+  }
+}
+
 variable "public_subnet_ids" {
   description = "Two or more public subnets, in different zones, for the load balancer."
   type        = list(string)
