@@ -138,7 +138,7 @@ var sealing = map[string]struct {
 	// What its callers store.
 	"webhook/internal/controller/webhook.go:seal": {1, nil},
 	// Once, for the key that hashes who unsubscribed; build only hands it on.
-	"stripe/internal/controller/followup/unsubscribe.go:secret": {1, []string{"addon_stripe_mail_keys.secret"}},
+	"stripe/internal/controller/followup/unsubscribe.go:secretOf": {1, []string{"addon_stripe_mail_keys.secret"}},
 	"stripe/stripe.go:build":                                    {1, []string{"addon_stripe_mail_keys.secret"}},
 }
 
