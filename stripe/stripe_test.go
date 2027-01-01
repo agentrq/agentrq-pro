@@ -341,6 +341,10 @@ func TestWhoHasNoPlanIsClosed(t *testing.T) {
 				t.Errorf("%s: %d %s", path, status, body)
 			}
 		}
+		// Nobody follows up here, so there is no choice to keep open.
+		if status, _ := s.Call(bob, "PUT", "/account/settings", `{"email":{"news":"on"}}`); status != 403 {
+			t.Errorf("the settings: %d", status)
+		}
 		if status, body := s.Call(bob, "POST", "/billing/checkout", order(1, 14)); status != 200 {
 			t.Fatalf("%d %s", status, body)
 		}

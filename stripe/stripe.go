@@ -227,7 +227,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		// of their own; people still go. They take their teams along, each with
 		// its projects: an export of the account has only what those are called.
 		Open: slices.Concat([]string{authn.OrganizationRead, authn.OrganizationList, authn.OrganizationDelete, authn.OrganizationCreate, "team:list", "data_file:export"},
-			authn.AnswerRoutes(), authn.RemovalRoutes(), handler.BillingRoutes, []string{newsRoute}),
+			authn.AnswerRoutes(), authn.RemovalRoutes(), handler.BillingRoutes, newsRoutes(cfg)),
 	})
 	limit.HavePlans(&limit.Plans{Of: planOf(terms), OfEach: plansOf(terms), Member: isMember, All: c.LimitedPlans, Closed: c.ListClosed, Unsubscribed: unsubscribed(terms, asked.Account())})
 	send := func(ctx context.Context, m entity.Mail) error { return sent(h.SendMail(ctx, addon.Mail(m))) }
@@ -254,9 +254,14 @@ func build(h addon.Host) (addon.Parts, error) {
 	}, nil
 }
 
-// newsRoute is AgentRQ's own, by which a person turns our emails off and on. It
+// newsRoutes is AgentRQ's own, by which a person turns our emails off and on. It
 // stays open to an account without a plan: those are who gets them.
-const newsRoute = "account_settings:update"
+func newsRoutes(cfg config) []string {
+	if !cfg.FollowUp {
+		return nil
+	}
+	return []string{"account_settings:update"}
+}
 
 // news has AgentRQ's news and the admins' emails be one choice of the person's:
 // with the admins following up, everybody gets both who has not said no.

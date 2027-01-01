@@ -439,6 +439,16 @@ func TestCopiesAndPreference(t *testing.T) {
 				t.Errorf("%s is not in the log", a)
 			}
 		}
+
+		// With a plan on sale her account is closed, and the choice is still hers.
+		must(t, s.DB().Exec("UPDATE addon_stripe_plans SET state = 2 WHERE id = 2").Error, s.DB().Exec("UPDATE addon_stripe_subscriptions SET status = ?", model.StatusNone).Error)
+		s = start(t, config, true, stripetest.Key)
+		if status, _ := s.Call(ada, "GET", "/workspaces", ""); status != 403 {
+			t.Errorf("her account is open: %d", status)
+		}
+		if status, body := s.Call(ada, "PUT", "/account/settings", `{"email":{"news":"on"}}`); status != 200 || switched(ada) != `"news":"on"true` {
+			t.Errorf("closed, she cannot turn them on: %d %s", status, body)
+		}
 	})
 }
 
