@@ -285,7 +285,7 @@ resource "aws_secretsmanager_secret_version" "pro_licence" {
 }
 
 # ---- the network: the load balancer is the only way in. Its security group
-# stands for the clients, as AWS honours it with their addresses preserved.
+# stands for the clients, whether AWS keeps their addresses or not.
 resource "aws_security_group" "load_balancer" {
   name_prefix = "${var.name}-lb-"
   description = "agentrq-rp-pro load balancer"
@@ -583,7 +583,11 @@ locals {
     { name = "AGENTRQ_ARTIFACTS_STORAGE", value = "s3" },
     { name = "AGENTRQ_PANO_STORAGE", value = "s3" },
     { name = "AGENTRQ_HOOKS_STORAGE", value = "s3" },
-    ], local.pro_licensed ? [
+    ], local.in_header_groups ? [
+    # Whose header is believed. Only the load balancer's security group reaches
+    # the ports that read it.
+    { name = "AGENTRQ_RP_PROXY_PROTOCOL_FROM", value = join(",", data.aws_subnet.public[*].cidr_block) },
+    ] : [], local.pro_licensed ? [
     { name = "AGENTRQ_LICENSE_EDITION", value = var.pro_licence_edition },
     ] : [], var.sign_in_enabled ? [
     { name = "AGENTRQ_AUTHN_ENABLED", value = "true" },
@@ -726,6 +730,26 @@ resource "aws_lb" "this" {
 locals {
   target_ports = { https = 8080, http = 8081 }
   listen_ports = { https = 443, http = 80 }
+
+  # New connections go to the target groups with the header.
+  by_header        = contains(["header", "header-and-source"], var.client_address)
+  in_source_groups = var.client_address != "header"
+  in_header_groups = var.client_address != "source"
+  # Each listener's target groups, and the share of each.
+  listener_weights = merge(
+    local.in_source_groups ? { source = local.by_header ? 0 : 1 } : {},
+    local.in_header_groups ? { header = local.by_header ? 1 : 0 } : {},
+  )
+  target_group_arns = {
+    source = { for k, g in aws_lb_target_group.this : k => g.arn }
+    header = { for k, g in aws_lb_target_group.by_header : k => g.arn }
+  }
+}
+
+# The load balancer's networks, the only ones whose header is believed.
+data "aws_subnet" "public" {
+  count = length(var.public_subnet_ids)
+  id    = var.public_subnet_ids[count.index]
 }
 
 resource "aws_lb_target_group" "this" {
@@ -756,6 +780,36 @@ resource "aws_lb_target_group" "this" {
   }
 }
 
+# The same two with the PROXY protocol header. A pair of its own, so that a
+# deployment in use changes over without a gap: AWS does not say that two
+# attributes of one group change at the same moment. The health checks bring the
+# header too, so only a task that reads it is healthy here.
+resource "aws_lb_target_group" "by_header" {
+  for_each             = local.target_ports
+  name_prefix          = each.key == "https" ? "pp443-" : "pp80-"
+  target_type          = "ip"
+  protocol             = "TCP"
+  port                 = each.value
+  vpc_id               = var.vpc_id
+  preserve_client_ip   = "false"
+  proxy_protocol_v2    = true
+  deregistration_delay = 60
+  tags                 = var.tags
+
+  health_check {
+    protocol            = "HTTP"
+    port                = "9090"
+    path                = each.key == "https" ? "/readyz" : "/healthz"
+    interval            = 10
+    healthy_threshold   = 2
+    unhealthy_threshold = 3
+  }
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
 resource "aws_lb_listener" "this" {
   for_each          = local.listen_ports
   load_balancer_arn = aws_lb.this.arn
@@ -763,14 +817,26 @@ resource "aws_lb_listener" "this" {
   port              = each.value
 
   default_action {
-    type             = "forward"
-    target_group_arn = aws_lb_target_group.this[each.key].arn
+    type = "forward"
+    forward {
+      dynamic "target_group" {
+        for_each = local.listener_weights
+        content {
+          arn    = local.target_group_arns[target_group.key][each.key]
+          weight = target_group.value
+        }
+      }
+    }
   }
 }
 
 # With rolling, new tasks are ready before old ones stop. With stop-first, one
 # task, and nothing beside it: ECS counts the tasks that run against 100% of
 # the count, so the count must not rise in the same apply.
+#
+# The listeners change before the service does (depends_on): new connections
+# never go to a group the tasks are not in, as long as client_address changes in
+# the order its description says.
 resource "aws_ecs_service" "this" {
   name                               = var.name
   cluster                            = aws_ecs_cluster.this.id
@@ -803,11 +869,20 @@ resource "aws_ecs_service" "this" {
   }
 
   dynamic "load_balancer" {
-    for_each = local.target_ports
+    for_each = local.in_source_groups ? local.target_ports : {}
     content {
       container_name   = "agentrq"
       container_port   = load_balancer.value
       target_group_arn = aws_lb_target_group.this[load_balancer.key].arn
+    }
+  }
+
+  dynamic "load_balancer" {
+    for_each = local.in_header_groups ? local.target_ports : {}
+    content {
+      container_name   = "agentrq"
+      container_port   = load_balancer.value
+      target_group_arn = aws_lb_target_group.by_header[load_balancer.key].arn
     }
   }
 

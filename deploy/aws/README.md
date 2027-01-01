@@ -16,7 +16,7 @@ no server to log in to. You get the same deployment from either:
 
 ```mermaid
 flowchart LR
-  C[Clients] -->|443, 80| NLB[Network Load Balancer<br/>TCP, client IP kept]
+  C[Clients] -->|443, 80| NLB[Network Load Balancer<br/>TCP, PROXY protocol v2]
   NLB -->|8080, 8081| T[ECS Fargate: two tasks<br/>agentrq-rp-pro, two zones]
   T <-->|9191, 9192| T
   T -->|TLS verify-full| RDS[(RDS PostgreSQL<br/>Multi-AZ)]
@@ -30,7 +30,7 @@ flowchart LR
 | Part | What | Why |
 |---|---|---|
 | ECS on Fargate | **Two** tasks or more, spread over the zones, each the proxy with agentrq-pro beside it | One serves while another is updated or has failed. No host to patch or log in to. ARM64 (Graviton) by default. |
-| Network Load Balancer | TCP 443 → 8080, TCP 80 → 8081, client IP preservation on | The proxy serves TLS itself, and limits each client by its address: the load balancer passes bytes and keeps the address. |
+| Network Load Balancer | TCP 443 → 8080, TCP 80 → 8081, the client named in a PROXY protocol v2 header | The proxy serves TLS itself, and limits each client by its address: the load balancer passes the bytes on and says whose they are ([The client's address](#the-clients-address)). |
 | RDS for PostgreSQL | Multi-AZ unless you turn it off, encrypted, TLS required, 35 days of backups, deletion protection | agentrq-pro reaches it with `verify-full`, against AWS's RDS CAs, which the image carries. |
 | S3 | One private bucket: Block Public Access, SSE-KMS, versioning, TLS only | Skills, artifacts, Pano files, hooks, pictures, and the proxy's certificate. Every file link is the server's, which redirects to a link signed for the moment. |
 | Secrets Manager | The licence keys, the database password, and agentrq-pro's own secrets | Given to the task as environment variables at its start; never in the task definition or a log. |
@@ -75,11 +75,12 @@ update would let a new task start beside the old one.
    aws cloudformation deploy --stack-name agentrq --capabilities CAPABILITY_IAM \
      --template-file deploy/aws/cloudformation/agentrq-rp-pro.yaml \
      --parameter-overrides \
-       Image=docker.io/agentrq/agentrq-rp-pro@sha256:<digest> Rollout=stop-first
+       Image=docker.io/agentrq/agentrq-rp-pro@sha256:<digest> Rollout=stop-first \
+       ClientAddress=source
    ```
 
-   With Terraform, set the module's new `ref`, the `image` and
-   `rollout = "stop-first"`, then apply. The service is down from the old
+   With Terraform, set the module's new `ref`, the `image`,
+   `rollout = "stop-first"` and `client_address = "source"`, then apply. The service is down from the old
    task's stop to the new one's first healthy check.
 
    **On a class below db.t4g.medium, add `DbConnectionsPerTask` here**
@@ -90,6 +91,8 @@ update would let a new task start beside the old one.
 3. Wait until the service is steady and `https://app.<domain>` answers.
 4. **Then set `Rollout=rolling`** (`rollout = "rolling"`), changing nothing
    else. The other task starts beside the first, without an outage.
+5. Later, whenever you like: [change over to the
+   header](#the-clients-address), also without an outage.
 
 If you deploy step 2 with `rolling` by mistake, the service goes down each
 time ECS tries a new task. Cancel the update (`aws cloudformation
@@ -100,7 +103,8 @@ start again at step 2.
 
 - An **agentrq-rp-pro image with cluster mode**: one whose agentrq-rp release
   is newer than v0.7.0. An earlier one refuses to start with
-  `AGENTRQ_RP_CLUSTER`, which these templates set.
+  `AGENTRQ_RP_CLUSTER`, which these templates set. For `ClientAddress` other
+  than `source`, one whose agentrq-rp release is newer than v0.9.2.
 - A **VPC**, with two or more public subnets for the load balancer and two
   or more private subnets with a route out (NAT) for the task and the
   database. The task reaches Let's Encrypt, the image's registry, S3 and
@@ -135,6 +139,54 @@ signs in only root while the setting is `false`. Read the
 [upgrade guide](../../docs/SIGN-IN-UPGRADE.md) first. People other than root
 need agentrq-pro's license key, on the admin's License tab, to sign in with it.
 
+## The client's address
+
+The proxy limits and logs each client by its address. `ClientAddress`
+(`client_address`) says how it learns that address, and has no default:
+
+- **`header`, for a new deployment.** The load balancer connects from its own
+  addresses, and names the client in a PROXY protocol v2 header. The proxy
+  believes that header from the load balancer's networks alone. CloudFormation
+  cannot read those from the subnets, so give them in **`LoadBalancerNetworks`**:
+
+  ```sh
+  aws ec2 describe-subnets --subnet-ids subnet-a subnet-b --query 'Subnets[].CidrBlock' --output text
+  ```
+
+  Separate them with commas. Terraform reads them itself.
+- **`source`, as earlier templates did it.** The load balancer passes the
+  client's address on as the connection's own. It has an address in each zone,
+  and a client whose router uses one port for a connection to two of them
+  reaches one task twice from the same address and port. The second connection
+  then hangs for some seconds. That is rare with few clients behind one router,
+  and less so with many. AWS describes it under ["Intermittent TCP connection
+  establishment
+  failure"](https://docs.aws.amazon.com/elasticloadbalancing/latest/network/load-balancer-troubleshooting.html).
+
+**Changing a deployment over**, without an outage. The two ways have target
+groups of their own, and the tasks are in both for a while. First bring the
+template and the image up to date with `ClientAddress=source`, and wait until
+every task runs that image: an older agentrq-rp does not start with the header's
+setting. Then two updates with `Rollout=rolling`, each to its end, changing
+nothing else:
+
+| | Set | What happens |
+|---|---|---|
+| 1 | `ClientAddress=source-and-header`, and `LoadBalancerNetworks` | New tasks join the second pair of target groups, which gets no connections yet. A wrong network shows here: the tasks are not healthy there, and ECS rolls back. |
+| 2 | `ClientAddress=header` | New connections go to the second pair, then new tasks leave the first. |
+
+Then look at the log: the addresses are those of clients, and none is in the
+load balancer's networks.
+
+**The way back** is two updates as well: `ClientAddress=header-and-source`, then
+`ClientAddress=source`. **Before you go back to an image whose agentrq-rp does
+not read the header, do both**, and change the image in an update after them.
+
+Never go from `source` to `header`, or back, in one update: new connections
+would go to target groups no task is in yet.
+
+These updates have not been run on AWS yet. Try them on a test deployment first.
+
 ## CloudFormation
 
 ```sh
@@ -148,6 +200,7 @@ aws cloudformation deploy \
     RpLicenseKey="$(cat agentrq-rp.key)" \
     SignInEnabled=true Rollout=rolling \
     VpcId=vpc-... PublicSubnetIds=subnet-a,subnet-b PrivateSubnetIds=subnet-c,subnet-d \
+    ClientAddress=header LoadBalancerNetworks=10.0.0.0/24,10.0.1.0/24 \
     HostedZoneId=Z...
 ```
 
@@ -192,6 +245,7 @@ module "agentrq" {
 
   sign_in_enabled = true      # an existing deployment: see "The sign-in setting"
   rollout         = "rolling" # an earlier module's deployment: "stop-first" first
+  client_address  = "header"  # an earlier module's deployment: "source" first
 
   vpc_id             = "vpc-..."
   public_subnet_ids  = ["subnet-a", "subnet-b"]
@@ -334,6 +388,10 @@ module.** This one has none of its settings for that (`KeyChange`,
 first, as the guide of that release says, then update and leave these settings
 out. The earlier keys it copied stay in Secrets Manager, outside the stack or
 module: [old backups need them](#a-restored-database-from-before-a-change-of-the-key).
+
+**An image whose agentrq-rp does not read the PROXY protocol header** (v0.9.2
+and older) needs `ClientAddress=source` first ([The client's
+address](#the-clients-address)).
 
 **An image from before cluster mode needs the template from before it too.**
 Deploy this template with `stop-first` and the same image, so that one task

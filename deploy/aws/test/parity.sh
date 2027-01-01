@@ -190,6 +190,30 @@ for line in 'desired_count                      = local.stops_first ? 1 : var.ta
 	'from_port                    = 9191'; do
 	must "$tf" "$line" "Terraform's several tasks"
 done
+# ---- the client's address. An update of a deployment from an earlier template
+# must be asked, as with Rollout. The load balancer must send the header exactly
+# where it hides the address, and the tasks believe it from its networks alone.
+awk '/^  ClientAddress:/ { f = 1; print; next } f && /^  [^ ]/ { exit } f' "$cfn" >"$work/cfn-client"
+awk '/^variable "client_address"/ { f = 1 } f { print } f && /^}/ { exit }' terraform/variables.tf >"$work/tf-client"
+if [ ! -s "$work/cfn-client" ] || [ ! -s "$work/tf-client" ] ||
+	grep -qE '^ *(Default:|default *=)' "$work/cfn-client" "$work/tf-client"; then
+	echo "parity: ClientAddress and client_address must both be there, with no default" >&2
+	failed=1
+fi
+must "$work/cfn-client" '[header, source, source-and-header, header-and-source]' "CloudFormation's ClientAddress"
+must "$work/tf-client" '["header", "source", "source-and-header", "header-and-source"]' "Terraform's client_address"
+for g in Https Http; do
+	awk -v name="  ${g}ByHeader:" '$0 == name { f = 1; next } f && /^  [^ ]/ { exit } f' "$cfn" >"$work/cfn-group"
+	must "$work/cfn-group" 'Key: preserve_client_ip.enabled, Value: "false"' "${g}ByHeader"
+	must "$work/cfn-group" 'Key: proxy_protocol_v2.enabled, Value: "true"' "${g}ByHeader"
+done
+awk '/^resource "aws_lb_target_group" "by_header"/ { f = 1 } f { print } f && /^}/ { exit }' "$tf" | tr -s ' ' >"$work/tf-group"
+must "$work/tf-group" 'preserve_client_ip = "false"' "Terraform's by_header"
+must "$work/tf-group" 'proxy_protocol_v2 = true' "Terraform's by_header"
+must "$cfn" 'InHeaderGroups, { Name: AGENTRQ_RP_PROXY_PROTOCOL_FROM, Value: !Ref LoadBalancerNetworks }' "CloudFormation's trusted networks"
+must "$tf" 'join(",", data.aws_subnet.public[*].cidr_block)' "Terraform's trusted networks"
+must "$cfn" 'DependsOn: [HttpsListener, HttpListener, TaskFromTasks]' "the listeners change before the service"
+must "$tf" 'depends_on = [aws_lb_listener.this, aws_vpc_security_group_ingress_rule.task_from_tasks]' "the listeners change before the service"
 # Only the tasks reach the ports between them, and nobody reaches the app.
 if grep -nE '(FromPort|ToPort|from_port|to_port)[ :=]+3000' "$cfn" "$tf" >&2; then
 	echo "parity: agentrq-pro's port 3000 is never opened" >&2
