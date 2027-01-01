@@ -16,6 +16,7 @@ export const adminConfig = {
     'stripe.followUpReplyTo': 'Where the answers to these emails go: one email address that somebody reads. Needed to write to anybody. Takes effect at the next start.',
     'stripe.followUpCompany': 'The name of the company that sends these emails, at the end of each. Needed to write to anybody. Takes effect at the next start.',
     'stripe.followUpAddress': 'The postal address of that company, on one line, at the end of each email. Needed to write to anybody. Takes effect at the next start.',
+    'stripe.followUpBcc': 'Who gets a copy (BCC) of each of these emails: up to 5 email addresses, with commas between them. The person does not see it, and the admin can change it for each email. Empty for none. Takes effect at the next start.',
     'stripe.followUpAlerts': 'Sends an email to followUpAlertsTo when somebody new is on that list: at most one an hour, several people together. It names the organizations, and no address. Off by default. Takes effect at the next start.',
     'stripe.followUpAlertsTo': 'The one email address that is told of somebody new on that list. Takes effect at the next start.',
   },

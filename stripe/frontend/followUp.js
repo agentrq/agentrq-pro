@@ -12,6 +12,13 @@ export const REASONS = {
   trialIdle: 'In the trial, no agent ever connected',
 }
 
+/** Where one stands that is on no list; free is what the plan is called that an admin gives. */
+export const standingSays = (standing, free) => ({
+  undecided: 'there before plans were on sale, and no admin has decided on them',
+  noPlan: 'no plan', free: `on ${free}`, trial: 'in a trial', subscribed: 'has a subscription', pastDue: 'has a subscription, and a payment failed',
+  unpaid: 'has a subscription that is not paid', ended: 'the subscription ended', freeEnded: `${free} ended`, person: 'founded no organization',
+}[standing])
+
 const AGAIN = 14 * 24 * 60 * 60 * 1000
 
 /** A day and its time, short, with the year. */

@@ -87,17 +87,26 @@ export const findFree = (email) => ask('/free/find', 'POST', { email }, 'The ser
 // organization, name, email, since, reasons: [{ reason, since }], trialEndsAt,
 // note, contactedAt, contactedBy, done, doneAt, doneBy, unsubscribed, revision }],
 // count, page, pageSize, reasons: [{ reason, count }], free, freeName, lacks }.
-// contactedBy and doneBy are admins' ids, free is how many have the plan that an
+// standing is where one stands that a search found and that is on no list, '' for
+// those that are. contactedBy and doneBy are admins' ids, free is how many have the plan that an
 // admin gives, and lacks why nobody can be written to.
 export const fetchLeads = (reason, page) => ask(`/follow-up?${new URLSearchParams({ reason, page })}`, 'GET', null, 'Failed to load who to follow up on')
+// Who has one of the ids, addresses or names in text: { organizations, as above,
+// more, missing: [id], addresses: [{ email, unsubscribed }] }. missing are ids that
+// nobody has, and addresses those that no account has.
+export const searchLeads = (text) => ask('/follow-up/search', 'POST', { text }, 'The search did not work. Try again.')
+// Has somebody get no more of these emails: { id } of an organization above, or
+// { email }. Only they can undo it.
+export const takeOff = (who) => ask('/follow-up/unsubscribe', 'POST', who, 'The server could not confirm it. Search again to see what is stored.')
 // Writes down { note, done, contacted }, what of it is there, and answers the
-// organization after it. Refused, with 409, when somebody else changed it since.
+// organization after it. found says that it was seen on no list. Refused, with 409, when somebody else changed it since.
 export const saveLead = (id, change) => ask(`/follow-up/${id}`, 'PUT', change, 'The server could not confirm it. Reload to see what is stored.')
-// The email to begin with: { organization, name, email, subject, body,
-// contactedAt, contactedBy, unsubscribed }.
-export const fetchLetter = (id) => ask(`/follow-up/${id}/letter`, 'GET', null, 'The email could not be opened. Try again.', false)
+// The email to begin with: { organization, name, email, subject, body, bcc,
+// contactedAt, contactedBy, unsubscribed }. found is as above.
+export const fetchLetter = (id, found) => ask(`/follow-up/${id}/letter${found ? '?found=1' : ''}`, 'GET', null, 'The email could not be opened. Try again.', false)
 // How it looks to whoever gets it: { html }.
 export const previewLetter = (id, letter) => ask(`/follow-up/${id}/letter/preview`, 'POST', letter, 'The preview could not be made. Try again.')
 // Sends it, once. contactedAt is the one of fetchLetter: refused, with 409, when
-// somebody has written to the person since.
+// somebody has written to the person since. It answers the organization after it,
+// with noCopy: the addresses of bcc that the copy did not reach.
 export const sendLetter = (id, letter) => ask(`/follow-up/${id}/letter`, 'POST', letter, 'The server could not confirm that it was sent. Reload the list before you try again: it says whether they were contacted.')

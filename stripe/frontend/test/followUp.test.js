@@ -15,13 +15,16 @@ import addOn from '../index.js'
 const LIST = '/admin/v1/addons/stripe/follow-up'
 const ADA = {
   id: 'a1', organization: 'Acme', name: 'Ada', email: 'ada@example.com', since: '2027-01-02T09:30:00Z', reasons: [{ reason: 'payment', since: '2027-01-02T09:30:00Z' }],
-  trialEndsAt: null, note: '', contactedAt: null, contactedBy: '', done: false, doneAt: null, doneBy: '', unsubscribed: false, revision: 3,
+  standing: '', trialEndsAt: null, note: '', contactedAt: null, contactedBy: '', done: false, doneAt: null, doneBy: '', unsubscribed: false, revision: 3,
 }
 const BOB = {
   ...ADA, id: 'b2', organization: 'Bobs', name: '', email: 'bob@example.com', note: 'called <b>twice</b>', revision: 1, done: true, doneAt: '2027-01-02T10:00:00Z', doneBy: 'gone', contactedAt: '2027-01-01T10:00:00Z', contactedBy: 'x1',
   trialEndsAt: '2027-01-04T09:30:00Z', reasons: [{ reason: 'trialEnds', since: '2027-01-01T09:30:00Z' }, { reason: 'trialIdle', since: '2026-12-20T09:30:00Z' }],
 }
-const LETTER = { organization: 'Acme', name: 'Ada', email: 'ada@example.com', subject: 'Did something go wrong?', body: 'Hi,\n\nhello.', contactedAt: null, contactedBy: '', unsubscribed: false }
+// As a search finds them: a subscriber, and somebody in others' organizations alone.
+const CY = { ...ADA, id: 'c3', organization: 'Cyan', name: 'Cy', email: 'cy@example.com', reasons: [], standing: 'subscribed' }
+const DEE = { ...ADA, id: 'd4', organization: '', name: 'Dee', email: 'Dee@example.com', reasons: [], standing: 'person' }
+const LETTER = { bcc: 'copy@example.com', organization: 'Acme', name: 'Ada', email: 'ada@example.com', subject: 'Did something go wrong?', body: 'Hi,\n\nhello.', contactedAt: null, contactedBy: '', unsubscribed: false }
 const { toasts } = useToasts()
 const settled = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0)) }
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status })
@@ -29,7 +32,7 @@ const refusal = (status, message, field) => () => json({ error: { message, code:
 const ended = () => json({}, 401)
 
 // over answers a request, by its method and path, in place of the server.
-let app, page, router, server, letter, admins, calls, over
+let app, page, router, server, letter, admins, calls, over, hits, noCopy
 
 function serve(url, init) {
   const method = init?.method ?? 'GET', body = init?.body && JSON.parse(init.body)
@@ -41,9 +44,11 @@ function serve(url, init) {
   if (url.endsWith('/limits/defaults')) return json({}, 404)
   if (!url.startsWith(LIST)) return json({ plans: [], undecided: 0, followUp: true })
   if (path.endsWith('/letter/preview')) return json({ html: '<p>As it looks</p>' })
-  const lead = server.organizations.find((l) => path.startsWith(`/${l.id}`))
-  if (path.endsWith('/letter') && method === 'GET') return json(letter)
-  if (path.endsWith('/letter')) return json({ ...lead, contactedAt: '2027-01-02T12:00:00Z', contactedBy: 'x1', revision: lead.revision + 1 })
+  if (path === '/search') return json(hits)
+  if (path === '/unsubscribe') return json({ unsubscribed: true })
+  const lead = [...server.organizations, CY, DEE].find((l) => path.startsWith(`/${l.id}`))
+  if (/\/letter(\?found=1)?$/.test(path) && method === 'GET') return json(letter)
+  if (path.endsWith('/letter')) return json({ ...lead, noCopy, contactedAt: '2027-01-02T12:00:00Z', contactedBy: 'x1', revision: lead.revision + 1 })
   if (method === 'PUT') return json({ ...lead, ...body, ...(body.done && { doneAt: '2027-01-02T12:00:00Z', doneBy: 'x1' }), ...(body.contacted && { contactedAt: '2027-01-02T12:00:00Z', contactedBy: 'x1' }), revision: lead.revision + 1 })
   return json(server)
 }
@@ -57,6 +62,8 @@ beforeEach(() => {
   admins = [{ id: 'x1', email: 'eve@example.com' }]
   calls = []
   over = {}
+  hits = { organizations: [ADA, CY, DEE], more: false, missing: [], addresses: [] }
+  noCopy = []
   toasts.value = []
   vi.stubGlobal('fetch', vi.fn(async (url, init) => serve(url, init)))
 })
@@ -96,6 +103,8 @@ const view = async (label) => {
   el.querySelector('input').click()
   await settled()
 }
+const search = async (what) => { await type('leads-search-field', what); await click('leads-search-button') }
+const confirm = async () => { [...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent.trim() === 'Unsubscribe').click(); await settled() }
 const submitNote = async () => { one('lead-note-form').dispatchEvent(new Event('submit', { cancelable: true })); await settled() }
 
 describe('the list', () => {
@@ -208,6 +217,7 @@ describe('what is written down', () => {
     await open()
     await click('lead-note-button')
     expect([document.activeElement, one('lead-note-save').disabled]).toEqual([one('lead-note-field'), true])
+    expect(one('lead-note-field').placeholder).toBe('The person can see this in their export')
     await type('lead-note-field', 'Call on Monday')
     await submitNote()
     expect(sent('PUT')).toEqual([['PUT /a1', { note: 'Call on Monday', revision: 3 }]])
@@ -264,15 +274,15 @@ describe('an email', () => {
     await open()
     expect(all('lead-write').map((b) => b.getAttribute('aria-label'))).toEqual(['Write to Ada', 'Write to bob@example.com'])
     await click('lead-write')
-    expect([text('letter-to'), one('letter-subject').value, one('letter-again'), one('letter-last')]).toEqual(['To ada@example.com, about Acme. Nobody else gets it.', LETTER.subject, undefined, undefined])
+    expect([text('letter-to'), one('letter-subject').value, one('letter-again'), one('letter-last')]).toEqual(['To ada@example.com, about Acme.', LETTER.subject, undefined, undefined])
     await type('letter-subject', 'Hello')
     await type('letter-body', 'Hi Ada')
     await view('Preview')
-    expect([sent('POST'), one('letter-preview').getAttribute('srcdoc'), one('letter-preview').getAttribute('sandbox')]).toEqual([[['POST /a1/letter/preview', { subject: 'Hello', body: 'Hi Ada' }]], '<p>As it looks</p>', ''])
+    expect([sent('POST'), one('letter-preview').getAttribute('srcdoc'), one('letter-preview').getAttribute('sandbox')]).toEqual([[['POST /a1/letter/preview', { subject: 'Hello', body: 'Hi Ada', bcc: 'copy@example.com' }]], '<p>As it looks</p>', ''])
     await view('Text')
     expect(one('letter-body').value).toBe('Hi Ada')
     await click('letter-send')
-    expect(sent('POST').at(-1)).toEqual(['POST /a1/letter', { subject: 'Hello', body: 'Hi Ada', contactedAt: null }])
+    expect(sent('POST').at(-1)).toEqual(['POST /a1/letter', { subject: 'Hello', body: 'Hi Ada', bcc: 'copy@example.com', contactedAt: null }])
     expect([one('letter'), toasts.value[0].message, text('lead-contacted')]).toEqual([undefined, 'Email sent to ada@example.com.', expect.stringContaining('by eve@example.com')])
     // The next one begins anew.
     await click('lead-write')
@@ -375,6 +385,136 @@ describe('an email', () => {
   })
 })
 
+describe('a copy', () => {
+  it('goes to others for this email alone, and its address is checked', async () => {
+    await open()
+    await click('lead-write')
+    await type('letter-bcc', 'nobody')
+    over['POST /a1/letter'] = refusal(400, 'Write email addresses alone.', 'bcc')
+    await click('letter-send')
+    expect([one('letter-bcc').getAttribute('aria-invalid'), text('letter')]).toEqual(['true', expect.stringContaining('Write email addresses alone.')])
+    over = {}
+    await type('letter-bcc', '')
+    await click('letter-send')
+    expect([sent('POST').at(-1)[1].bcc, toasts.value.length]).toEqual(['', 1])
+  })
+
+  it('that did not go is said, and that the email did', async () => {
+    noCopy = ['copy@example.com', 'two@example.com']
+    await open()
+    await click('lead-write')
+    await click('letter-send')
+    expect(toasts.value.map((t) => t.message)).toEqual(['Email sent to ada@example.com.', 'The copy to copy@example.com and two@example.com may not have arrived. ada@example.com has the email: do not send it again.'])
+  })
+})
+
+describe('the search', () => {
+  it('finds whoever is on the list or not, and says so', async () => {
+    Object.assign(server, { free: 3, count: 120 })
+    hits = { ...hits, missing: ['0000000001A'], addresses: [{ email: 'new@example.com', unsubscribed: false }] }
+    await open()
+    await search(' ada@example.com\n0000000001A ')
+    expect(sent('POST')).toEqual([['POST /search', { text: 'ada@example.com\n0000000001A' }]])
+    expect([text('leads-found'), text('leads-missing'), text('leads-address')]).toEqual(['3 found.', 'Nobody has the id 0000000001A.', 'No account here has new@example.com.Unsubscribe'])
+    expect(all('lead-standing').map((p) => p.textContent)).toEqual(['Not on the list: has a subscription', 'Not on the list: founded no organization'])
+    expect(all('lead-row').map((r) => r.querySelector('h2').textContent)).toEqual(['Acme', 'Cyan', 'Dee'])
+    // Nothing of the list, nor a button that means nothing for one.
+    expect([one('leads-reason'), one('leads-page'), one('leads-free'), all('lead-done-button').length, all('lead-note-button').length]).toEqual([undefined, undefined, undefined, 1, 2])
+    // What was typed is in no address.
+    expect(at()).toBe('/admin/stripe?followUp=1')
+    await click('leads-search-clear')
+    expect([all('lead-row').length, one('leads-search-field').value, !!one('leads-reason')]).toEqual([2, '', true])
+  })
+
+  it('goes by Enter, once at a time, and for nothing not at all', async () => {
+    await open()
+    const enter = async () => { one('leads-search-field').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true })); await nextTick() }
+    await enter()
+    expect([sent('POST'), one('leads-search-button').disabled]).toEqual([[], true])
+    let answer
+    over['POST /search'] = () => new Promise((r) => { answer = r })
+    await type('leads-search-field', 'ada')
+    await enter()
+    await enter()
+    expect([sent('POST').length, text('leads-search-button')]).toEqual([1, 'Searching…'])
+    answer(json({ ...hits, organizations: [], missing: ['a', 'b'] }))
+    await settled()
+    expect([text('leads-found'), text('leads-missing'), one('leads-none')]).toEqual(['Nobody found.', 'Nobody has the ids a, b.', undefined])
+  })
+
+  it('says that there are more, and what is wrong', async () => {
+    hits.more = true
+    await open()
+    await search('a')
+    expect(text('leads-found')).toBe('The first 3 found. Search for more of the name to see the others.')
+    over['POST /search'] = refusal(400, 'That is too many at once.', 'search')
+    await click('leads-search-button')
+    expect([text('leads-search'), one('leads-search-field').getAttribute('aria-invalid')]).toEqual([expect.stringContaining('That is too many at once.'), 'true'])
+  })
+
+  it('writes to one who is on no list as such, and about them', async () => {
+    letter = { ...LETTER, organization: '', subject: '', body: 'Hi {{name}},\n\n', email: 'Dee@example.com' }
+    hits.organizations = [ADA, CY, DEE, { ...DEE, id: 'e5', name: '' }]
+    await open()
+    await search('dee')
+    expect(all('lead-row')[3].querySelector('h2').textContent).toBe('Dee@example.com')
+    await click('lead-write', 2)
+    expect([sent('GET /d4'), text('letter-to'), one('letter-send').disabled]).toEqual([[['GET /d4/letter?found=1']], 'To Dee@example.com.', true])
+    await type('letter-subject', 'Hello')
+    await view('Preview')
+    expect(sent('POST').at(-1)[1].found).toBe(true)
+    await click('letter-send')
+    expect([sent('POST').at(-1)[1].found, all('lead-contacted').length]).toEqual([true, 1])
+    await click('lead-note-button', 1)
+    await type('lead-note-field', 'x')
+    over['PUT /c3'] = refusal(409, 'Another admin changed this.')
+    await submitNote()
+    expect([sent('PUT'), sent('POST /search').length]).toEqual([[['PUT /c3', { note: 'x', revision: 3, found: true }]], 2])
+  })
+})
+
+describe('unsubscribing somebody', () => {
+  it('asks first, and holds for all that is theirs', async () => {
+    hits.organizations = [ADA, { ...CY, email: 'ADA@example.com' }]
+    await open()
+    await search('ada')
+    await click('lead-off')
+    expect(document.querySelector('[role="dialog"]').textContent).toContain('ada@example.com gets no more emails from your team')
+    ;[...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent.trim() === 'Cancel').click()
+    await settled()
+    expect(sent('POST /unsubscribe')).toEqual([])
+    await click('lead-off')
+    await confirm()
+    expect([sent('POST /unsubscribe'), all('lead-unsubscribed').length, all('lead-off').length, toasts.value[0].message]).toEqual([[['POST /unsubscribe', { id: 'a1' }]], 2, 0, 'ada@example.com is unsubscribed.'])
+    await click('leads-search-clear')
+    expect([all('lead-unsubscribed').length, all('lead-off').length]).toEqual([1, 1])
+  })
+
+  it('works from the list too', async () => {
+    await open()
+    await click('lead-off', 1)
+    await confirm()
+    expect([sent('POST /unsubscribe'), all('lead-unsubscribed').length]).toEqual([[['POST /unsubscribe', { id: 'b2' }]], 1])
+  })
+
+  it('works for an address that no account has', async () => {
+    hits = { organizations: [], more: false, missing: [], addresses: [{ email: 'new@example.com', unsubscribed: false }] }
+    await open()
+    await search('new@example.com')
+    await click('leads-address-off')
+    await confirm()
+    expect([sent('POST /unsubscribe'), text('leads-address'), one('leads-address-off')]).toEqual([[['POST /unsubscribe', { email: 'new@example.com' }]], 'No account here has new@example.com. Unsubscribed', undefined])
+  })
+
+  it('says when it is not known to be done', async () => {
+    over['POST /unsubscribe'] = refusal(500)
+    await open()
+    await click('lead-off')
+    await confirm()
+    expect([toasts.value[0].message, one('lead-unsubscribed')]).toEqual(['The server could not confirm it. Search again to see what is stored.', undefined])
+  })
+})
+
 it('goes to the sign-in once the session has ended', async () => {
   for (const [path, act] of [
     ['GET ?reason=&page=1', () => {}],
@@ -382,6 +522,8 @@ it('goes to the sign-in once the session has ended', async () => {
     ['GET /a1/letter', () => click('lead-write')],
     ['POST /a1/letter/preview', async () => { await click('lead-write'); await view('Preview') }],
     ['POST /a1/letter', async () => { await click('lead-write'); await click('letter-send') }],
+    ['POST /search', () => search('ada')],
+    ['POST /unsubscribe', async () => { await click('lead-off'); await confirm() }],
   ]) {
     app?.unmount()
     over = { [path]: ended }

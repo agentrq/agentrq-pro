@@ -591,5 +591,13 @@
   there is a row, nor take an error for "nobody unsubscribed".
 - **The page to unsubscribe is there also with `followUp` off**: links that are
   out have to work. Its GET changes nothing, as mail scanners open links.
+- **A copy is an email of its own, after the person's** (`copies`), never a Bcc
+  of theirs: an address that the mail server refuses would fail both, and the
+  copy would carry the person's link to unsubscribe. It never puts `claim` back.
+- **Whoever is on no list is written to only with `found`**: without it a page
+  left open would offer a plan to somebody who has subscribed since.
+- **The unsubscribe decides, not `addon_stripe_mail_people`**: that one holds
+  only when and how, and goes with the account. What a search was for is in no
+  URL and no log line.
 - **The first look of the emails to the admin sends none**, nor one after a day
   without: all who are on the list then are taken as told (`begin`).

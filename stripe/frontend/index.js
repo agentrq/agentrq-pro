@@ -9,6 +9,8 @@
 import { adminConfig } from './adminConfig'
 import BillingPanel from './components/BillingPanel.vue'
 import DeletionDialog from './components/DeletionDialog.vue'
+import SignUpNote from './components/SignUpNote.vue'
+import TeamEmailSwitch from './components/TeamEmailSwitch.vue'
 import { forgetMember, isFounder, isMember, memberLanding } from './member'
 
 const BILLING_ICON = 'M3 10h18M7 15h2M5 6h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z'
@@ -36,6 +38,9 @@ export default {
   // Said before somebody creates an organization of their own. "If", as none
   // is needed while no plan is on sale.
   newOrganizationNote: 'If it needs a plan before anything can run in it, choosing one comes next.',
+  // Both ask the server whether there are any emails to speak of.
+  notificationSettings: TeamEmailSwitch,
+  signUpNote: SignUpNote,
   adminConfig,
   adminPage: { label: 'Plans', icon: PLANS_ICON, component: () => import('./views/PlansAdminView.vue') },
   // The server's address of this tab, where Stripe's pages lead back to, is

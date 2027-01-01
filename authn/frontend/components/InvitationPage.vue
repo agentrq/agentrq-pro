@@ -57,6 +57,8 @@
             <button v-for="p in providers" :key="p.path" type="button" data-test="invitation-signin" :disabled="busy"
                     :class="['w-full', SECONDARY_BUTTON]" @click="signIn(p)">Continue with {{ p.name }}</button>
             <TermsLine :config="config" />
+            <!-- Who has no account yet gets one. -->
+            <component :is="note" v-for="(note, i) in NOTES" :key="i" />
           </div>
         </template>
 
@@ -88,6 +90,7 @@
 
 <script setup>
 import { onMounted, onUnmounted, ref } from 'vue'
+import { signUpNotes } from '../../../agentrq/frontend/src/addons'
 import { API_BASE_URL, fetchUser } from '../../../agentrq/frontend/src/api'
 import DeleteModal from '../../../agentrq/frontend/src/components/DeleteModal.vue'
 import LoadingState from '../../../agentrq/frontend/src/components/LoadingState.vue'
@@ -114,6 +117,7 @@ const QUIET_BUTTON = 'text-[10px] font-bold uppercase tracking-widest text-gray-
 const KEY = 'agentrq:invitation'
 // The token this tab took to the provider.
 const WENT = 'agentrq:invitation-signin'
+const NOTES = signUpNotes()
 const base = () => (window.__AGENTRQ_BASE_PATH__ || '').replace(/\/$/, '')
 
 // A browser may refuse storage; the token of the link still works here.

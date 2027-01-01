@@ -55,6 +55,21 @@ func TestAccountsIDs(t *testing.T) {
 	})
 }
 
+// Everybody with an account, and nobody whose account is deleted.
+func TestPeople(t *testing.T) {
+	onEach(t, func(t *testing.T, s *store) {
+		s.addAccount(7, "ada@example.com", nil)
+		s.addAccount(8, "gone@example.com", &at)
+		var people []struct {
+			ID    int64
+			Email string
+		}
+		if s.must(People(s.db).Scan(&people).Error); len(people) != 1 || people[0].ID != 7 || people[0].Email != "ada@example.com" {
+			t.Errorf("the people are %+v", people)
+		}
+	})
+}
+
 // An account in an organization is the person's under its own id, before and
 // after they are out. What counts or finds people leaves it out.
 func TestAccountsInOrganizations(t *testing.T) {

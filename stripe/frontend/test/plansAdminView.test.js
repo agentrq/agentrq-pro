@@ -875,5 +875,5 @@ it('goes to the sign-in once the session has ended, whatever it was doing', asyn
 })
 
 it('has help for its settings', () => {
-  expect(Object.keys(addOn.adminConfig.help)).toEqual(['stripe', 'stripe.enabled', 'stripe.allowLiveKey', 'stripe.managedPayments', 'stripe.promotionCodes', 'stripe.termsVersion', 'stripe.supportEmail', 'stripe.followUp', 'stripe.followUpReplyTo', 'stripe.followUpCompany', 'stripe.followUpAddress', 'stripe.followUpAlerts', 'stripe.followUpAlertsTo'])
+  expect(Object.keys(addOn.adminConfig.help)).toEqual(['stripe', 'stripe.enabled', 'stripe.allowLiveKey', 'stripe.managedPayments', 'stripe.promotionCodes', 'stripe.termsVersion', 'stripe.supportEmail', 'stripe.followUp', 'stripe.followUpReplyTo', 'stripe.followUpCompany', 'stripe.followUpAddress', 'stripe.followUpBcc', 'stripe.followUpAlerts', 'stripe.followUpAlertsTo'])
 })
