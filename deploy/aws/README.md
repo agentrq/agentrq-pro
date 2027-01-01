@@ -186,9 +186,9 @@ Never go from `source` to `header`, or back, in one update: new connections
 would go to target groups no task is in yet.
 
 The steps of the change-over were run on AWS, without an outage, on a test
-deployment made from another template with the same parts. **The Terraform module itself has not
-been run through them**, nor has this CloudFormation template. Try them on a test
-deployment of your own first.
+deployment made from another template with the same parts. **The Terraform
+module itself has not been run through them**, nor has this CloudFormation
+template. Try them on a test deployment of your own first.
 
 ## CloudFormation
 
