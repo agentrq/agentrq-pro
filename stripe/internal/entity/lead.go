@@ -300,10 +300,11 @@ type LeadExport struct {
 	UnsubscribedAt time.Time
 }
 
-// Mail is an email as it goes out. Footer is a line under the text, and
-// Unsubscribe the address that ends such emails.
+// Mail is an email as it goes out, to DeliverTo where that is set though its
+// header names To. Footer is a line under the text, and Unsubscribe the address
+// that ends such emails.
 type Mail struct {
-	To, Subject, Body, Footer, ReplyTo, Unsubscribe string
+	To, Subject, DeliverTo, Body, Footer, ReplyTo, Unsubscribe string
 }
 
 // Contact is what somebody is called, and their email address.
