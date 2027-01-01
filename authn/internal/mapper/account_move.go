@@ -22,6 +22,41 @@ func StayingToEntity(lists []accountmove.Staying) []entity.Staying {
 	return out
 }
 
+// MergesToEntity is what the server and the other add-ons say of the
+// workspaces that would be merged, and of those that would not.
+func MergesToEntity(m accountmove.Merges) ([]entity.Merge, []entity.Kept) {
+	merges, apart := make([]entity.Merge, len(m.Merged)), make([]entity.Kept, len(m.Apart))
+	for i, one := range m.Merged {
+		merges[i] = entity.Merge{WorkspaceID: one.WorkspaceID, OtherID: one.OtherID, Name: one.Name, ForkOfID: one.ForkOfID, AllowsAll: one.AllowsAll, Says: one.Says}
+	}
+	for i, k := range m.Apart {
+		apart[i] = entity.Kept(k)
+	}
+	return merges, apart
+}
+
+// MergesFromEntity are the merges as the server compares them with its own.
+func MergesFromEntity(merges []entity.Merge) []addon.WorkspaceMerge {
+	out := make([]addon.WorkspaceMerge, len(merges))
+	for i, m := range merges {
+		out[i] = addon.WorkspaceMerge{WorkspaceID: m.WorkspaceID, OtherID: m.OtherID, Name: m.Name, ForkOfID: m.ForkOfID, AllowsAll: m.AllowsAll}
+	}
+	return out
+}
+
+// MergesFromView are the merges a person agreed to, as the page sends back what
+// it was given.
+func MergesFromView(merges []view.Merge) []entity.Merge {
+	out := make([]entity.Merge, len(merges))
+	for i, m := range merges {
+		out[i] = entity.Merge{
+			WorkspaceID: monoflake.IDFromBase62(m.WorkspaceID).Int64(), OtherID: monoflake.IDFromBase62(m.OtherID).Int64(),
+			Name: m.Name, ForkOfID: monoflake.IDFromBase62(m.ForkOfID).Int64(), AllowsAll: m.AllowsAll,
+		}
+	}
+	return out
+}
+
 // MoveStatusToEntity is how far the server says a move is.
 func MoveStatusToEntity(s addon.AccountMoveStatus) entity.MoveStatus {
 	return entity.MoveStatus{State: s.State, To: s.ToUserID, Why: s.Why}
@@ -29,9 +64,24 @@ func MoveStatusToEntity(s addon.AccountMoveStatus) entity.MoveStatus {
 
 // MovePreviewToView is a preview as the API answers it, with no list null.
 func MovePreviewToView(p entity.MovePreview) view.MovePreviewResponse {
-	out := view.MovePreviewResponse{Name: p.Name, Refusals: append([]string{}, p.Refusals...), Staying: make([]view.Staying, len(p.Staying))}
+	out := view.MovePreviewResponse{
+		Name: p.Name, Refusals: append([]string{}, p.Refusals...), Staying: make([]view.Staying, len(p.Staying)),
+		Merges: make([]view.Merge, len(p.Merges)), Apart: make([]view.Kept, len(p.Apart)),
+	}
 	for i, s := range p.Staying {
 		out.Staying[i] = view.Staying(s)
+	}
+	for i, m := range p.Merges {
+		out.Merges[i] = view.Merge{
+			WorkspaceID: monoflake.ID(m.WorkspaceID).String(), OtherID: monoflake.ID(m.OtherID).String(),
+			Name: m.Name, AllowsAll: m.AllowsAll, Says: append([]string{}, m.Says...),
+		}
+		if m.ForkOfID != 0 {
+			out.Merges[i].ForkOfID = monoflake.ID(m.ForkOfID).String()
+		}
+	}
+	for i, k := range p.Apart {
+		out.Apart[i] = view.Kept(k)
 	}
 	return out
 }

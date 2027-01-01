@@ -931,6 +931,10 @@ func TestHooks(t *testing.T) {
 		must(t, db.Table(kinds[0].table).Where("id = ?", 100).Update("user_id", bob).Error, hooks.WorkspaceMoved(db, 100, ada, bob))
 		all[0] = "1:100:80"
 		wantRelations(t, db, all...)
+		// Merged, the one that stays has the relation it had.
+		must(t, insert(db, kinds[0], 120, bob), hooks.ObjectCreated(db, addon.Object{Type: addon.ObjectWorkspace, ID: 120, UserID: bob}),
+			hooks.WorkspaceMerged(db, bob, 100, 120))
+		wantRelations(t, db, all...)
 		must(t, hooks.WorkspaceIDReset(db, bob, 100, 150))
 		all[0] = "1:150:80"
 		wantRelations(t, db, all...)

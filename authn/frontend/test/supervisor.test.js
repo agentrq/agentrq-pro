@@ -9,6 +9,7 @@ const store = vi.hoisted(() => ({ fetchWorkspaces: vi.fn() }))
 vi.mock('../../../agentrq/frontend/src/api', () => api)
 vi.mock('../../../agentrq/frontend/src/stores/workspaceStore', () => ({ useWorkspaceStore: () => store }))
 
+import { keepMerged, takeMerged } from '../merged'
 import { supervisorPart } from '../supervisor'
 
 const there = { id: 'P', accountId: 'A' }
@@ -74,5 +75,11 @@ describe('the supervisor workspace of an account in an organization', () => {
     await supervisorPart.signedIn()
     expect(logged).toHaveBeenCalledExactlyOnceWith('Failed to set up the supervisor workspace:', refused)
     logged.mockRestore()
+  })
+
+  it('forgets with the person what their move merged', () => {
+    keepMerged('8', ['api'])
+    supervisorPart.forgetPerson()
+    expect(takeMerged('8')).toEqual([])
   })
 })

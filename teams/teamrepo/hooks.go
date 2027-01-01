@@ -17,7 +17,8 @@ import (
 // Hooks are the Teams add-on's part in the server's own changes: a deleted
 // workspace's shares, memory exclusions and team skill choices go, after its
 // row, and so do those of one moved to another account, as nobody there shared
-// it; a reset id moves them and the team log's targets; an account's reset
+// it; a reset id moves them and the team log's targets, as a merge with
+// another workspace does; an account's reset
 // id moves every row that names it; a deleted Pano doc's shares go, after
 // its row; a person deleting their account has their address erased here
 // (the rest is DeleteAccount's). They run whether Teams is on or not, so its
@@ -30,6 +31,11 @@ func Hooks() addon.Hooks {
 		},
 		WorkspaceIDReset: func(tx *gorm.DB, _, oldID, newID int64) error {
 			return MoveWorkspaceID(tx, oldID, newID)
+		},
+		// As a reset of its id: where both have a row that may be there once, the
+		// one of the workspace that stays is kept.
+		WorkspaceMerged: func(tx *gorm.DB, _, workspaceID, otherID int64) error {
+			return MoveWorkspaceID(tx, otherID, workspaceID)
 		},
 		AccountIDReset: MoveAccountID,
 		PanoDocDeleted: func(tx *gorm.DB, docID int64) error {

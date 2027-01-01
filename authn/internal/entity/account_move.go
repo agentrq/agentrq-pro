@@ -19,6 +19,38 @@ type (
 		// Refusals are why it cannot be moved, none when it can.
 		Refusals []string
 		Staying  []Staying
+		// Merges are the workspaces that become one with one of the same name
+		// there, each before its forks, and Apart those that stay beside one.
+		Merges []Merge
+		Apart  []Kept
+	}
+
+	// Merge is two workspaces that become one: WorkspaceID moves and stays, and
+	// takes in OtherID. What a person agrees to is all of it but Says.
+	Merge struct {
+		WorkspaceID, OtherID int64
+		Name                 string
+		// ForkOfID is the WorkspaceID of the merge the two are forks in, 0 for
+		// none.
+		ForkOfID int64
+		// AllowsAll is whether the agent of the one that stays runs every command
+		// without asking, which the other's did not.
+		AllowsAll bool
+		// Says are sentences on what else comes of it.
+		Says []string
+	}
+
+	// Kept is a workspace that stays beside one of the same name, and why.
+	Kept struct{ Name, Why string }
+
+	// AccountMove is everything of the account From on its way to the account To.
+	AccountMove struct {
+		From, To int64
+		// Supervisor is what a supervisor that was there, and is not merged, is
+		// called from then on.
+		Supervisor string
+		// Merges are those the person agreed to: with any other, nothing moves.
+		Merges []Merge
 	}
 
 	// MoveStatus is how far the latest move from an account is.

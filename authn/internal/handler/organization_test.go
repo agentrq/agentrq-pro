@@ -159,8 +159,8 @@ func (f fakeAccountMoves) Preview(_ context.Context, by entity.Acting, to int64)
 	return entity.MovePreview{Name: "Acme"}, f.err
 }
 
-func (f fakeAccountMoves) Start(_ context.Context, by entity.Acting, to int64, name string) error {
-	*f.asked = append(*f.asked, fmt.Sprint("start ", by, " to ", to, " ", name))
+func (f fakeAccountMoves) Start(_ context.Context, by entity.Acting, to int64, name string, merges []entity.Merge) error {
+	*f.asked = append(*f.asked, fmt.Sprint("start ", by, " to ", to, " ", name, " ", merges))
 	return f.err
 }
 
@@ -471,15 +471,15 @@ func TestMoveWorkspaceRoute(t *testing.T) {
 
 // Everything moves from the account worked on, and the rest is asked there.
 func TestMoveAccountRoutes(t *testing.T) {
-	const path, payload = "/organization/move", `{"accountId":"00000000009","name":"Acme"}`
+	const path, payload = "/organization/move", `{"accountId":"00000000009","name":"Acme","merges":[{"workspaceId":"00000000005","otherId":"00000000006","name":"api"}]}`
 	for _, r := range []struct {
 		method, path, payload string
 		status                int
 		body, asked           string
 	}{
 		{http.MethodGet, path, "", http.StatusOK, `{"state":"moved","accountId":"00000000009"}`, "status {8 7}"},
-		{http.MethodGet, path + "/00000000009", "", http.StatusOK, `{"name":"Acme","refusals":[],"staying":[]}`, "preview {8 7} to 9"},
-		{http.MethodPost, path, payload, http.StatusAccepted, `{"state":"stopping","accountId":"00000000009"}`, "start {8 7} to 9 Acme"},
+		{http.MethodGet, path + "/00000000009", "", http.StatusOK, `{"name":"Acme","refusals":[],"staying":[],"merges":[],"apart":[]}`, "preview {8 7} to 9"},
+		{http.MethodPost, path, payload, http.StatusAccepted, `{"state":"stopping","accountId":"00000000009"}`, "start {8 7} to 9 Acme [{5 6 api 0 false []}]"},
 	} {
 		if status, body, asked := answered(t, nil, r.method, r.path, r.payload); status != r.status || body != r.body || !slices.Equal(asked, []string{r.asked}) {
 			t.Errorf("%s %s: %d %s, asked %q", r.method, r.path, status, body, asked)

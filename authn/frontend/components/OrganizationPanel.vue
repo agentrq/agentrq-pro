@@ -17,10 +17,7 @@
     </div>
 
     <template v-else>
-      <p v-if="arrived" data-test="organization-arrived" role="status" class="p-4 border border-gray-200 dark:border-zinc-800 bg-gray-50 dark:bg-zinc-900 rounded-sm text-xs text-gray-700 dark:text-zinc-300">
-        Everything you had is in this organization now. Your agents are stopped: start them again from
-        <router-link data-test="organization-arrived-machines" to="/machines" class="font-bold underline underline-offset-2 text-gray-900 dark:text-zinc-100">Machines</router-link> or from a workspace.
-      </p>
+      <EverythingArrived v-if="arrived && user" :account-id="user.accountId || user.id" />
       <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div class="space-y-2 min-w-0">
           <label for="organization-name" :class="LABEL">Organization</label>
@@ -80,6 +77,7 @@ import { places } from '../places'
 import { useAddOnPart, useAddOnSentences } from '../said'
 import { switchAccount } from '../switch'
 import { named, sentence } from '../words'
+import EverythingArrived from './EverythingArrived.vue'
 import MoveEverythingSection from './MoveEverythingSection.vue'
 import PeopleSection from './PeopleSection.vue'
 

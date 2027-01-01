@@ -29,6 +29,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq-pro/authn/internal/controller"
+	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -228,7 +229,7 @@ func TestAMoveThatIsLockedOut(t *testing.T) {
 		all := moveAccount(func(context.Context, addon.AccountMove, func(*gorm.DB) error) error {
 			return &pgconn.PgError{Code: code}
 		})
-		if err := all(t.Context(), 1, 2, "Supervisor (Acme)", nil); err == nil || errors.Is(err, controller.ErrBusy) != busy {
+		if err := all(t.Context(), entity.AccountMove{From: 1, To: 2, Supervisor: "Supervisor (Acme)"}, nil); err == nil || errors.Is(err, controller.ErrBusy) != busy {
 			t.Errorf("everything, %s: %v", code, err)
 		}
 	}
@@ -250,9 +251,10 @@ func TestEverythingGoesToAnotherOrganization(t *testing.T) {
 			s.AddWorkspace(800, member, "Loom")
 			s.want(member, member, http.MethodPost, "/workspaces/"+b62(800)+"/tasks", `{"task":{"title":"Weave","createdBy":"human","assignee":"human"}}`, http.StatusCreated, "Weave")
 			const path = "/organization/move"
+			merges := "[]"
 			start := func(person, account, to int64, name string, status int, holds string) {
 				t.Helper()
-				s.want(person, account, http.MethodPost, path, `{"accountId":"`+b62(to)+`","name":"`+name+`"}`, status, holds)
+				s.want(person, account, http.MethodPost, path, `{"accountId":"`+b62(to)+`","name":"`+name+`","merges":`+merges+`}`, status, holds)
 			}
 			s.want(member, member, http.MethodGet, path, "", http.StatusOK, `"state":""`)
 			s.want(member, member, http.MethodGet, path+"/"+b62(there), "", http.StatusOK, `"name":"Ada","refusals":[]`)
@@ -262,6 +264,16 @@ func TestEverythingGoesToAnotherOrganization(t *testing.T) {
 			start(member, member, there, "Personal", http.StatusUnprocessableEntity, "nameNotTyped")
 			start(founder, founder, there, "Ada", http.StatusNotFound, "not found")
 
+			// The one of the same name there is taken in, which the person has to
+			// have seen.
+			s.AddWorkspace(801, there, "Loom")
+			_, body := s.callOn(member, member, http.MethodGet, path+"/"+b62(there), "")
+			var preview struct{ Merges json.RawMessage }
+			if err := json.Unmarshal([]byte(body), &preview); err != nil || !strings.Contains(string(preview.Merges), `{"workspaceId":"`+b62(800)+`","otherId":"`+b62(801)+`","name":"Loom","allowsAll":false,"says":[]}`) {
+				t.Errorf("the merges are in %s, %v", body, err)
+			}
+			start(member, member, there, "Ada", http.StatusConflict, "have changed since you looked")
+			merges = string(preview.Merges)
 			start(member, member, there, "Ada", http.StatusAccepted, `"state":"stopping"`)
 			for until := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 				_, body := s.callOn(member, member, http.MethodGet, path, "")

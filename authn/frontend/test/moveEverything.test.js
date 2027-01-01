@@ -9,6 +9,7 @@ import { createApp, h, nextTick } from 'vue'
 import { forgetUser } from '../../../agentrq/frontend/src/api'
 import { goToAccount } from '../account.js'
 import addOn from '../index.js'
+import { MERGED_KEY } from '../merged'
 import { places } from '../places'
 
 vi.mock('../account.js', () => ({ goToAccount: vi.fn(async () => {}) }))
@@ -29,7 +30,7 @@ describe('moving everything to another organization', () => {
     vi.useFakeTimers()
     state = {
       user: { id: '7' }, move: { state: '' }, asked: [], refused: null,
-      preview: { name: 'Acme', refusals: [], staying: [{ title: 'Teams', names: ['Crew', 'Ops'] }] },
+      preview: { name: 'Acme', refusals: [], staying: [{ title: 'Teams', names: ['Crew', 'Ops'] }], merges: [], apart: [] },
       machines: { machines: [{ id: 'm1', name: 'build-box', online: true, sessions: 2 }, { id: 'm2', hostname: 'laptop', online: false }, { id: 'm3', name: 'idle', online: true }] },
       workspaces: { workspaces: [{ id: 'a' }, { id: 'b' }, { id: 'c' }] },
     }
@@ -56,6 +57,7 @@ describe('moving everything to another organization', () => {
     app?.unmount()
     page?.remove()
     places.value = []
+    sessionStorage.clear()
     vi.unstubAllGlobals()
     vi.useRealTimers()
   })
@@ -110,7 +112,7 @@ describe('moving everything to another organization', () => {
     expect(confirm().disabled).toBe(true)
 
     await agree()
-    expect(state.asked).toEqual([['/organization/move', 'fetch', { accountId: '8', name: 'Acme' }]])
+    expect(state.asked).toEqual([['/organization/move', 'fetch', { accountId: '8', name: 'Acme', merges: [] }]])
     expect(said('move-everything-progress')).toContain('everything then moves to Acme. You can close this page')
     expect(document.activeElement).toBe(one('move-everything-progress'))
     expect(one('move-everything-to')).toBeNull()
@@ -122,6 +124,120 @@ describe('moving everything to another organization', () => {
     state.move = { state: 'moved', accountId: '8' }
     await later()
     expect(goToAccount.mock.calls).toEqual([['8', { page: '/settings?tab=addon-authn-organization&moved=all' }]])
+  })
+
+  const api = { workspaceId: 'w1', otherId: 'x1', name: 'api', allowsAll: true, says: ['Its webhooks send both.'] }
+  const fix = { workspaceId: 'w2', otherId: 'x2', name: 'fix', forkOfId: 'w1', allowsAll: false, says: ['It has a webhook.'] }
+  const web = { workspaceId: 'w3', otherId: 'x3', name: 'web', allowsAll: false, says: [] }
+  const arrive = async () => {
+    app.unmount()
+    page.remove()
+    forgetUser() // the switch loads the app again
+    window.history.replaceState(null, '', '/settings?tab=addon-authn-organization&moved=all')
+    await open()
+    window.history.replaceState(null, '', '/')
+  }
+
+  it('lists what is merged and what is not, agrees to just that, and says it once all is there', async () => {
+    state.preview.merges = [api, fix, web]
+    state.preview.apart = [{ name: 'docs', why: 'It is shared.' }]
+    await open()
+    await look()
+    expect(said('move-everything-merges')).toContain('2 workspaces are merged with the one of the same name there.')
+    expect(said('move-everything-merges')).toContain('with the settings of yours from here. This can’t be undone.')
+    const [first, second] = [...document.querySelectorAll('[data-test="move-everything-merge"]')].map((li) => li.textContent.replace(/\s+/g, ' ').trim())
+    expect(first).toBe('apiIts agent runs every command without asking, from then on also for the tasks of the one there.Its webhooks send both. Fork fixIt has a webhook.')
+    expect(second).toBe('web')
+    expect(said('move-everything-apart')).toBe('Not merged, so you have two of the same name there:docs: It is shared.')
+    expect(one('move-everything-changed')).toBeNull()
+
+    await agree()
+    expect(state.asked[0][2].merges).toEqual([api, fix, web])
+    state.user = { id: '7', accountId: '8' }
+    await arrive()
+    expect(sessionStorage.getItem(MERGED_KEY)).toBeNull()
+    expect(said('organization-merged')).toBe('Merged with the one of the same name that was here: api, fix, web.')
+    // Told once.
+    await arrive()
+    expect(one('organization-arrived')).not.toBeNull()
+    expect(one('organization-merged')).toBeNull()
+  })
+
+  it('tells another account nothing, and moves where the browser keeps nothing', async () => {
+    state.preview.merges = [web]
+    await open()
+    await look()
+    expect(said('move-everything-merges')).toContain('1 workspace is merged')
+    await agree()
+    await arrive() // still account 7
+    expect(one('organization-merged')).toBeNull()
+    expect(sessionStorage.getItem(MERGED_KEY)).toBeNull()
+
+    vi.stubGlobal('sessionStorage', { get getItem() { throw new Error('refused') }, get setItem() { throw new Error('refused') }, get removeItem() { throw new Error('refused') }, clear() {} })
+    state.move = { state: '' }
+    await arrive()
+    await look()
+    await agree()
+    expect(one('move-everything-progress')).not.toBeNull()
+    await arrive()
+    expect(one('organization-arrived')).not.toBeNull()
+    expect(one('organization-merged')).toBeNull()
+  })
+
+  it('has a long list of what was merged scroll by the keyboard', async () => {
+    sessionStorage.setItem(MERGED_KEY, JSON.stringify({ accountId: '7', names: Array.from({ length: 11 }, (_, i) => `w${i}`) }))
+    await open()
+    await arrive()
+    expect(one('organization-merged').getAttribute('tabindex')).toBe('0')
+  })
+
+  it('asks again with the new list when others would be merged as they say yes', async () => {
+    state.preview.merges = [web]
+    await open()
+    await look()
+    state.refused = 'the list has changed'
+    state.preview = { ...state.preview, merges: [web, api] }
+    await agree()
+    expect(said('move-everything-changed')).toContain('so nothing was moved')
+    expect(document.querySelectorAll('[data-test="move-everything-merge"]')).toHaveLength(2)
+    expect(one('move-everything-refused')).toBeNull()
+    // The name has to be typed again.
+    expect(confirm().disabled).toBe(true)
+    state.refused = null
+    await agree()
+    expect(state.asked.at(-1)[2].merges).toEqual([web, api])
+
+    // And once more as the move ends, long after.
+    state.move = { state: 'failed', accountId: '8', why: 'the list has changed' }
+    state.preview = { ...state.preview, merges: [api] }
+    await later()
+    expect(said('move-everything-changed')).toContain('so nothing was moved')
+    expect(sessionStorage.getItem(MERGED_KEY)).toBeNull()
+  })
+
+  it('says why it failed when the list is the same, or cannot be read', async () => {
+    await open()
+    await look()
+    await agree()
+    state.move = { state: 'failed', accountId: '8', why: 'an agent did not stop' }
+    await later()
+    expect(said('move-everything-refused')).toBe('An agent did not stop.')
+    expect(one('confirm-text')).toBeNull()
+
+    // Other words on the same merges are no other merges.
+    state.preview.merges = [web]
+    await look()
+    state.refused = 'an export is running'
+    state.preview = { ...state.preview, merges: [{ ...web, says: ['Its webhooks send both.'] }] }
+    await agree()
+    expect(said('move-everything-refused')).toBe('An export is running.')
+
+    state.refused = null
+    await look()
+    state.refused = 'an import is running'
+    state.preview = null
+    await agree()
+    expect(said('move-everything-refused')).toBe('An import is running.')
   })
 
   it('moves one with nothing on it', async () => {

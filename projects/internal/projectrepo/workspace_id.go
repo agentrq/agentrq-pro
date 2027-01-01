@@ -45,11 +45,7 @@ func (r *repository) MoveWorkspaceID(ctx context.Context, oldID, newID int64) er
 		if err != nil && !errors.Is(err, coredb.ErrNotFound) {
 			return err
 		}
-		newer := tx.Model(&projectmodel.ProjectWorkspace{}).Select("project_id").Where("workspace_id = ?", newID)
-		if err := tx.Where("workspace_id = ? AND project_id IN (?)", oldID, newer).Delete(&projectmodel.ProjectWorkspace{}).Error; err != nil {
-			return err
-		}
-		if err := resetWorkspaceID(tx, 0, oldID, newID); err != nil {
+		if err := joinWorkspaceID(tx, oldID, newID); err != nil {
 			return err
 		}
 		readers := tasksShared(tx, newID).Select("workspace_shares.team_id")

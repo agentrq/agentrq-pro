@@ -4,8 +4,9 @@
 
 // Package accountmove is what the add-ons say of everything in an account
 // before it moves to another: what stays with the organization it leaves, why
-// it cannot go, and whether they keep something on a supervisor. The sign-in
-// add-on moves it and knows none of them.
+// it cannot go, whether they keep something on a supervisor, and which of its
+// workspaces are not merged with one of the same name there. The sign-in add-on
+// moves it and knows none of them.
 package accountmove
 
 import (
@@ -15,6 +16,8 @@ import (
 	"sync"
 
 	"gorm.io/gorm"
+
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // Staying are things that stay, as one list of the page before the move.
@@ -35,6 +38,13 @@ type Part struct {
 	// Uses is whether the add-on keeps something on a workspace that its
 	// deletion would take, asked in the transaction that moves the account.
 	Uses func(tx *gorm.DB, workspaceID int64) (bool, error)
+	// Apart names those of merges that are not to be, each with why. It is asked
+	// as the person looks and again as the account moves, through tx alone.
+	Apart func(tx *gorm.DB, merges []addon.WorkspaceMerge) ([]Word, error)
+	// Merging says what a merge does that the person has to know before.
+	Merging func(tx *gorm.DB, merges []addon.WorkspaceMerge) ([]Word, error)
+
+	name string
 }
 
 var (
@@ -42,11 +52,13 @@ var (
 	parts = map[string]Part{}
 )
 
-// Have sets what the add-on called name says, from its Build on. A zero Part
-// says nothing.
+// Have sets what the add-on called name says, from its Build on, in place of
+// what it said before. A zero Part says nothing. What has to hold while the
+// add-on is off, as its hooks run then too, it sets in its init.
 func Have(name string, p Part) {
 	mu.Lock()
 	defer mu.Unlock()
+	p.name = name
 	parts[name] = p
 }
 

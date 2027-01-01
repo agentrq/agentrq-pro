@@ -133,6 +133,11 @@ func build(h addon.Host) (addon.Parts, error) {
 			return mapper.StayingToEntity(lists), err
 		},
 		Refuses: accountmove.Refuses,
+		Merges: func(ctx context.Context, from, to int64) ([]entity.Merge, []entity.Kept, error) {
+			m, err := accountmove.MergesOf(ctx, h.AccountMerges, from, to)
+			merges, apart := mapper.MergesToEntity(m)
+			return merges, apart, err
+		},
 	})
 	ctrl := controller.New(controller.Params{
 		Accounts:      people,
@@ -201,9 +206,12 @@ func moveWorkspace(move func(ctx context.Context, workspaceID, from, to int64, a
 
 // moveAccount is the server's, asking allowed with the repository on each of
 // its transactions. An account has one person, whose browsers come along.
-func moveAccount(move func(ctx context.Context, m addon.AccountMove, allowed func(tx *gorm.DB) error) error) func(context.Context, int64, int64, string, func(repository.Repository) error) error {
-	return func(ctx context.Context, from, to int64, supervisor string, allowed func(repository.Repository) error) error {
-		err := move(ctx, addon.AccountMove{FromUserID: from, ToUserID: to, SupervisorName: supervisor, OnePerson: true, SupervisorUsed: accountmove.Uses},
+func moveAccount(move func(ctx context.Context, m addon.AccountMove, allowed func(tx *gorm.DB) error) error) func(context.Context, entity.AccountMove, func(repository.Repository) error) error {
+	return func(ctx context.Context, m entity.AccountMove, allowed func(repository.Repository) error) error {
+		err := move(ctx, addon.AccountMove{
+			FromUserID: m.From, ToUserID: m.To, SupervisorName: m.Supervisor, OnePerson: true, SupervisorUsed: accountmove.Uses,
+			Merges: mapper.MergesFromEntity(m.Merges), Apart: accountmove.Apart,
+		},
 			func(tx *gorm.DB) error { return allowed(repository.Within(tx)) })
 		if LockedOut(err) || repository.WrittenMeanwhile(err) {
 			return controller.ErrBusy

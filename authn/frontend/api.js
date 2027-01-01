@@ -107,14 +107,14 @@ export function moveWorkspace(workspaceId, accountId) {
   return post(`/organization/workspaces/${enc(workspaceId)}/move`, 'Failed to move the workspace', { accountId })
 }
 
-/** What moving everything to that account would leave, and why it cannot: `{ name, refusals, staying: [{ title, names }] }`. */
+/** What moving everything to that account would leave, and why it cannot: `{ name, refusals, staying: [{ title, names }], merges: [{ workspaceId, otherId, name, forkOfId?, allowsAll, says }], apart: [{ name, why }] }`. */
 export function previewMove(accountId) {
   return apiCall(`/organization/move/${enc(accountId)}`, 'Failed to look up what would move')
 }
 
-/** Begins to move everything there. `name` is the organization's, which the server checks too. */
-export function moveEverything(accountId, name) {
-  return post('/organization/move', 'Failed to move everything', { accountId, name })
+/** Begins to move everything there. `name` is the organization's, which the server checks too, and `merges` what the preview said: with others nothing moves. */
+export function moveEverything(accountId, name, merges) {
+  return post('/organization/move', 'Failed to move everything', { accountId, name, merges })
 }
 
 /** How far the last move from the account worked on is: `{ state, accountId?, why? }`. */

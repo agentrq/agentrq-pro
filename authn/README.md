@@ -217,8 +217,8 @@ Somebody who is in no organization gets the page at `/no-organization` instead o
 | `DELETE /members/:userId` | Removes a member |
 | `DELETE /membership` | Leaves the organization |
 | `POST /workspaces/:id/move` | `{accountId}`: moves a workspace to another account of the person's. Needs an `X-Requested-With` header |
-| `GET /move/:accountId` | `{name, refusals, staying: [{title, names}]}`: what moving everything to that account of the person's would leave behind, and why it cannot be |
-| `POST /move` | `{accountId, name}`: begins to move everything there, `name` being that organization's name. Needs an `X-Requested-With` header |
+| `GET /move/:accountId` | `{name, refusals, staying: [{title, names}], merges: [{workspaceId, otherId, name, forkOfId, allowsAll, says}], apart: [{name, why}]}`: what moving everything to that account of the person's would leave behind, why it cannot be, and which workspaces it merges or keeps as two |
+| `POST /move` | `{accountId, name, merges}`: begins to move everything there, `name` being that organization's name and `merges` the list the person was shown. If others would be merged by now, nothing moves. Needs an `X-Requested-With` header |
 | `GET /move` | `{state, accountId, why}`: how far the latest move is, `stopping`, `moved`, `failed` or empty |
 
 They work on the account the person is on. A refusal has a `reason`, such as `notAdmin` or `noSeat`, and with `noSeat` the `url` of the page with the plans. A yes that lets nobody in now is refused with `notNow`, and a change while others hold the organization with `busy`: both can be tried again.
@@ -249,8 +249,10 @@ Somebody in two or more organizations has an **Organization** tab in the setting
 Somebody in two or more organizations can also take all they have in one of them to another, on the **Organization** tab of their settings. They choose where to, read what will happen and what stays, and type the organization's name. Each person moves their own account, and nobody another's.
 
 - **Their agents stop first**, on all their machines, and none starts there until the move is over. A machine that is off does not hold it up. They start the agents again themselves afterwards.
-- **Everything goes along**: every workspace, archived ones and forks too, the supervisor, machines, skills, Pano docs, events with their triggers, workflows, presets, Git Sync, Slack channels, shared websites and webhooks. Of two things with the same name both are kept. Ids and addresses stay.
-- **The supervisor** becomes the one of the organization it comes to. The one they had there is deleted if it was never used, and is an ordinary workspace named after the organization otherwise.
+- **Everything goes along**: every workspace, archived ones and forks too, the supervisor, machines, skills, Pano docs, events with their triggers, workflows, presets, Git Sync, Slack channels, shared websites and webhooks. Ids and addresses stay. Of two things with the same name both are kept, except workspaces.
+- **Two workspaces of the same name become one**, and so do their forks of the same name. It holds the tasks, memories, skills and webhooks of both, with the settings of the one that moves. Each is listed before they confirm, with a word on those whose agent runs every command without asking, and on those whose webhooks then send the events of both. It can't be undone. If the list changes before all has moved, nothing moves and they are asked again with the new one.
+- **Not merged** is one whose namesake there is shared with a team, as the team would see the moved tasks. Both stay, and the page says why.
+- **The supervisor** becomes the one of the organization it comes to, and takes in the one they had there.
 - **What is other people's too stays**, and is listed before they confirm: teams, projects, and what they shared with them. They are still in those teams, and a member of the organization, with an empty account. No subscription changes.
 - **All of it moves or nothing does**, also when the server restarts meanwhile. The page can be closed. Older messages and statistics may take a few minutes more to follow.
 - **It is refused** to an organization without a running plan, or whose [limits](../limits/README.md) leave no place for their machines or would delete finished tasks of theirs, with how many. An import, an export or a deletion that is running has to end first. Root's account cannot be moved.

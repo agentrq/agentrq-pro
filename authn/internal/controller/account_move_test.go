@@ -25,14 +25,14 @@ func accountMovesOf(w *town, moved *[]string, why ...string) AccountMoves {
 	return NewAccountMoves(AccountMovesParams{
 		Repository:    w.memory,
 		Organizations: w.organizationsOf(),
-		MoveAccount: func(_ context.Context, from, to int64, supervisor string, allowed func(repository.Repository) error) error {
+		MoveAccount: func(_ context.Context, m entity.AccountMove, allowed func(repository.Repository) error) error {
 			if err := allowed(w.memory); err != nil {
 				return err
 			}
 			if err := w.call("MoveAccount"); err != nil {
 				return err
 			}
-			*moved = append(*moved, fmt.Sprint(from, " ", to, " ", supervisor))
+			*moved = append(*moved, fmt.Sprint(m.From, " ", m.To, " ", m.Supervisor, " ", m.Merges))
 			return nil
 		},
 		AccountMove: func(_ context.Context, account int64) (entity.MoveStatus, error) {
@@ -44,6 +44,9 @@ func accountMovesOf(w *town, moved *[]string, why ...string) AccountMoves {
 		Closed: func(context.Context) ([]int64, error) { return w.broke, w.call("Closed") },
 		Stays: func(_ context.Context, from int64) ([]entity.Staying, error) {
 			return []entity.Staying{{Title: "Teams", Names: []string{fmt.Sprint(from)}}}, w.call("Stays")
+		},
+		Merges: func(_ context.Context, from, to int64) ([]entity.Merge, []entity.Kept, error) {
+			return []entity.Merge{{WorkspaceID: from, OtherID: to, Name: "api"}}, []entity.Kept{{Name: "web", Why: "Shared."}}, w.call("Merges")
 		},
 		Refuses: func(context.Context, int64, int64) ([]string, error) { return why, w.call("Refuses") },
 	})
@@ -62,23 +65,27 @@ func TestEverythingIsMovedToAnotherOrganization(t *testing.T) {
 	if err != nil || preview.Name != "Acme" || len(preview.Refusals) != 0 || fmt.Sprint(preview.Staying) != fmt.Sprintf("[{Teams [%d]}]", bob) {
 		t.Fatalf("previewed %+v, %v", preview, err)
 	}
-	if err := m.Start(ctx, by, bobThere, preview.Name+"x"); !errors.Is(err, ErrNameNotTyped) || len(moved) != 0 {
+	merges := fmt.Sprintf("[{%d %d api 0 false []}]", bob, bobThere)
+	if fmt.Sprint(preview.Merges, preview.Apart) != merges+" [{web Shared.}]" {
+		t.Errorf("would merge %+v, and not %+v", preview.Merges, preview.Apart)
+	}
+	if err := m.Start(ctx, by, bobThere, preview.Name+"x", preview.Merges); !errors.Is(err, ErrNameNotTyped) || len(moved) != 0 {
 		t.Errorf("another name: %v, moved %q", err, moved)
 	}
 	w.calls = nil
-	if err := m.Start(ctx, by, bobThere, " "+preview.Name+" "); err != nil {
+	if err := m.Start(ctx, by, bobThere, " "+preview.Name+" ", preview.Merges); err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.Join(w.calls, " "); !strings.HasSuffix(got, "HoldOrganization HoldOrganization GetMembershipPlace GetMembershipPlace MoveAccount") {
 		t.Errorf("asked %s", got)
 	}
-	if want := fmt.Sprint(bob, " ", bobThere, " Supervisor (", preview.Name, ")"); !slices.Equal(moved, []string{want}) {
+	if want := fmt.Sprint(bob, " ", bobThere, " Supervisor (", preview.Name, ") ", merges); !slices.Equal(moved, []string{want}) {
 		t.Errorf("moved %q, want %q", moved, want)
 	}
 	if want := fmt.Sprint(ActionAccountMove, " ", bob); !slices.Equal(w.counted, []string{want}) {
 		t.Errorf("counted %q", w.counted)
 	}
-	if got := log.String(); !strings.Contains(got, `"action":"organization.account.move"`) || !strings.Contains(got, `"to_organization_id"`) {
+	if got := log.String(); !strings.Contains(got, `"action":"organization.account.move"`) || !strings.Contains(got, `"to_organization_id"`) || !strings.Contains(got, `"merges":1`) {
 		t.Errorf("logged %s", got)
 	}
 	if s, err := m.Status(ctx, by); err != nil || s.State != addon.AccountMoveMoved || s.To != bob+1 {
@@ -119,11 +126,11 @@ func TestEverythingIsNotMoved(t *testing.T) {
 		by := entity.Acting{PersonID: c.person, AccountID: c.from}
 		if c.refused != "" {
 			p, err := m.Preview(ctx, by, c.to)
-			if err != nil || strings.Join(p.Refusals, " ") != c.refused {
+			if err != nil || strings.Join(p.Refusals, " ") != c.refused || len(p.Merges) != 0 {
 				t.Errorf("%s: previewed %q, %v", name, p.Refusals, err)
 			}
 		}
-		err := m.Start(ctx, by, c.to, name0)
+		err := m.Start(ctx, by, c.to, name0, nil)
 		if c.refused == "" && !errors.Is(err, c.want) || c.refused != "" && !refusal(err, c.refused) || len(moved) != 0 || len(w.counted) != 0 {
 			t.Errorf("%s: %v, moved %q, counted %q", name, err, moved, w.counted)
 		}
@@ -136,9 +143,9 @@ func TestEverythingIsNotMoved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.failing(t, func() error { return m.Start(ctx, by, bobThere, p.Name) },
+	w.failing(t, func() error { return m.Start(ctx, by, bobThere, p.Name, nil) },
 		"ListJoined", "Closed", "Refuses", "GetMembershipPlace", "HoldOrganization", "MoveAccount")
-	w.failing(t, func() error { _, err := m.Preview(ctx, by, bobThere); return err }, "ListJoined", "Closed", "Refuses", "Stays")
+	w.failing(t, func() error { _, err := m.Preview(ctx, by, bobThere); return err }, "ListJoined", "Closed", "Refuses", "Stays", "Merges")
 	if len(moved) != 0 {
 		t.Errorf("moved %q", moved)
 	}

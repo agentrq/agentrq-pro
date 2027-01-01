@@ -6,6 +6,7 @@ package mapper
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
@@ -15,13 +16,33 @@ import (
 
 func TestAMoveAsTheAPIAnswersIt(t *testing.T) {
 	for want, v := range map[string]any{
-		`{"name":"Acme","refusals":[],"staying":[]}`:                                    MovePreviewToView(entity.MovePreview{Name: "Acme"}),
-		`{"name":"","refusals":["No."],"staying":[{"title":"Teams","names":["Crew"]}]}`: MovePreviewToView(entity.MovePreview{Refusals: []string{"No."}, Staying: StayingToEntity([]accountmove.Staying{{Title: "Teams", Names: []string{"Crew"}}})}),
+		`{"name":"Acme","refusals":[],"staying":[],"merges":[],"apart":[]}`:                                    MovePreviewToView(entity.MovePreview{Name: "Acme"}),
+		`{"name":"","refusals":["No."],"staying":[{"title":"Teams","names":["Crew"]}],"merges":[],"apart":[]}`: MovePreviewToView(entity.MovePreview{Refusals: []string{"No."}, Staying: StayingToEntity([]accountmove.Staying{{Title: "Teams", Names: []string{"Crew"}}})}),
 		`{"state":""}`: MoveStatusToView(MoveStatusToEntity(addon.AccountMoveStatus{})),
 		`{"state":"failed","accountId":"00000000009","why":"Busy."}`: MoveStatusToView(MoveStatusToEntity(addon.AccountMoveStatus{State: addon.AccountMoveFailed, ToUserID: 9, Why: "Busy."})),
 	} {
 		if got, err := json.Marshal(v); err != nil || string(got) != want {
 			t.Errorf("%s, %v, want %s", got, err, want)
 		}
+	}
+}
+
+// What the page is given of the merges is what it sends back, and the server
+// gets the same as it said.
+func TestMergesComeBackAsTheyWere(t *testing.T) {
+	said := []addon.WorkspaceMerge{{WorkspaceID: 5, OtherID: 6, Name: "api", AllowsAll: true}, {WorkspaceID: 7, OtherID: 8, Name: "fix", ForkOfID: 5}}
+	merges, apart := MergesToEntity(accountmove.Merges{
+		Merged: []accountmove.Merge{{WorkspaceMerge: said[0], Says: []string{"Sends."}}, {WorkspaceMerge: said[1]}},
+		Apart:  []accountmove.Kept{{Name: "web", Why: "Shared."}},
+	})
+	page := MovePreviewToView(entity.MovePreview{Merges: merges, Apart: apart})
+	got, err := json.Marshal(page)
+	want := `{"name":"","refusals":[],"staying":[],"merges":[{"workspaceId":"00000000005","otherId":"00000000006","name":"api","allowsAll":true,"says":["Sends."]},` +
+		`{"workspaceId":"00000000007","otherId":"00000000008","name":"fix","forkOfId":"00000000005","allowsAll":false,"says":[]}],"apart":[{"name":"web","why":"Shared."}]}`
+	if err != nil || string(got) != want {
+		t.Errorf("%s, %v, want %s", got, err, want)
+	}
+	if back := MergesFromEntity(MergesFromView(page.Merges)); !slices.Equal(back, said) {
+		t.Errorf("back came %+v, want %+v", back, said)
 	}
 }

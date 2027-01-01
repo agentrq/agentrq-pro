@@ -313,7 +313,7 @@ func (p OrganizationParams) moveAccount(c fiber.Ctx) error {
 	ctx, cancel := p.Request(c)
 	defer cancel()
 	to := monoflake.IDFromBase62(rq.AccountID).Int64()
-	if err := p.AccountMoves.Start(ctx, p.acting(c), to, rq.Name); err != nil {
+	if err := p.AccountMoves.Start(ctx, p.acting(c), to, rq.Name, mapper.MergesFromView(rq.Merges)); err != nil {
 		return failed(c, err, "an account could not be moved to another organization")
 	}
 	return c.Status(fiber.StatusAccepted).JSON(mapper.MoveStatusToView(entity.MoveStatus{State: addon.AccountMoveStopping, To: to}))

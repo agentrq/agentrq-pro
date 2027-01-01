@@ -15,7 +15,7 @@
       Your agents are being stopped, and everything then moves to <span class="font-semibold break-words">{{ movingTo }}</span>. You can close this page: it goes on by itself.
     </p>
 
-    <form v-else class="space-y-3" @submit.prevent="look">
+    <form v-else class="space-y-3" @submit.prevent="ask()">
       <p id="move-everything-help" :class="HELP">All your workspaces, your supervisor and your machines go to another organization you are in. You stay a member here, with an empty account.</p>
       <div class="flex flex-col sm:flex-row gap-2">
         <select v-model="to" data-test="move-everything-to" required aria-label="Organization to move everything to" :disabled="busy"
@@ -33,7 +33,9 @@
     <DeleteModal :show="!!plan" title="Move everything?" :confirm-text="plan?.name" confirm-label="Move everything" @close="plan = null" @confirm="start">
       <template #icon><svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 8l4 4m0 0l-4 4m4-4H3" /></svg></template>
       <template v-if="plan">
-        <p data-test="move-everything-goes">{{ amount(plan.workspaces, 'workspace') }}, archived ones and forks too, and all else that is yours here move to <span class="text-black dark:text-white font-semibold break-words">{{ plan.name }}</span>. Your supervisor becomes the one there. If you used the one you have there, it stays as an ordinary workspace.</p>
+        <p v-if="plan.changed" data-test="move-everything-changed" role="alert" class="text-black dark:text-white font-semibold">What would be merged has changed since you looked, so nothing was moved. This is how it is now.</p>
+        <p data-test="move-everything-goes">{{ amount(plan.workspaces, 'workspace') }}, archived ones and forks too, and all else that is yours here move to <span class="text-black dark:text-white font-semibold break-words">{{ plan.name }}</span>. Your supervisor becomes the one there.</p>
+        <MergesList :merges="plan.merges" :apart="plan.apart" />
         <div data-test="move-everything-machines">
           <p><span class="text-black dark:text-white font-semibold">All your agents stop.</span> After the move you have to start them again yourself.<template v-if="plan.machines.length"> Your machines come along:</template></p>
           <ul v-if="plan.machines.length" class="mt-1 list-disc pl-5 max-h-32 overflow-y-auto" tabindex="0" aria-label="Your machines">
@@ -63,7 +65,9 @@ import { ERROR, HELP, SECONDARY_BUTTON, fieldClass } from '../../../agentrq/fron
 import { goToAccount } from '../account'
 import { fetchMove, moveEverything, previewMove } from '../api'
 import { places } from '../places'
+import { forgetMerged, keepMerged } from '../merged'
 import { amount, sentence } from '../words'
+import MergesList from './MergesList.vue'
 
 // How often the page asks how far the move is.
 const EVERY_MS = 1000
@@ -80,15 +84,25 @@ const refusals = ref([])
 // What the person is asked to confirm, null while they are not.
 const plan = ref(null)
 
-async function look() {
+// What the person last said yes to: where to, and the merges as they saw them.
+let agreed = null
+// What the add-ons say of them is not what the server compares.
+const compared = (merges) => JSON.stringify(merges.map(({ says, ...m }) => m))
+
+// Shows what would happen. why is what the server said as it did not move: if
+// other workspaces would be merged by now that is why, and the person is asked
+// again, with the new list.
+async function ask(why = '') {
   busy.value = true
   refusals.value = []
   try {
     const [preview, { machines }, { workspaces }] = await Promise.all([previewMove(to.value), fetchMachines(), fetchWorkspaces(true)])
+    const changed = !!why && compared(preview.merges) !== compared(agreed.merges)
     if (preview.refusals.length) refusals.value = preview.refusals.map(sentence)
-    else plan.value = { ...preview, machines: machines || [], workspaces: (workspaces || []).length }
+    else if (why && !changed) refusals.value = [sentence(why)]
+    else plan.value = { ...preview, changed, machines: machines || [], workspaces: (workspaces || []).length }
   } catch (err) {
-    refusals.value = [sentence(err.message)]
+    refusals.value = [sentence(why || err.message)]
   }
   busy.value = false
 }
@@ -97,16 +111,16 @@ const movingTo = ref('')
 const progress = useTemplateRef('progress')
 
 async function start() {
-  const { name } = plan.value
+  const { name, merges } = plan.value
+  agreed = { merges }
   plan.value = null
   busy.value = true
   try {
-    await moveEverything(to.value, name)
+    await moveEverything(to.value, name, merges)
   } catch (err) {
-    refusals.value = [sentence(err.message)]
-    busy.value = false
-    return
+    return ask(err.message)
   }
+  keepMerged(to.value, merges.map((m) => m.name))
   busy.value = false
   movingTo.value = name
   await nextTick()
@@ -132,6 +146,8 @@ function follow(account) {
     if (!move || move.state === 'stopping') return follow(account)
     if (move.state === 'failed') {
       movingTo.value = ''
+      forgetMerged()
+      if (agreed) return ask(move.why)
       refusals.value = [sentence(move.why)]
       return
     }

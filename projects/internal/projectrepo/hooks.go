@@ -117,8 +117,12 @@ func Hooks(slot *HookSlot) addon.Hooks {
 		// added before that is deleted here, and none can be after.
 		WorkspaceDeleted: deleteWorkspaceProjects,
 		WorkspaceIDReset: resetWorkspaceID,
-		AccountDeleted:   forgetImportedNames,
-		AccountIDReset:   MoveAccountID,
+		// Its tasks keep their ids, and with them their issues.
+		WorkspaceMerged: func(tx *gorm.DB, _, workspaceID, otherID int64) error {
+			return joinWorkspaceID(tx, otherID, workspaceID)
+		},
+		AccountDeleted: forgetImportedNames,
+		AccountIDReset: MoveAccountID,
 		// After the doc's row, whose lock a link's add waits on: its links in
 		// every team go, Teams on or off. Its owner's teams are told from its
 		// pano.deleted event, the shares that named them gone.
@@ -243,6 +247,16 @@ var workspaceColumns = []struct {
 	{projectmodel.IssueActivity{}, "by_workspace_id"},
 	{projectmodel.IssueLink{}, "by_workspace_id"},
 	{projectmodel.IssueBlocker{}, "created_by_workspace_id"},
+}
+
+// joinWorkspaceID is resetWorkspaceID to an id that has a place on projects of
+// its own: where both are on one, that of newID stays.
+func joinWorkspaceID(tx *gorm.DB, oldID, newID int64) error {
+	newer := tx.Model(&projectmodel.ProjectWorkspace{}).Select("project_id").Where("workspace_id = ?", newID)
+	if err := tx.Where("workspace_id = ? AND project_id IN (?)", oldID, newer).Delete(&projectmodel.ProjectWorkspace{}).Error; err != nil {
+		return err
+	}
+	return resetWorkspaceID(tx, 0, oldID, newID)
 }
 
 // resetWorkspaceID moves what the workspace's agent created, and the

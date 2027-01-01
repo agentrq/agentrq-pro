@@ -9,6 +9,7 @@
 // names, does not count.
 import { ensureSupervisorWorkspace, fetchUser, fetchWorkspaces } from '../../agentrq/frontend/src/api'
 import { useWorkspaceStore } from '../../agentrq/frontend/src/stores/workspaceStore'
+import { forgetMerged } from './merged'
 
 let asked = ''
 
@@ -29,5 +30,6 @@ export const supervisorPart = {
   },
   forgetPerson() {
     asked = ''
+    forgetMerged()
   },
 }

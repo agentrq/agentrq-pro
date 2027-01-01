@@ -11,6 +11,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/internal/accountmove"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // MoveAccount ends what an account shared with teams, in tx, once all it has is
@@ -65,6 +66,25 @@ func (r *Repo) Staying(ctx context.Context, account int64) ([]accountmove.Stayin
 			some.Names = append(some.Names, row.Name+" ("+row.TeamName+")")
 		}
 		out = append(out, some)
+	}
+	return out, nil
+}
+
+// SharedApart keeps two workspaces of one name as two where the one that is
+// there already is shared with a team: its people would see the tasks that
+// come. This is the one place that decides it. A share of the one that moves
+// ends with the move, so it keeps nothing apart. It holds while Teams is off,
+// when the shares are there and only nobody sees them.
+func SharedApart(tx *gorm.DB, merges []addon.WorkspaceMerge) ([]accountmove.Word, error) {
+	var out []accountmove.Word
+	for _, m := range merges {
+		var n int64
+		if err := tx.Model(&teammodel.WorkspaceShare{}).Where("workspace_id = ?", m.OtherID).Count(&n).Error; err != nil {
+			return nil, err
+		}
+		if n > 0 {
+			out = append(out, accountmove.Word{WorkspaceID: m.WorkspaceID, Says: "The one there is shared with a team, which would see your tasks."})
+		}
 	}
 	return out, nil
 }

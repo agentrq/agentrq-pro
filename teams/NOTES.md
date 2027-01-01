@@ -202,6 +202,12 @@ account skills are in [AgentRQ's notes on skills](https://github.com/agentrq/age
 - **A start holds only the workspaces with a row to move**, as `SetWorkspaceShare`
   does, so no share made meanwhile brings a second team's mission.
 
+## Two workspaces that become one (`teamrepo/account_move.go`, `WorkspaceMerged`)
+
+- **Only a share of the one already there keeps them apart** (`SharedApart`):
+  its team would see the moved tasks. The moved one's share ends with the move
+  before they are merged, so it counts for nothing.
+
 ## An account whose id is reset (`teamrepo/account_id.go`, `internal/accountid`)
 
 - **The server moves root's account to id 1, and Teams' rows go with it**, in

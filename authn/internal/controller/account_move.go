@@ -41,9 +41,10 @@ type (
 		// cannot be.
 		Preview(ctx context.Context, by entity.Acting, to int64) (entity.MovePreview, error)
 		// Start begins the move to the account to, once name is the name of its
-		// organization. ErrNoAccount is an account that is not by's. The server
+		// organization. ErrNoAccount is an account that is not by's. merges are
+		// those of the preview: nothing moves if they are others now. The server
 		// goes on with it after Start has answered.
-		Start(ctx context.Context, by entity.Acting, to int64, name string) error
+		Start(ctx context.Context, by entity.Acting, to int64, name string, merges []entity.Merge) error
 		// Status is how far the latest move from the account by works on is.
 		Status(ctx context.Context, by entity.Acting) (entity.MoveStatus, error)
 	}
@@ -53,13 +54,15 @@ type (
 		Repository    repository.Repository
 		Organizations Organizations
 		// MoveAccount, AccountMove and Count are the server's, as addon.Host has
-		// them; allowed is asked in each transaction that changes something, and
-		// the supervisor that was there is called supervisor from then on.
-		MoveAccount func(ctx context.Context, from, to int64, supervisor string, allowed func(repository.Repository) error) error
+		// them; allowed is asked in each transaction that changes something.
+		MoveAccount func(ctx context.Context, m entity.AccountMove, allowed func(repository.Repository) error) error
 		AccountMove func(ctx context.Context, account int64) (entity.MoveStatus, error)
 		Count       func(ctx context.Context, c addon.Count)
 		// Closed are the accounts that cannot work for want of a plan.
 		Closed func(ctx context.Context) ([]int64, error)
+		// Merges are the workspaces that would be merged, and those that stay
+		// beside one of their name.
+		Merges func(ctx context.Context, from, to int64) ([]entity.Merge, []entity.Kept, error)
 		// Stays and Refuses are what the other add-ons say of a move.
 		Stays   func(ctx context.Context, from int64) ([]entity.Staying, error)
 		Refuses func(ctx context.Context, from, to int64) ([]string, error)
@@ -81,6 +84,12 @@ func (a *accountMoves) Preview(ctx context.Context, by entity.Acting, to int64) 
 		return entity.MovePreview{}, err
 	}
 	if out.Staying, err = a.Stays(ctx, by.AccountID); err != nil {
+		return entity.MovePreview{}, err
+	}
+	if len(out.Refusals) > 0 {
+		return out, nil
+	}
+	if out.Merges, out.Apart, err = a.Merges(ctx, by.AccountID, to); err != nil {
 		return entity.MovePreview{}, err
 	}
 	return out, nil
@@ -120,7 +129,7 @@ func (a *accountMoves) refusals(ctx context.Context, by entity.Acting, to int64)
 	return a.Refuses(ctx, by.AccountID, to)
 }
 
-func (a *accountMoves) Start(ctx context.Context, by entity.Acting, to int64, name string) error {
+func (a *accountMoves) Start(ctx context.Context, by entity.Acting, to int64, name string, merges []entity.Merge) error {
 	place, err := a.target(ctx, by, to)
 	if err != nil {
 		return err
@@ -141,14 +150,14 @@ func (a *accountMoves) Start(ctx context.Context, by entity.Acting, to int64, na
 	}
 	// Asked again as the move ends, when the request is long over.
 	later := context.WithoutCancel(ctx)
-	if err := a.MoveAccount(ctx, by.AccountID, to, supervisorOf(place.Name), func(tx repository.Repository) error {
+	if err := a.MoveAccount(ctx, entity.AccountMove{From: by.AccountID, To: to, Supervisor: supervisorOf(place.Name), Merges: merges}, func(tx repository.Repository) error {
 		return holdPlaces(later, tx, places, by.PersonID, by.AccountID, to)
 	}); err != nil {
 		return err
 	}
 	a.Count(ctx, addon.Count{Action: ActionAccountMove, UserID: by.PersonID, Actor: "human"})
 	line(ctx, AuditAccountMove, places[0]).Str("to_organization_id", monoflake.ID(places[1]).String()).
-		Str("user_id", monoflake.ID(by.PersonID).String()).Msg("the move of everything of an account to another organization began")
+		Str("user_id", monoflake.ID(by.PersonID).String()).Int("merges", len(merges)).Msg("the move of everything of an account to another organization began")
 	return nil
 }
 

@@ -12,6 +12,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // moveRows seeds the team core, which the account 10 is in and 11 joins, with
@@ -110,4 +111,26 @@ func TestMoveAccountFails(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A workspace is not merged into by one of its name while it is shared with a
+// team. A share of the one that comes ends, and keeps nothing apart.
+func TestSharedApart(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, _ *Repo) {
+		moveRows(t, db)
+		if err := db.Where("workspace_id = ?", 101).Delete(&teammodel.WorkspaceShare{}).Error; err != nil {
+			t.Fatal(err)
+		}
+		merges := []addon.WorkspaceMerge{{WorkspaceID: 101, OtherID: 102, Name: "api"}, {WorkspaceID: 102, OtherID: 101, Name: "web"}}
+		got, err := SharedApart(db, merges)
+		if want := "[{101 The one there is shared with a team, which would see your tasks.}]"; err != nil || fmt.Sprint(got) != want {
+			t.Errorf("apart %v, %v, want %s", got, err, want)
+		}
+		if err := db.Migrator().DropTable(&teammodel.WorkspaceShare{}); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := SharedApart(db, merges); err == nil {
+			t.Errorf("unread: %v", got)
+		}
+	})
 }
