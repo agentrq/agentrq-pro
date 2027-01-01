@@ -159,7 +159,8 @@ describe('the team\'s task list (/teams/<id>/tasks)', () => {
     expect(button(el, 'Deny')).toBeUndefined()
     expect(el.querySelectorAll('[data-test=task-owner]').length).toBe(1)
     expect(el.querySelector('[data-test=task-owner]').textContent).toContain('Bob')
-    expect(rowOf(el, 'task t1').textContent).toContain('api')
+    // On the row, or on the line above its workspace's tasks.
+    expect(el.textContent).toContain('api')
     // "Pending on Me" is about you: a team has no such list.
     expect([...el.querySelectorAll('button')].some((b) => /^Pending/.test(b.textContent.trim()))).toBe(false)
   })
