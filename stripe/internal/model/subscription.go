@@ -76,6 +76,9 @@ type Admin struct{ OrganizationID, UserID int64 }
 // Account is the one that people work on in an organization.
 type Account struct{ OrganizationID, ID int64 }
 
+// Place is the organization that an account is in, and whose the account is.
+type Place struct{ OrganizationID, UserID int64 }
+
 // FreeDates are when the Free plan ends and when the data is deleted after it,
 // null for never.
 type FreeDates struct{ EndsAt, DeletesAt *time.Time }

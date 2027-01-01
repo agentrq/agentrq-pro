@@ -19,14 +19,17 @@ import (
 // theirs: each takes the repository on that transaction.
 
 var (
-	agents   = counted(controller.Agents, controller.CountAgents)
-	machines = counted(controller.Machines, controller.CountMachines)
+	agents   = counted(controller.Agents, controller.CountAgents, controller.CountAgentsBy)
+	machines = counted(controller.Machines, controller.CountMachines, controller.CountMachinesBy)
 )
 
-// counted is kind with its count.
-func counted(kind limit.Kind, count func(context.Context, repository.Repository, int64) (int64, error)) limit.Kind {
+// counted is kind with its count, of one account and of each of several.
+func counted(kind limit.Kind, count func(context.Context, repository.Repository, int64) (int64, error), each func(context.Context, repository.Repository, []int64) (map[int64]int64, error)) limit.Kind {
 	kind.Count = func(tx *gorm.DB, account int64) (int64, error) {
 		return count(repository.ContextOf(tx), repository.Within(tx), account)
+	}
+	kind.CountEach = func(tx *gorm.DB, accounts []int64) (map[int64]int64, error) {
+		return each(repository.ContextOf(tx), repository.Within(tx), accounts)
 	}
 	return kind
 }

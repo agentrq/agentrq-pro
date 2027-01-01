@@ -488,6 +488,10 @@ func TestOrganizationAccounts(t *testing.T) {
 		if _, _, err := AccountOf(s.db, 9); !errors.Is(err, ErrNotFound) {
 			t.Errorf("a person with no account of that id: %v", err)
 		}
+		want := []model.AccountPlace{{ID: 7, UserID: 7, OrganizationID: 70}, {ID: 90, UserID: 8, OrganizationID: 70}, {ID: 91, UserID: 9, OrganizationID: 70}}
+		if got, err := AccountsOf(s.db, []int64{91, 90, 9, 7}); err != nil || !slices.Equal(got, want) {
+			t.Errorf("of several: %+v, %v", got, err)
+		}
 		// A person's new id reaches both.
 		s.must(s.SaveMemberUser(ctx, 7, 70))
 		for _, account := range []int64{7, 92} {

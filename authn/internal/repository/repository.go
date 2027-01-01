@@ -225,6 +225,15 @@ func AccountOf(db *gorm.DB, accountID int64) (personID, organizationID int64, er
 	return found[0].UserID, found[0].OrganizationID, nil
 }
 
+// AccountsOf is AccountOf for each of accountIDs; one that is in no
+// organization is left out. A membership comes before a frozen account of the
+// same id, as AccountOf has it.
+func AccountsOf(db *gorm.DB, accountIDs []int64) (out []model.AccountPlace, err error) {
+	err = db.Raw("SELECT id, user_id, organization_id, 0 AS frozen FROM addon_authn_members WHERE id IN ? UNION ALL SELECT id, user_id, organization_id, 1 AS frozen FROM addon_authn_frozen WHERE id IN ? ORDER BY frozen, id",
+		accountIDs, accountIDs).Scan(&out).Error
+	return out, err
+}
+
 // HoldPersonal holds the organization of the account until tx ends, and is
 // whether it has one. The write changes nothing: on Postgres it locks the row,
 // and on SQLite it takes the one writer's lock.

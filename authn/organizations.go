@@ -12,6 +12,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/authn/internal/handler"
+	"github.com/agentrq/agentrq-pro/authn/internal/model"
 	"github.com/agentrq/agentrq-pro/authn/internal/repository"
 	colleagues "github.com/agentrq/agentrq-pro/internal/organization"
 )
@@ -64,6 +65,16 @@ const ErrNoMembership = repository.ErrNotFound
 // is in, frozen or not; ErrNoMembership when it is in none.
 func AccountOf(db *gorm.DB, accountID int64) (personID, organizationID int64, err error) {
 	return repository.AccountOf(db, accountID)
+}
+
+// AccountPlace is an account, whose it is and the organization it is in.
+type AccountPlace = model.AccountPlace
+
+// AccountsOf is AccountOf for each of accountIDs, in one query; one that is in
+// no organization is left out. One that is there twice has the one that
+// AccountOf says first.
+func AccountsOf(db *gorm.DB, accountIDs []int64) ([]AccountPlace, error) {
+	return repository.AccountsOf(db, accountIDs)
 }
 
 // CountPlaces is how many are in the organization, and how many are invited to

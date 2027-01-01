@@ -19,6 +19,9 @@ var Projects = limit.Kind{Key: "projects", Label: "Projects", Help: "Projects of
 	Free: "Archive or delete", Else: "leave a team", Note: "Every project of your teams counts, whoever made it.",
 	Category: limit.TeamsAndProjects, Order: 40, Count: func(tx *gorm.DB, account int64) (n int64, err error) {
 		return n, tx.Model(&projectmodel.Project{}).Where("status <> ? AND team_id IN (?)", projectmodel.ProjectStatusArchived, teamsOf(tx, account)).Count(&n).Error
+	}, CountEach: func(tx *gorm.DB, accounts []int64) (map[int64]int64, error) {
+		return limit.CountByAccount(tx.Table("(?) AS m", teams.Members(tx).Where("user_id IN ?", accounts)).
+			Joins("JOIN (?) AS p ON p.team_id = m.team_id", tx.Model(&projectmodel.Project{}).Select("team_id").Where("status <> ?", projectmodel.ProjectStatusArchived)))
 	}}
 
 // takePlace asks for a place for the project tx has just made in the team, or

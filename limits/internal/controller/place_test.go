@@ -6,6 +6,7 @@ package controller
 
 import (
 	"errors"
+	"maps"
 	"slices"
 	"testing"
 
@@ -270,6 +271,12 @@ func TestKinds(t *testing.T) {
 	}
 	if n, err := CountMachines(ctx, &fake{}, 3); err != nil || n != 6 {
 		t.Errorf("machines: %d, %v", n, err)
+	}
+	if n, err := CountAgentsBy(ctx, &fake{}, []int64{3, 4}); err != nil || !maps.Equal(n, map[int64]int64{3: 3, 4: 4}) {
+		t.Errorf("agents of each: %v, %v", n, err)
+	}
+	if n, err := CountMachinesBy(ctx, &fake{}, []int64{3, 4}); err != nil || !maps.Equal(n, map[int64]int64{3: 6, 4: 8}) {
+		t.Errorf("machines of each: %v, %v", n, err)
 	}
 	if !IsMachine(addon.ObjectMachine) || IsMachine(addon.ObjectWorkspace) {
 		t.Error("only a machine takes a machine's place")

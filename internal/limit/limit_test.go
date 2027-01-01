@@ -8,12 +8,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"testing"
 
+	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 
+	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -262,6 +266,61 @@ func TestCount(t *testing.T) {
 		if n, err := Count(nil, key, 7); err != nil || n != -1 {
 			t.Errorf("counted %d of %s, %v", n, key, err)
 		}
+	}
+}
+
+// Of several accounts: as an add-on answers for all at once, or one by one
+// where it does not.
+func TestOfEach(t *testing.T) {
+	t.Cleanup(func() { HavePlans(nil) })
+	down, asked := errors.New("down"), 0
+	all := []int64{7, 8}
+	if p, err := PlansOf(nil, all); err != nil || !maps.Equal(p, map[int64]Plan{7: {}, 8: {}}) {
+		t.Errorf("without plans: %v, %v", p, err)
+	}
+	HavePlans(&Plans{Of: func(_ *gorm.DB, account int64) (Plan, error) {
+		asked++
+		if account == 9 {
+			return Plan{}, down
+		}
+		return Plan{ID: 2, Agents: account}, nil
+	}})
+	want := map[int64]Plan{7: {ID: 2, Agents: 7}, 8: {ID: 2, Agents: 8}}
+	if p, err := PlansOf(nil, all); err != nil || !maps.Equal(p, want) || asked != 2 {
+		t.Errorf("one by one: %v, %v, asked %d times", p, err, asked)
+	}
+	if _, err := PlansOf(nil, []int64{9}); err != down {
+		t.Errorf("one that cannot be read: %v", err)
+	}
+	plans.Load().OfEach = func(_ *gorm.DB, accounts []int64) (map[int64]Plan, error) { return want, nil }
+	if p, err := PlansOf(nil, all); err != nil || !maps.Equal(p, want) || asked != 3 {
+		t.Errorf("all at once: %v, %v, asked %d times", p, err, asked)
+	}
+
+	at := Category{"All", "All there is."}
+	one := func(_ *gorm.DB, account int64) (int64, error) { return account, nil }
+	only(t, Kind{Key: "things", Label: "Things", Help: "All.", Free: "Drop", Category: at, Count: one},
+		Kind{Key: "rows", Label: "Rows", Help: "All.", Free: "Drop", Category: at, Count: one, CountEach: func(*gorm.DB, []int64) (map[int64]int64, error) { return map[int64]int64{8: 1}, nil }})
+	for key, want := range map[string]map[int64]int64{"things": {7: 7, 8: 8}, "rows": {8: 1}, "nothing": {7: -1, 8: -1}} {
+		if n, err := CountEach(nil, key, all); err != nil || !maps.Equal(n, want) {
+			t.Errorf("counted %v of %s, %v", n, key, err)
+		}
+	}
+}
+
+func TestCountByAccount(t *testing.T) {
+	db, err := columnstest.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CountByAccount(db.Table("things")); err == nil {
+		t.Error("counted without a table")
+	}
+	if err := errors.Join(db.Exec("CREATE TABLE things (user_id INTEGER)").Error, db.Exec("INSERT INTO things VALUES (7), (7), (8), (9)").Error); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := CountByAccount(db.Table("things").Where("user_id < 9")); err != nil || !maps.Equal(n, map[int64]int64{7: 2, 8: 1}) {
+		t.Errorf("counted %v, %v", n, err)
 	}
 }
 
