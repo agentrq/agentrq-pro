@@ -162,15 +162,31 @@ test.describe('sign-in', () => {
     await save(context, 'authn', { invitePeople: true })
     await server.start()
     await signIn(page)
-    const post = async (path, data) => {
-      const res = await context.request.post(`${server.url}${API}${path}`, { headers, data })
+    // As a page of that account asks; '' is one's own. A person makes only so
+    // many workspaces at once.
+    const post = async (path, data, account = '') => {
+      let res
+      await expect.poll(async () => {
+        res = await context.request.post(`${server.url}${API}${path}`, { headers: { ...headers, 'X-Real-IP': clientAddress(), ...(account && { 'X-AgentRQ-Page-Account': account }) }, data })
+        return res.status()
+      }).not.toBe(429)
       expect(res.ok(), await res.text()).toBe(true)
       return res.json()
     }
-    const { workspace } = await post('/workspaces', { workspace: { name: 'Yarn', description: 'Spins' } })
+    const { workspace } = await post('/workspaces', { workspace: { name: 'Yarn', description: 'Spins', allowAllCommands: true } })
     await post(`/workspaces/${workspace.id}/tasks`, { task: { title: 'Spin some wool', body: 'In green', createdBy: 'human', assignee: 'human' } })
     await post('/machines/enroll', { code: (await post('/machines/codes', {})).code, name: 'build-box' })
-    await post('/organization', { name: 'Spinners' })
+    const made = await post('/organization', { name: 'Spinners' })
+    // One of the same name is there, and its agent runs no command unasked.
+    const there = async (path, data) => {
+      await post('/auth/refresh/account', { accountId: made.accountId })
+      const answer = await post(path, data, made.accountId)
+      await post('/auth/refresh/account', { accountId: '' }, made.accountId)
+      return answer
+    }
+    const { workspace: theirs } = await there('/workspaces', { workspace: { name: 'Yarn', description: 'Winds' } })
+    await there(`/workspaces/${theirs.id}/tasks`, { task: { title: 'Wind a ball', body: 'Tight', createdBy: 'human', assignee: 'human' } })
+    await post('/workspaces', { workspace: { name: 'Dye', description: 'Colors' } })
 
     await page.goto(`${server.url}/settings?tab=addon-authn-organization`)
     const where = page.getByLabel('Organization to move everything to')
@@ -182,21 +198,36 @@ test.describe('sign-in', () => {
     const dialog = page.getByRole('dialog', { name: 'Move everything?' })
     await expect(dialog.getByTestId('move-everything-goes')).toContainText('move to Spinners')
     await expect(dialog.getByTestId('move-everything-machines')).toContainText('build-box')
-    const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
-    expect(wide, 'nothing is wider than the phone').toBe(0)
+    const merges = dialog.getByTestId('move-everything-merge')
+    await expect(merges.filter({ hasText: 'Yarn' })).toContainText('runs every command without asking')
+    await expect(merges.filter({ hasText: 'Dye' })).toHaveCount(0)
+    const narrow = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 'nothing is wider than the phone').toBe(0)
+    await narrow()
     await expect(dialog.getByRole('button', { name: 'Move everything' })).toBeDisabled()
-    await dialog.getByTestId('confirm-text').focus()
-    await page.keyboard.type('Spinners')
-    await page.keyboard.press('Tab')
-    await page.keyboard.press('Tab')
-    await page.keyboard.press('Enter')
+    const agree = async () => {
+      await dialog.getByTestId('confirm-text').focus()
+      await page.keyboard.type('Spinners')
+      await page.keyboard.press('Tab')
+      await page.keyboard.press('Tab')
+      await page.keyboard.press('Enter')
+    }
+    // Another of the same name comes up before they say yes: they are asked
+    // again, and nothing has moved.
+    await there('/workspaces', { workspace: { name: 'Dye', description: 'Green' } })
+    await agree()
+    await expect(dialog.getByTestId('move-everything-changed')).toContainText('nothing was moved')
+    await expect(merges.filter({ hasText: 'Dye' })).toHaveCount(1)
+    await narrow()
+    await agree()
 
     await expect(page.getByTestId('organization-arrived')).toContainText('Everything you had is in this organization now.')
+    await expect(page.getByTestId('organization-merged')).toContainText('Yarn')
     await expect(page.getByTestId('organization-name')).toHaveValue('Spinners')
     await page.getByTestId('organization-arrived-machines').click()
     await expect(page.getByText('build-box').first()).toBeVisible()
     await page.goto(`${server.url}/workspaces/${workspace.id}`)
     await expect(page.getByText('Spin some wool').first()).toBeVisible()
+    await expect(page.getByText('Wind a ball').first(), 'the task of the one that was there').toBeVisible()
   })
 
   test('a provider that is down signs nobody in, and does again once it is back', async ({ context }) => {
