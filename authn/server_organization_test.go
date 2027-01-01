@@ -579,6 +579,9 @@ func TestAccountsOfAnOrganization(t *testing.T) {
 			if person, in, err := AccountOf(s.DB(), 7); err != nil || person != 7 || in != org {
 				t.Errorf("account 7 is of %d in %d, %v", person, in, err)
 			}
+			if all, err := AccountsOf(s.DB(), []int64{7, 8}); err != nil || !slices.Equal(all, []AccountPlace{{ID: 7, UserID: 7, OrganizationID: org}}) {
+				t.Errorf("of both: %+v, %v", all, err)
+			}
 			if _, _, err := AccountOf(s.DB(), 8); !errors.Is(err, ErrNoMembership) {
 				t.Errorf("an account of none: %v", err)
 			}

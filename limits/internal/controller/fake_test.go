@@ -135,6 +135,27 @@ func (f *fake) CountSessions(_ context.Context, account int64, statuses []string
 	return account, nil
 }
 
+func (f *fake) CountSessionsBy(ctx context.Context, accounts []int64, statuses []string, except string) (map[int64]int64, error) {
+	return each(accounts, func(a int64) (int64, error) { return f.CountSessions(ctx, a, statuses, except) })
+}
+
+func (f *fake) CountMachinesBy(ctx context.Context, accounts []int64) (map[int64]int64, error) {
+	return each(accounts, func(a int64) (int64, error) { return f.CountMachines(ctx, a) })
+}
+
+// each is what of says of each of accounts.
+func each[T any](accounts []int64, of func(int64) (T, error)) (map[int64]T, error) {
+	out := map[int64]T{}
+	for _, a := range accounts {
+		v, err := of(a)
+		if err != nil {
+			return nil, err
+		}
+		out[a] = v
+	}
+	return out, nil
+}
+
 func (f *fake) CountMachines(_ context.Context, account int64) (int64, error) {
 	return 2 * account, nil
 }

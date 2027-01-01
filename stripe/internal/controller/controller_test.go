@@ -460,6 +460,34 @@ func (b *broken) CountPeople(ctx context.Context, organizationID int64) (int64, 
 	return b.Repository.CountPeople(ctx, organizationID)
 }
 
+func (b *broken) ListPlaces(ctx context.Context, accounts []int64) (map[int64]model.Place, error) {
+	if err := b.fail("ListPlaces"); err != nil {
+		return nil, err
+	}
+	return b.Repository.ListPlaces(ctx, accounts)
+}
+
+func (b *broken) ListByOrganizations(ctx context.Context, organizations []int64) (map[int64]model.Subscription, error) {
+	if err := b.fail("ListByOrganizations"); err != nil {
+		return nil, err
+	}
+	return b.Repository.ListByOrganizations(ctx, organizations)
+}
+
+func (b *broken) ListFounders(ctx context.Context, organizations []int64) (map[int64]int64, error) {
+	if err := b.fail("ListFounders"); err != nil {
+		return nil, err
+	}
+	return b.Repository.ListFounders(ctx, organizations)
+}
+
+func (b *broken) CountPeopleIn(ctx context.Context, organizations []int64) (map[int64]int64, error) {
+	if err := b.fail("CountPeopleIn"); err != nil {
+		return nil, err
+	}
+	return b.Repository.CountPeopleIn(ctx, organizations)
+}
+
 func (b *broken) CountPlaces(ctx context.Context, organizationID int64) (in, invited int64, err error) {
 	if err := b.fail("CountPlaces"); err != nil {
 		return 0, 0, err

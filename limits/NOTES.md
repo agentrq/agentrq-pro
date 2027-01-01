@@ -56,6 +56,10 @@
   save whose answer was lost is sent again.
 - **A reload after a refusal keeps a typed field's old `was`.** Given the new
   one, the next Save would overwrite a change the admin never saw.
+- **The plan preview asks about a page of accounts at a time**: a kind's
+  `CountEach` and `limit.Plans.OfEach` beside its `Count` and `Of`. A kind
+  without `CountEach` is counted one account at a time, and the preview then runs
+  out of its time at about a thousand accounts.
 - **A kind's words, category and order are the server's** (`limit.Kind`), so a
   new kind needs no change to the page. Register one only once it is enforced:
   the page shows every kind there is.

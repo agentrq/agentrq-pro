@@ -65,9 +65,12 @@ func build(h addon.Host) (addon.Parts, error) {
 	planOf := func(ctx context.Context, account int64) (limit.Plan, error) { return limit.PlanOf(h.DB(ctx), account) }
 	plansAway := func(ctx context.Context) (bool, error) { return limit.PlansAway(h.DB(ctx)) }
 	c := controller.New(controller.Params{
-		Repository: repo, Kinds: limit.Kinds, NextID: h.NextID, Now: time.Now, Plans: limit.AllPlans, PlanOf: planOf, PlansAway: plansAway, Patience: 5 * time.Second,
-		Count: func(ctx context.Context, key string, account int64) (int64, error) {
-			return limit.Count(h.DB(ctx), key, account)
+		Repository: repo, Kinds: limit.Kinds, NextID: h.NextID, Now: time.Now, Plans: limit.AllPlans, PlansAway: plansAway, Patience: 5 * time.Second,
+		PlansOf: func(ctx context.Context, accounts []int64) (map[int64]limit.Plan, error) {
+			return limit.PlansOf(h.DB(ctx), accounts)
+		},
+		Count: func(ctx context.Context, key string, accounts []int64) (map[int64]int64, error) {
+			return limit.CountEach(h.DB(ctx), key, accounts)
 		},
 	})
 	data := controller.NewData(controller.DataParams{

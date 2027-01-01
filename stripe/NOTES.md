@@ -417,6 +417,8 @@
   only asks Stripe, and the mapper only maps.
 - **The limits ask for an organization's plan in the transaction that takes a
   place** (`PlanOf`), so it reads the row here and never asks Stripe.
+- **`PlansOf` reads ahead and has `PlanOf` decide.** What `PlanOf` newly reads
+  has to be added to `ahead`, or a page of accounts asks for it one by one.
 - **Only a plan that runs has limits.** Whoever has none any more, or a price
   that is not known here, `KeepsData`: how old data goes is not the limits' to
   decide then.

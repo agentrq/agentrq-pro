@@ -143,6 +143,18 @@ type (
 		OrganizationOf(ctx context.Context, account int64) (organization, person int64, err error)
 		// CountPeople is how many are in an organization.
 		CountPeople(ctx context.Context, organizationID int64) (int64, error)
+
+		// The same of several at a time, for a count over everybody. None has an
+		// entry for one that is not there.
+
+		// ListPlaces are OrganizationOf's answers for accounts.
+		ListPlaces(ctx context.Context, accounts []int64) (map[int64]model.Place, error)
+		// ListByOrganizations are the rows of organizations, by their ids.
+		ListByOrganizations(ctx context.Context, organizations []int64) (map[int64]model.Subscription, error)
+		// ListFounders are AccountOf's answers for organizations, and
+		// CountPeopleIn CountPeople's.
+		ListFounders(ctx context.Context, organizations []int64) (map[int64]int64, error)
+		CountPeopleIn(ctx context.Context, organizations []int64) (map[int64]int64, error)
 		// ListAccountsIn are all the accounts of the organization, the frozen
 		// ones too, the founder's last.
 		ListAccountsIn(ctx context.Context, organizationID int64) ([]int64, error)
@@ -615,6 +627,46 @@ func (r *repository) ListFounded(ctx context.Context, userID int64) (out []model
 func (r *repository) CountPeople(ctx context.Context, organizationID int64) (n int64, err error) {
 	err = r.conn(ctx).Table("(?) AS m", authn.Memberships(r.conn(ctx))).Where("m.organization_id = ?", organizationID).Count(&n).Error
 	return n, err
+}
+
+func (r *repository) ListPlaces(ctx context.Context, accounts []int64) (map[int64]model.Place, error) {
+	rows, err := authn.AccountsOf(r.conn(ctx), accounts)
+	out := make(map[int64]model.Place, len(rows))
+	for _, a := range rows {
+		if _, there := out[a.ID]; !there {
+			out[a.ID] = model.Place{OrganizationID: a.OrganizationID, UserID: a.UserID}
+		}
+	}
+	return out, err
+}
+
+func (r *repository) ListByOrganizations(ctx context.Context, organizations []int64) (map[int64]model.Subscription, error) {
+	var rows []model.Subscription
+	err := r.conn(ctx).Where("organization_id IN ?", organizations).Find(&rows).Error
+	out := make(map[int64]model.Subscription, len(rows))
+	for _, s := range rows {
+		out[s.OrganizationID] = s
+	}
+	return out, err
+}
+
+func (r *repository) ListFounders(ctx context.Context, organizations []int64) (map[int64]int64, error) {
+	return byOrganization(r.conn(ctx).Table("(?) AS m", authn.Founders(r.conn(ctx))).Where("m.organization_id IN ?", organizations).Select("m.organization_id, m.id AS n"))
+}
+
+func (r *repository) CountPeopleIn(ctx context.Context, organizations []int64) (map[int64]int64, error) {
+	return byOrganization(r.conn(ctx).Table("(?) AS m", authn.Memberships(r.conn(ctx))).Where("m.organization_id IN ?", organizations).Group("m.organization_id").Select("m.organization_id, COUNT(*) AS n"))
+}
+
+// byOrganization are the numbers n that db selects, by their organization_id.
+func byOrganization(db *gorm.DB) (map[int64]int64, error) {
+	var rows []struct{ OrganizationID, N int64 }
+	err := db.Scan(&rows).Error
+	out := make(map[int64]int64, len(rows))
+	for _, r := range rows {
+		out[r.OrganizationID] = r.N
+	}
+	return out, err
 }
 
 func (r *repository) CountPlaces(ctx context.Context, organizationID int64) (in, invited int64, err error) {

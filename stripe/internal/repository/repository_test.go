@@ -8,8 +8,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
@@ -369,6 +371,29 @@ func TestCustomerAndPeople(t *testing.T) {
 			if n, err := r.CountPeople(ctx, id); err != nil || n != want {
 				t.Errorf("people in %d: %d, %v", id, n, err)
 			}
+		}
+		// Of several at once it is the same.
+		places, err := r.ListPlaces(ctx, []int64{1, 3, 4, 9})
+		if want := map[int64]model.Place{1: {OrganizationID: 1, UserID: 7}, 3: {OrganizationID: 2, UserID: 8}, 4: {OrganizationID: 2, UserID: 6}}; err != nil || !maps.Equal(places, want) {
+			t.Errorf("places: %+v, %v", places, err)
+		}
+		people, err := r.CountPeopleIn(ctx, []int64{1, 2, 3})
+		if err != nil || !maps.Equal(people, map[int64]int64{1: 2, 2: 1}) {
+			t.Errorf("people in each: %v, %v", people, err)
+		}
+		must(t, db.Exec("UPDATE addon_authn_members SET founded = ? WHERE id = 2", true).Error)
+		founders, err := r.ListFounders(ctx, []int64{1, 2, 3})
+		if err != nil || !maps.Equal(founders, map[int64]int64{1: 2}) {
+			t.Errorf("founders: %v, %v", founders, err)
+		}
+		for _, id := range []int64{1, 2, 3} {
+			if founder, err := r.AccountOf(ctx, id); err != nil || founder != founders[id] {
+				t.Errorf("the founder of %d is %d, %v, and of several %d", id, founder, err, founders[id])
+			}
+		}
+		subscriptions, err := r.ListByOrganizations(ctx, []int64{1, 2})
+		if one, of := r.GetByOrganization(ctx, 1); err != nil || of != nil || len(subscriptions) != 1 || !reflect.DeepEqual(subscriptions[1], one) {
+			t.Errorf("rows: %+v, %v, want %+v, %v", subscriptions, err, one, of)
 		}
 		for id, want := range map[int64][]int64{1: {1, 2}, 2: {3, 4}, 3: nil} {
 			if ids, err := r.ListAccountsIn(ctx, id); err != nil || !slices.Equal(ids, want) {
