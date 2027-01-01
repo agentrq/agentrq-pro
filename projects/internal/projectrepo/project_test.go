@@ -672,6 +672,9 @@ func TestProjectPartsGoWithWhatTheyRestOn(t *testing.T) {
 		"Bob's workspace is moved to another account": {func(t *testing.T, db *gorm.DB, r testRepo) error {
 			return r.MoveWorkspace(ctx, pjBobs, pjBob, 999)
 		}, [3]int64{1, 1, 2}},
+		"all Bob has is moved to another account": {func(t *testing.T, db *gorm.DB, r testRepo) error {
+			return r.MoveAccount(ctx, pjBob, 999)
+		}, [3]int64{1, 1, 2}},
 		"Bob's workspace is deleted": {func(t *testing.T, db *gorm.DB, r testRepo) error {
 			return r.DeleteWorkspace(ctx, pjBobs, pjBob)
 		}, [3]int64{1, 1, 2}},
@@ -698,7 +701,7 @@ func TestProjectPartsGoWithWhatTheyRestOn(t *testing.T) {
 				// The team's open pages are told once it commits, when a
 				// share or a member went.
 				_, teams := r.told.take()
-				dropped := map[string]bool{"Bob is removed": true, "Bob's workspace is moved to another account": true, "Bob's workspace is unshared": true,
+				dropped := map[string]bool{"Bob is removed": true, "Bob's workspace is moved to another account": true, "all Bob has is moved to another account": true, "Bob's workspace is unshared": true,
 					"Bob's workspace holds its tasks back": true, "Bob's doc is unshared": true}[name]
 				if dropped != (len(teams) == 1 && teams[0] == 1) || (!dropped && len(teams) != 0) {
 					t.Errorf("told the teams %v", teams)
@@ -1378,6 +1381,12 @@ func TestProjectCleanUpFailuresFailTheChange(t *testing.T) {
 		}},
 		"a moved workspace's teams not read": {"query", "addon_projects_project_workspaces", func(_ *gorm.DB, r testRepo) error {
 			return r.MoveWorkspace(ctx, pjBobs, pjBob, 999)
+		}},
+		"an account moved": {"delete", "addon_projects_project_workspaces", func(_ *gorm.DB, r testRepo) error {
+			return r.MoveAccount(ctx, pjBob, 999)
+		}},
+		"a moved account's workspaces not read": {"query", "addon_projects_project_workspaces", func(_ *gorm.DB, r testRepo) error {
+			return r.MoveAccount(ctx, pjBob, 999)
 		}},
 		"a doc unshared": {"delete", "addon_projects_project_links", func(db *gorm.DB, r testRepo) error {
 			err := r.DeletePanoDocShare(ctx, pjSpec, 1)

@@ -291,11 +291,16 @@ func deleteAccountRows(tx *gorm.DB, userID int64) error {
 	return deleteOwnThings(tx, userID)
 }
 
+// ownRows are the tables of an account's own things, whichever team they are of.
+func ownRows() []any {
+	return []any{&teammodel.WorkspaceShare{}, &teammodel.PanoDocShare{}, &teammodel.TeamSkillChoice{}, &teammodel.TeamWorkspaceGitSync{}, &teammodel.MemoryExclusion{}, &teammodel.ImportedWorkspace{}}
+}
+
 // deleteOwnThings deletes the rows of an account's own things, whichever team
 // they are of: what it shared, chose and connected, the team log's lines that
 // name them, and the log of the teams it deleted, which nobody can read.
 func deleteOwnThings(tx *gorm.DB, userID int64) error {
-	for _, m := range []any{&teammodel.WorkspaceShare{}, &teammodel.PanoDocShare{}, &teammodel.TeamSkillChoice{}, &teammodel.TeamWorkspaceGitSync{}, &teammodel.MemoryExclusion{}, &teammodel.ImportedWorkspace{}} {
+	for _, m := range ownRows() {
 		if err := tx.Where("user_id = ?", userID).Delete(m).Error; err != nil {
 			return err
 		}

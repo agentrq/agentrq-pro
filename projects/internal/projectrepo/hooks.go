@@ -96,19 +96,15 @@ func Hooks(slot *HookSlot) addon.Hooks {
 		// The account it goes to is none of the team's. Its pages are told here:
 		// no event of a move follows, as one does of an archived workspace.
 		WorkspaceMoved: func(tx *gorm.DB, workspaceID, from, _ int64) error {
-			var teamIDs []int64
-			if err := tx.Model(&projectmodel.ProjectWorkspace{}).Where("workspace_id = ?", workspaceID).Distinct().Pluck("team_id", &teamIDs).Error; err != nil {
+			return h.takeOff(tx, []int64{workspaceID}, from)
+		},
+		// Its docs' links go with their shares, which Teams ends (PanoDocUnshared).
+		AccountMoved: func(tx *gorm.DB, from, _ int64) error {
+			var ids []int64
+			if err := tx.Model(&projectmodel.ProjectWorkspace{}).Where("user_id = ?", from).Distinct().Order("workspace_id").Pluck("workspace_id", &ids).Error; err != nil {
 				return err
 			}
-			if err := h.leaveProjects(tx, workspaceID, from, time.Now().UTC()); err != nil {
-				return err
-			}
-			h.tell(tx, func(ctx context.Context, n Notifier) {
-				for _, id := range teamIDs {
-					n.PartsDropped(ctx, id)
-				}
-			})
-			return nil
+			return h.takeOff(tx, ids, from)
 		},
 		WorkspaceDeleting: func(tx *gorm.DB, workspaceID, userID int64, at time.Time) error {
 			// Its tasks and its forks' leave the issues they work on, which
@@ -155,6 +151,28 @@ func TeamHooks(slot *HookSlot) teams.Hooks {
 		},
 		AccountIDReset: MoveAccountID,
 	}
+}
+
+// takeOff takes workspaces moved away from the account from off their projects,
+// and tells the pages of the teams they worked for: no event of a move
+// follows, as one does of an archived workspace.
+func (h hooks) takeOff(tx *gorm.DB, workspaceIDs []int64, from int64) error {
+	var teamIDs []int64
+	if err := tx.Model(&projectmodel.ProjectWorkspace{}).Where("workspace_id IN ?", workspaceIDs).Distinct().Pluck("team_id", &teamIDs).Error; err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	for _, id := range workspaceIDs {
+		if err := h.leaveProjects(tx, id, from, now); err != nil {
+			return err
+		}
+	}
+	h.tell(tx, func(ctx context.Context, n Notifier) {
+		for _, id := range teamIDs {
+			n.PartsDropped(ctx, id)
+		}
+	})
+	return nil
 }
 
 // leaveProjects takes a workspace that teammates can no longer read off the

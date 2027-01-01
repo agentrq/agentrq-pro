@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq-pro/authn"
+	"github.com/agentrq/agentrq-pro/internal/accountmove"
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/limits/internal/controller"
 	"github.com/agentrq/agentrq-pro/limits/internal/handler"
@@ -58,6 +59,7 @@ var errAuthnOff = fmt.Errorf("limits: the Sign-in add-on does not run, and it ha
 func build(h addon.Host) (addon.Parts, error) {
 	limit.Keep(nil)
 	limit.HaveValues(nil)
+	accountmove.Have("limits", accountmove.Part{})
 	if !authnBuilt() {
 		return addon.Parts{}, errAuthnOff
 	}
@@ -79,6 +81,12 @@ func build(h addon.Host) (addon.Parts, error) {
 	})
 	limit.Keep(place)
 	limit.HaveValues(c.Allowed)
+	accountmove.Have("limits", accountmove.Part{Refuses: func(ctx context.Context, from, to int64) ([]string, error) {
+		return data.WhyNotMove(ctx, from, to, func(ctx context.Context, to, more int64) (int64, error) {
+			over, _, err := limit.Short(h.DB(ctx), to, machines, more)
+			return over, err
+		})
+	}})
 	return addon.Parts{
 		AdminRoutes: handler.Routes(handler.Params{Controller: c, Preview: data.Preview, Request: h.Request}),
 		Start:       data.Start,

@@ -32,3 +32,9 @@ func WorkspaceIDReset(ctx context.Context, r Repository, oldID, newID int64) err
 func WorkspaceMoved(ctx context.Context, r Repository, workspaceID, to int64) error {
 	return r.SaveWorkspaceOwner(ctx, workspaceID, to)
 }
+
+// AccountMoved gives the webhooks of an account that was moved to another
+// whole, and what waits to be sent for it, to that one.
+func AccountMoved(ctx context.Context, r Repository, from, to int64) error {
+	return r.SaveAccountID(ctx, from, to)
+}

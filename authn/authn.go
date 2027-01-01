@@ -18,9 +18,12 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq-pro/authn/internal/controller"
+	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/authn/internal/handler"
+	"github.com/agentrq/agentrq-pro/authn/internal/mapper"
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
 	"github.com/agentrq/agentrq-pro/authn/internal/repository"
+	"github.com/agentrq/agentrq-pro/internal/accountmove"
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	colleagues "github.com/agentrq/agentrq-pro/internal/organization"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -115,6 +118,22 @@ func build(h addon.Host) (addon.Parts, error) {
 		Count:         h.Count,
 		Closed:        limit.ClosedAccounts,
 	})
+	moves := controller.NewAccountMoves(controller.AccountMovesParams{
+		Repository:    repo,
+		Organizations: orgs,
+		MoveAccount:   moveAccount(h.MoveAccount),
+		AccountMove: func(ctx context.Context, account int64) (entity.MoveStatus, error) {
+			s, err := h.AccountMove(ctx, account)
+			return mapper.MoveStatusToEntity(s), err
+		},
+		Count:  h.Count,
+		Closed: limit.ClosedAccounts,
+		Stays: func(ctx context.Context, from int64) ([]entity.Staying, error) {
+			lists, err := accountmove.Stays(ctx, from)
+			return mapper.StayingToEntity(lists), err
+		},
+		Refuses: accountmove.Refuses,
+	})
 	ctrl := controller.New(controller.Params{
 		Accounts:      people,
 		Organizations: orgs,
@@ -141,7 +160,7 @@ func build(h addon.Host) (addon.Parts, error) {
 			LoginPage: handler.LoginPage(ctrl),
 		},
 		Accounts: repository.Accounts{},
-		Routes:   handler.OrganizationRoutes(handler.OrganizationParams{Organizations: orgs, Members: members, Deletions: deletions, Workspaces: workspaces, PersonID: h.PersonID, AccountID: h.AccountID, Origins: h.Origins, Request: h.Request}),
+		Routes:   handler.OrganizationRoutes(handler.OrganizationParams{Organizations: orgs, Members: members, Deletions: deletions, Workspaces: workspaces, AccountMoves: moves, PersonID: h.PersonID, AccountID: h.AccountID, Origins: h.Origins, Request: h.Request}),
 		// An invited address keeps its seat of the server's license.
 		ReservedSeats: members.ReservedEmails,
 		// The server takes one add-on's closed accounts, so those another
@@ -173,6 +192,19 @@ func moveWorkspace(move func(ctx context.Context, workspaceID, from, to int64, a
 		err := move(ctx, workspaceID, from, to, func(tx *gorm.DB) error { return allowed(repository.Within(tx)) })
 		// No wait of that transaction is a long one, and what ends it for
 		// another's sake is over when it is asked again.
+		if LockedOut(err) || repository.WrittenMeanwhile(err) {
+			return controller.ErrBusy
+		}
+		return err
+	}
+}
+
+// moveAccount is the server's, asking allowed with the repository on each of
+// its transactions. An account has one person, whose browsers come along.
+func moveAccount(move func(ctx context.Context, m addon.AccountMove, allowed func(tx *gorm.DB) error) error) func(context.Context, int64, int64, string, func(repository.Repository) error) error {
+	return func(ctx context.Context, from, to int64, supervisor string, allowed func(repository.Repository) error) error {
+		err := move(ctx, addon.AccountMove{FromUserID: from, ToUserID: to, SupervisorName: supervisor, OnePerson: true, SupervisorUsed: accountmove.Uses},
+			func(tx *gorm.DB) error { return allowed(repository.Within(tx)) })
 		if LockedOut(err) || repository.WrittenMeanwhile(err) {
 			return controller.ErrBusy
 		}

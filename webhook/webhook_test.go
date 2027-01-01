@@ -175,6 +175,17 @@ func TestAnAccountsWebhooksFollowItsNewID(t *testing.T) {
 	if err := db.First(&w, w.ID).Error; err != nil || w.UserID != 4 {
 		t.Errorf("moved = account %d, %v", w.UserID, err)
 	}
+	if err := db.Transaction(func(tx *gorm.DB) error { return AddOn.Hooks.AccountMoved(tx, 4, 6) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.First(&w, w.ID).Error; err != nil || w.UserID != 6 {
+		t.Errorf("moved with all = account %d, %v", w.UserID, err)
+	}
+	for id, want := range map[int64]bool{w.WorkspaceID: true, w.WorkspaceID + 1: false} {
+		if used, err := usesWorkspace(db, id); err != nil || used != want {
+			t.Errorf("workspace %d has a webhook: %v, %v", id, used, err)
+		}
+	}
 }
 
 func TestCheck(t *testing.T) {

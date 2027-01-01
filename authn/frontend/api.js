@@ -107,6 +107,21 @@ export function moveWorkspace(workspaceId, accountId) {
   return post(`/organization/workspaces/${enc(workspaceId)}/move`, 'Failed to move the workspace', { accountId })
 }
 
+/** What moving everything to that account would leave, and why it cannot: `{ name, refusals, staying: [{ title, names }] }`. */
+export function previewMove(accountId) {
+  return apiCall(`/organization/move/${enc(accountId)}`, 'Failed to look up what would move')
+}
+
+/** Begins to move everything there. `name` is the organization's, which the server checks too. */
+export function moveEverything(accountId, name) {
+  return post('/organization/move', 'Failed to move everything', { accountId, name })
+}
+
+/** How far the last move from the account worked on is: `{ state, accountId?, why? }`. */
+export function fetchMove() {
+  return apiCall('/organization/move', 'Failed to look up the move')
+}
+
 // Answering one's own invitation.
 const answer = (path, fallback) => post(`/organization-invitations${path}`, fallback)
 

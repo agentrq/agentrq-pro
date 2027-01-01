@@ -30,6 +30,9 @@ var hooks = addon.Hooks{
 	WorkspaceMoved: func(tx *gorm.DB, id, _, _ int64) error {
 		return controller.WorkspaceMoved(repository.ContextOf(tx), repository.Within(tx), id)
 	},
+	AccountMoved: func(tx *gorm.DB, _, to int64) error {
+		return controller.AccountMoved(repository.ContextOf(tx), repository.Within(tx), to)
+	},
 	WorkspaceIDReset: func(tx *gorm.DB, _, oldID, newID int64) error {
 		return controller.WorkspaceIDReset(repository.ContextOf(tx), repository.Within(tx), oldID, newID)
 	},

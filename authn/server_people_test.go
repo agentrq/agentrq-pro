@@ -225,7 +225,66 @@ func TestAMoveThatIsLockedOut(t *testing.T) {
 		if err := move(t.Context(), 1, 2, 3, nil); err == nil || errors.Is(err, controller.ErrBusy) != busy {
 			t.Errorf("%s: %v", code, err)
 		}
+		all := moveAccount(func(context.Context, addon.AccountMove, func(*gorm.DB) error) error {
+			return &pgconn.PgError{Code: code}
+		})
+		if err := all(t.Context(), 1, 2, "Supervisor (Acme)", nil); err == nil || errors.Is(err, controller.ErrBusy) != busy {
+			t.Errorf("everything, %s: %v", code, err)
+		}
 	}
+}
+
+// Everything a member has goes from their own organization to another, the
+// supervisor that came being that account's from then on, and the answers to
+// the page say how far it is. Nobody moves another's.
+func TestEverythingGoesToAnotherOrganization(t *testing.T) {
+	onEachDatabase(t, func(st *starts) {
+		st.start("on", true, func(t *testing.T, s *site) {
+			const founder, member, there = 7, 8, 3
+			for id, name := range map[int64]string{founder: "Ada", member: "Bob"} {
+				s.AddUser(id, name)
+				s.organization(id)
+			}
+			s.join(there, member, founder, 2)
+			s.AddWorkspace(700, founder, "Engine")
+			s.AddWorkspace(800, member, "Loom")
+			s.want(member, member, http.MethodPost, "/workspaces/"+b62(800)+"/tasks", `{"task":{"title":"Weave","createdBy":"human","assignee":"human"}}`, http.StatusCreated, "Weave")
+			const path = "/organization/move"
+			start := func(person, account, to int64, name string, status int, holds string) {
+				t.Helper()
+				s.want(person, account, http.MethodPost, path, `{"accountId":"`+b62(to)+`","name":"`+name+`"}`, status, holds)
+			}
+			s.want(member, member, http.MethodGet, path, "", http.StatusOK, `"state":""`)
+			s.want(member, member, http.MethodGet, path+"/"+b62(there), "", http.StatusOK, `"name":"Ada","refusals":[]`)
+			s.want(member, member, http.MethodGet, path+"/"+b62(founder), "", http.StatusNotFound, "not found")
+			start(member, member, member, "Personal", http.StatusConflict, "sameOrganization")
+			start(member, member, founder, "Ada", http.StatusNotFound, "not found")
+			start(member, member, there, "Personal", http.StatusUnprocessableEntity, "nameNotTyped")
+			start(founder, founder, there, "Ada", http.StatusNotFound, "not found")
+
+			start(member, member, there, "Ada", http.StatusAccepted, `"state":"stopping"`)
+			for until := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+				_, body := s.callOn(member, member, http.MethodGet, path, "")
+				if strings.Contains(body, `"state":"moved"`) || strings.Contains(body, `"state":""`) {
+					break
+				}
+				if time.Now().After(until) || strings.Contains(body, "failed") {
+					t.Fatalf("the move is at %s", body)
+				}
+			}
+			for account, want := range map[int64]bool{there: true, member: false} {
+				if _, body := s.callOn(member, account, http.MethodGet, "/workspaces", ""); strings.Contains(body, "Loom") != want {
+					t.Errorf("the member's account %d: %s, want the workspace %v", account, body, want)
+				}
+			}
+			s.want(member, there, http.MethodGet, "/workspaces/"+b62(800)+"/tasks", "", http.StatusOK, "Weave")
+			if _, body := s.Call(founder, http.MethodGet, "/workspaces", ""); strings.Contains(body, "Loom") || !strings.Contains(body, "Engine") {
+				t.Errorf("the founder sees %s", body)
+			}
+			// They are a member of both still.
+			s.want(member, member, http.MethodGet, "/organizations", "", http.StatusOK, b62(there))
+		})
+	})
 }
 
 // stream opens the event stream of person's page of account's, and answers a

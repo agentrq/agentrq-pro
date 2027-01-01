@@ -17,6 +17,10 @@
     </div>
 
     <template v-else>
+      <p v-if="arrived" data-test="organization-arrived" role="status" class="p-4 border border-gray-200 dark:border-zinc-800 bg-gray-50 dark:bg-zinc-900 rounded-sm text-xs text-gray-700 dark:text-zinc-300">
+        Everything you had is in this organization now. Your agents are stopped: start them again from
+        <router-link data-test="organization-arrived-machines" to="/machines" class="font-bold underline underline-offset-2 text-gray-900 dark:text-zinc-100">Machines</router-link> or from a workspace.
+      </p>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div class="space-y-2 min-w-0">
           <label for="organization-name" :class="LABEL">Organization</label>
@@ -37,6 +41,8 @@
 
       <PeopleSection :organization="organization" :invitations="invitations" :unread="unread" :me="user?.id"
                      :refresh="refresh" />
+
+      <MoveEverythingSection v-if="elsewhere" :account-id="user.accountId || user.id" />
 
       <div v-if="organization.deletable" data-test="organization-deletion" class="p-6 border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-900/10 rounded-sm flex flex-col md:flex-row md:items-center justify-between gap-6 shadow-sm">
         <div class="flex-1 min-w-0">
@@ -70,9 +76,11 @@ import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts'
 import { closedAccount } from '../../../agentrq/frontend/src/utils/closedAccount'
 import { DANGER_BUTTON, ERROR, LABEL, PRIMARY_BUTTON, READONLY_FIELD, SECONDARY_BUTTON, fieldClass } from '../../../agentrq/frontend/src/utils/formStyles'
 import { deleteOrganization, fetchAccounts, fetchInvitations, fetchOrganization, renameOrganization } from '../api'
+import { places } from '../places'
 import { useAddOnPart, useAddOnSentences } from '../said'
 import { switchAccount } from '../switch'
 import { named, sentence } from '../words'
+import MoveEverythingSection from './MoveEverythingSection.vue'
 import PeopleSection from './PeopleSection.vue'
 
 const organization = ref(null)
@@ -85,6 +93,11 @@ const user = ref(null)
 const loading = ref(true)
 const kept = useAddOnSentences('keptAtDeletion', user)
 const deletionDialog = useAddOnPart('deletionDialog', user, DeleteModal)
+
+// Whether they have another organization to go to, and whether all they have
+// just came here, which the address says (see MoveEverythingSection).
+const elsewhere = computed(() => places.value.length > 1)
+const arrived = new URLSearchParams(globalThis.location.search).get('moved') === 'all'
 
 const plan = computed(() => {
   const { plan: name, licenseType } = organization.value

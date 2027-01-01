@@ -150,6 +150,25 @@ func (f fakeWorkspaces) Move(_ context.Context, by entity.Acting, workspaceID, t
 	return f.err
 }
 
+// fakeAccountMoves answers err to the move of an account, and keeps what was
+// asked.
+type fakeAccountMoves fakeWorkspaces
+
+func (f fakeAccountMoves) Preview(_ context.Context, by entity.Acting, to int64) (entity.MovePreview, error) {
+	*f.asked = append(*f.asked, fmt.Sprint("preview ", by, " to ", to))
+	return entity.MovePreview{Name: "Acme"}, f.err
+}
+
+func (f fakeAccountMoves) Start(_ context.Context, by entity.Acting, to int64, name string) error {
+	*f.asked = append(*f.asked, fmt.Sprint("start ", by, " to ", to, " ", name))
+	return f.err
+}
+
+func (f fakeAccountMoves) Status(_ context.Context, by entity.Acting) (entity.MoveStatus, error) {
+	*f.asked = append(*f.asked, fmt.Sprint("status ", by))
+	return entity.MoveStatus{State: addon.AccountMoveMoved, To: 9}, f.err
+}
+
 func (f fakeOrganizations) Create(_ context.Context, personID int64, name string) (int64, entity.Organization, error) {
 	return 90 + personID, entity.Organization{ID: 60 + personID, Name: cmp.Or(name, "Personal")}, f.err
 }
@@ -310,6 +329,7 @@ func answered(t *testing.T, err error, method, path, payload string) (status int
 		Members:       fakeMembers{err: err, asked: &asked},
 		Deletions:     fakeDeletions{err: err, asked: &asked},
 		Workspaces:    fakeWorkspaces{err: err, asked: &asked},
+		AccountMoves:  fakeAccountMoves{err: err, asked: &asked},
 		PersonID:      func(fiber.Ctx) string { return monoflake.ID(8).String() },
 		AccountID:     func(fiber.Ctx) string { return monoflake.ID(7).String() },
 		Request:       func(fiber.Ctx) (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) },
@@ -444,6 +464,40 @@ func TestMoveWorkspaceRoute(t *testing.T) {
 	} {
 		code, part, _ := strings.Cut(want, " ")
 		if status, body, _ := answered(t, err, http.MethodPost, path, to); fmt.Sprint(status) != code || !strings.Contains(body, part) || strings.Contains(body, "EOF") {
+			t.Errorf("%v: %d %s", err, status, body)
+		}
+	}
+}
+
+// Everything moves from the account worked on, and the rest is asked there.
+func TestMoveAccountRoutes(t *testing.T) {
+	const path, payload = "/organization/move", `{"accountId":"00000000009","name":"Acme"}`
+	for _, r := range []struct {
+		method, path, payload string
+		status                int
+		body, asked           string
+	}{
+		{http.MethodGet, path, "", http.StatusOK, `{"state":"moved","accountId":"00000000009"}`, "status {8 7}"},
+		{http.MethodGet, path + "/00000000009", "", http.StatusOK, `{"name":"Acme","refusals":[],"staying":[]}`, "preview {8 7} to 9"},
+		{http.MethodPost, path, payload, http.StatusAccepted, `{"state":"stopping","accountId":"00000000009"}`, "start {8 7} to 9 Acme"},
+	} {
+		if status, body, asked := answered(t, nil, r.method, r.path, r.payload); status != r.status || body != r.body || !slices.Equal(asked, []string{r.asked}) {
+			t.Errorf("%s %s: %d %s, asked %q", r.method, r.path, status, body, asked)
+		}
+		if status, body, _ := answered(t, io.ErrUnexpectedEOF, r.method, r.path, r.payload); status != http.StatusInternalServerError || strings.Contains(body, "EOF") {
+			t.Errorf("%s %s, broken: %d %s", r.method, r.path, status, body)
+		}
+	}
+	if status, _, asked := answered(t, nil, http.MethodPost, path, "{"); status != http.StatusUnprocessableEntity || asked != nil {
+		t.Errorf("no JSON: %d, asked %q", status, asked)
+	}
+	for err, want := range map[error]string{
+		controller.ErrSameAccount:  `409 "reason":"sameOrganization"`,
+		controller.ErrNameNotTyped: `422 "reason":"nameNotTyped"`,
+		controller.ErrNoAccount:    `404 "message":"not found"`,
+	} {
+		code, part, _ := strings.Cut(want, " ")
+		if status, body, _ := answered(t, err, http.MethodPost, path, payload); fmt.Sprint(status) != code || !strings.Contains(body, part) {
 			t.Errorf("%v: %d %s", err, status, body)
 		}
 	}

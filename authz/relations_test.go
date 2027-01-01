@@ -947,6 +947,26 @@ func TestHooks(t *testing.T) {
 	})
 }
 
+// Everything of an account that moved is the other organization's, in as many
+// statements as it takes.
+func TestAccountMovedRelatesAll(t *testing.T) {
+	batch := controller.Batch
+	controller.Batch = 2
+	t.Cleanup(func() { controller.Batch = batch })
+	onEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		want := []string{}
+		for i, k := range kinds {
+			for id := int64(100); id < 103; id++ {
+				must(t, insert(db, k, id, ada), hooks.ObjectCreated(db, addon.Object{Type: k.of, ID: id, UserID: ada}))
+				want = append(want, fmt.Sprintf("%d:%d:80", i+1, id))
+			}
+			must(t, db.Table(k.table).Where("user_id = ?", ada).Update("user_id", bob).Error)
+		}
+		must(t, hooks.AccountMoved(db, ada, bob))
+		wantRelations(t, db, want...)
+	})
+}
+
 // logged reads what the process has logged since s started. The process's
 // logger is set once, by the first test server, and a server's scheduler goes
 // on reading it after its test is over: a test that sets it again races.

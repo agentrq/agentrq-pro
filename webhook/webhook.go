@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq-pro/internal/accountid"
+	"github.com/agentrq/agentrq-pro/internal/accountmove"
 	webhookctrl "github.com/agentrq/agentrq-pro/webhook/internal/controller"
 	"github.com/agentrq/agentrq-pro/webhook/internal/handler"
 	"github.com/agentrq/agentrq-pro/webhook/internal/license"
@@ -51,7 +52,7 @@ var AddOn = addon.AddOn{
 		{Model: &model.Webhook{}, Column: "secret"},
 		{Model: &model.Webhook{}, Column: "prev_secret"},
 	}},
-	Hooks:      addon.Hooks{AccountDeleted: accountCleared, AccountEmptied: accountCleared, AccountIDReset: accountIDReset, WorkspaceIDReset: workspaceIDReset, WorkspaceMoved: workspaceMoved},
+	Hooks:      addon.Hooks{AccountDeleted: accountCleared, AccountEmptied: accountCleared, AccountIDReset: accountIDReset, WorkspaceIDReset: workspaceIDReset, WorkspaceMoved: workspaceMoved, AccountMoved: accountMoved},
 	Check:      check,
 	Build:      build,
 	Telemetry:  webhookctrl.Telemetry,
@@ -89,6 +90,18 @@ func workspaceIDReset(tx *gorm.DB, _, oldID, newID int64) error {
 func workspaceMoved(tx *gorm.DB, workspaceID, _, to int64) error {
 	ctx, r := repository.In(tx)
 	return webhookctrl.WorkspaceMoved(ctx, r, workspaceID, to)
+}
+
+// usesWorkspace is whether the workspace has a webhook.
+func usesWorkspace(tx *gorm.DB, workspaceID int64) (bool, error) {
+	ctx, r := repository.In(tx)
+	n, err := r.CountWebhooks(ctx, workspaceID)
+	return n > 0, err
+}
+
+func accountMoved(tx *gorm.DB, from, to int64) error {
+	ctx, r := repository.In(tx)
+	return webhookctrl.AccountMoved(ctx, r, from, to)
 }
 
 // config is the add-on's block.
@@ -176,6 +189,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		slot.Release()
 		return addon.Parts{}, fmt.Errorf("webhook queue: %w", err)
 	}
+	accountmove.Have("webhook", accountmove.Part{Uses: usesWorkspace})
 	ctrl := webhookctrl.New(webhookctrl.Params{
 		Repository: repository.New(h.DB),
 		Host:       h,

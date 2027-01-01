@@ -153,6 +153,52 @@ test.describe('sign-in', () => {
     await expect(page.getByTestId('organization-name'), 'the page is in the other organization now').toHaveValue('Weavers')
   })
 
+  test('everything a person has moves to another organization, by the keyboard and on a phone', async ({ context }) => {
+    const headers = { 'X-Requested-With': 'fetch' }
+    const page = await context.newPage()
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await admin(context)
+    await save(context, 'authn', { invitePeople: true })
+    await server.start()
+    await signIn(page)
+    const post = async (path, data) => {
+      const res = await context.request.post(`${server.url}${API}${path}`, { headers, data })
+      expect(res.ok(), await res.text()).toBe(true)
+      return res.json()
+    }
+    const { workspace } = await post('/workspaces', { workspace: { name: 'Yarn', description: 'Spins' } })
+    await post(`/workspaces/${workspace.id}/tasks`, { task: { title: 'Spin some wool', body: 'In green', createdBy: 'human', assignee: 'human' } })
+    await post('/machines/enroll', { code: (await post('/machines/codes', {})).code, name: 'build-box' })
+    await post('/organization', { name: 'Spinners' })
+
+    await page.goto(`${server.url}/settings?tab=addon-authn-organization`)
+    const where = page.getByLabel('Organization to move everything to')
+    await where.focus()
+    await page.keyboard.type('Spinners')
+    await expect(where.locator('option:checked')).toHaveText('Spinners')
+    await page.keyboard.press('Tab')
+    await page.keyboard.press('Enter')
+    const dialog = page.getByRole('dialog', { name: 'Move everything?' })
+    await expect(dialog.getByTestId('move-everything-goes')).toContainText('move to Spinners')
+    await expect(dialog.getByTestId('move-everything-machines')).toContainText('build-box')
+    const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+    expect(wide, 'nothing is wider than the phone').toBe(0)
+    await expect(dialog.getByRole('button', { name: 'Move everything' })).toBeDisabled()
+    await dialog.getByTestId('confirm-text').focus()
+    await page.keyboard.type('Spinners')
+    await page.keyboard.press('Tab')
+    await page.keyboard.press('Tab')
+    await page.keyboard.press('Enter')
+
+    await expect(page.getByTestId('organization-arrived')).toContainText('Everything you had is in this organization now.')
+    await expect(page.getByTestId('organization-name')).toHaveValue('Spinners')
+    await page.getByTestId('organization-arrived-machines').click()
+    await expect(page.getByText('build-box').first()).toBeVisible()
+    await page.goto(`${server.url}/workspaces/${workspace.id}`)
+    await expect(page.getByText('Spin some wool').first()).toBeVisible()
+  })
+
   test('a provider that is down signs nobody in, and does again once it is back', async ({ context }) => {
     provider.down = true
     const page = await context.newPage()

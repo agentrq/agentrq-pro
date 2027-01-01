@@ -16,6 +16,7 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 
 	"github.com/agentrq/agentrq-pro/internal/accountid"
+	"github.com/agentrq/agentrq-pro/internal/accountmove"
 	"github.com/agentrq/agentrq-pro/internal/frozen"
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/teams/team"
@@ -134,6 +135,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		AuditRefused: h.AuditRefused,
 		SendFile:     h.SendFile,
 	})
+	accountmove.Have("teams", accountmove.Part{Stays: store.Staying, Uses: teamrepo.UsesWorkspace})
 	w := &worker{h: h, store: store, teams: teams, live: live, sweep: invitationSweep, now: time.Now}
 	parts.Start = w.start
 	parts.Stop = w.stop

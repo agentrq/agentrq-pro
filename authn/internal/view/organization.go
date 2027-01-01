@@ -70,6 +70,35 @@ type CreateRequest struct {
 	Name string `json:"name"`
 }
 
+// MoveAccountRequest asks for everything of the account worked on to go to
+// another organization: AccountID is the person's account there, and Name that
+// organization's name, typed to confirm it.
+type MoveAccountRequest struct {
+	AccountID string `json:"accountId"`
+	Name      string `json:"name"`
+}
+
+// MovePreviewResponse is what such a move would be like.
+type MovePreviewResponse struct {
+	Name     string    `json:"name"`
+	Refusals []string  `json:"refusals"`
+	Staying  []Staying `json:"staying"`
+}
+
+// Staying is one list of what stays with the organization that is left.
+type Staying struct {
+	Title string   `json:"title"`
+	Names []string `json:"names"`
+}
+
+// MoveStatusResponse is how far the latest one is: State is "", "stopping",
+// "moved" or "failed".
+type MoveStatusResponse struct {
+	State     string `json:"state"`
+	AccountID string `json:"accountId,omitempty"`
+	Why       string `json:"why,omitempty"`
+}
+
 // MoveWorkspaceRequest asks for a workspace to go to another organization:
 // AccountID is the person's account there.
 type MoveWorkspaceRequest struct {

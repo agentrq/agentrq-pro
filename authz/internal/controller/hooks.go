@@ -56,6 +56,29 @@ func WorkspaceMoved(ctx context.Context, r repository.Repository, id int64) erro
 	})
 }
 
+// AccountMoved gives everything of an account that was moved whole to the
+// account to the organization of that one.
+func AccountMoved(ctx context.Context, r repository.Repository, to int64) error {
+	return unlessRefused(ctx, r, func(tx repository.Repository) error {
+		for _, t := range entity.ObjectTypes {
+			stored := mapper.ObjectTypeToModel(t)
+			if _, err := tx.DeleteStrayRelationsOfOwner(ctx, stored, to); err != nil {
+				return err
+			}
+			for {
+				n, err := tx.CreateRelationsOfOwner(ctx, stored, to, Batch)
+				if err != nil {
+					return err
+				}
+				if n < int64(Batch) {
+					break
+				}
+			}
+		}
+		return nil
+	})
+}
+
 // WorkspaceIDReset moves a workspace's relation to its new id.
 func WorkspaceIDReset(ctx context.Context, r repository.Repository, oldID, newID int64) error {
 	return unlessRefused(ctx, r, func(tx repository.Repository) error {

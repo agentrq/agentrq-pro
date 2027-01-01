@@ -529,6 +529,12 @@ func TestHooks(t *testing.T) {
 	if !slices.Equal(docs, []int64{8}) {
 		t.Errorf("the shared docs are %v, want only 8", docs)
 	}
+	if err := db.Transaction(func(tx *gorm.DB) error { return hooks.AccountMoved(tx, 10, 11) }); err != nil {
+		t.Fatal(err)
+	}
+	if got := workspaceIDs(t, db); got != "" {
+		t.Errorf("after the account moved they are of %s", got)
+	}
 }
 
 func ptr[T any](v T) *T { return &v }

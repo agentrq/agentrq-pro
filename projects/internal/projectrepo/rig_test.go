@@ -224,6 +224,16 @@ func (c fakeCore) MoveWorkspace(ctx context.Context, workspaceID, from, to int64
 	})
 }
 
+// MoveAccount gives every workspace of the account to another.
+func (c fakeCore) MoveAccount(ctx context.Context, from, to int64) error {
+	return c.change(ctx, func(tx *gorm.DB) error {
+		if err := tx.Model(&coremodel.Workspace{}).Where("user_id = ?", from).UpdateColumn("user_id", to).Error; err != nil {
+			return err
+		}
+		return c.hooks.AccountMoved(tx, from, to)
+	})
+}
+
 func (c fakeCore) DeleteWorkspace(ctx context.Context, workspaceID, userID int64) error {
 	return c.change(ctx, func(tx *gorm.DB) error { return c.deleteWorkspace(tx, workspaceID, userID) })
 }
