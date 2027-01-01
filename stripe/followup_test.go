@@ -298,6 +298,9 @@ func TestCopiesAndPreference(t *testing.T) {
 		if got := switched(ada); got != `"news":"off"false` {
 			t.Errorf("the news is %s", got)
 		}
+		if _, body := s.CallAdmin("GET", "/email/mailings", ""); strings.Contains(body, "newsLacks") {
+			t.Errorf("news waits for a setting of ours: %s", body)
+		}
 		// Bob turns the news on, and off: a no from before there were our emails.
 		for _, news := range []string{"on", "off"} {
 			if status, body := s.Call(bob, "PUT", "/account/settings", `{"email":{"news":"`+news+`"}}`); status != 200 {
@@ -306,6 +309,16 @@ func TestCopiesAndPreference(t *testing.T) {
 		}
 		if _, body := open(s, "GET", "/api/v1/public/addons/stripe/emails", ""); body != `{"offered":false}` {
 			t.Errorf("who signs up is told of it: %s", body)
+		}
+
+		// On, and without the company's address no news goes out.
+		following = "followUp: true\nfollowUpReplyTo: help@example.com\nfollowUpCompany: Example Ltd\n"
+		s = start(t, config, true, stripetest.Key)
+		if _, body := s.CallAdmin("GET", "/email/mailings", ""); !strings.Contains(body, `"newsLacks":"News cannot be sent yet. Set its postal address under Config, and restart the server."`) {
+			t.Errorf("no word of what is missing: %s", body)
+		}
+		if got := switched(ada); got != `"news":"off"false` {
+			t.Errorf("the news is %s", got)
 		}
 
 		following = setUp + "followUpBcc: copy@example.com, away@example.com\n"
@@ -401,6 +414,9 @@ func TestCopiesAndPreference(t *testing.T) {
 		}
 		news, err := mail.ReadMessage(strings.NewReader(box.got()[had+1]))
 		must(t, err)
+		if !strings.Contains(box.got()[had+1], "Example Ltd, 1 Example Street. You get this email because") {
+			t.Errorf("the news names nobody: %s", box.got()[had+1])
+		}
 		_, link, _ := strings.Cut(strings.Trim(news.Header.Get("List-Unsubscribe"), "<>"), "http://localhost:3000")
 		if status, _ := open(s, "POST", link, "List-Unsubscribe=One-Click"); status != 200 || switched(ada) != `"news":"off"true` {
 			t.Errorf("the link of the news: %d, %s", status, switched(ada))

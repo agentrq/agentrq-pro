@@ -133,6 +133,14 @@ func TestFollowUp(t *testing.T) {
 		if got := tc.f.Lacks(); got != tc.want {
 			t.Errorf("%+v lacks %q", tc.f, got)
 		}
+		if got, want := tc.f.NewsLacks(), strings.Replace(tc.want, "Nobody can be written to", "News cannot be sent", 1); got != want {
+			t.Errorf("for news %+v lacks %q", tc.f, got)
+		}
+	}
+	for want, f := range map[string]FollowUp{"c, a": {Company: "c", Address: "a"}, "": {Company: "c"}} {
+		if f.Sender() != want || (FollowUp{Address: "a"}).Sender() != "" {
+			t.Errorf("%+v is %q", f, f.Sender())
+		}
 	}
 	if (ErrWriteOff{Lacks: "x"}).Error() != "x" {
 		t.Error("it does not say why")

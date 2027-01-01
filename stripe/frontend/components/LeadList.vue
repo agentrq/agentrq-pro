@@ -16,7 +16,7 @@
   <div v-else data-test="leads" class="flex-1 min-h-0 overflow-y-auto -mx-1 px-1 pb-1 space-y-4">
     <p v-if="answer.lacks" data-test="leads-lacks" class="text-xs/5 text-ink text-pretty">{{ answer.lacks }}</p>
     <form data-test="leads-search" class="sm:max-w-xl" @submit.prevent="search">
-      <FormField v-slot="{ id, describedBy, invalid }" label="Find people" :error="wrong" description="Email addresses, names, and ids of accounts or organizations: several at once, with commas, spaces or new lines between them.">
+      <FormField v-slot="{ id, describedBy, invalid }" label="Find people" :error="wrong" description="Email addresses, names, and ids of accounts or organizations: several at once, each name on a line of its own or after a comma.">
         <!-- No input: it would paste a column of ids as one. -->
         <textarea :id="id" v-model="asked" data-test="leads-search-field" rows="2" :aria-describedby="describedBy" :aria-invalid="invalid" :class="fieldClass(invalid)" @keydown.enter.exact.prevent="search" />
       </FormField>

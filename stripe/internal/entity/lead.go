@@ -297,8 +297,22 @@ func CheckBcc(s string) ([]string, error) {
 	return out, nil
 }
 
+// Sender is who every email is from, as its end says: the company and its postal
+// address. "" while one of them is missing.
+func (f FollowUp) Sender() string {
+	if f.Company == "" || f.Address == "" {
+		return ""
+	}
+	return f.Company + ", " + f.Address
+}
+
 // Lacks is what has to be set before anybody can be written to; "" for nothing.
-func (f FollowUp) Lacks() string {
+func (f FollowUp) Lacks() string { return f.lacks("Nobody can be written to yet.") }
+
+// NewsLacks is the same of AgentRQ's news, which is as much from the team.
+func (f FollowUp) NewsLacks() string { return f.lacks("News cannot be sent yet.") }
+
+func (f FollowUp) lacks(what string) string {
 	var missing []string
 	for _, s := range []struct{ value, called string }{{f.Company, "the company's name"}, {f.Address, "its postal address"}, {f.ReplyTo, "an address for the answers"}} {
 		if strings.TrimSpace(s.value) == "" {
@@ -312,7 +326,7 @@ func (f FollowUp) Lacks() string {
 	if last > 0 {
 		missing = []string{strings.Join(missing[:last], ", ") + " and " + missing[last]}
 	}
-	return "Nobody can be written to yet. Set " + missing[0] + " under Config, and restart the server."
+	return what + " Set " + missing[0] + " under Config, and restart the server."
 }
 
 const (

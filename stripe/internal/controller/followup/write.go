@@ -132,7 +132,7 @@ func (c *controller) mail(l entity.Letter, to, unsubscribe string) entity.Mail {
 	s := c.Setting
 	return entity.Mail{
 		To: to, Subject: strings.TrimSpace(l.Subject), Body: strings.TrimSpace(strings.ReplaceAll(l.Body, "\r\n", "\n")) + "\n", ReplyTo: s.ReplyTo, Unsubscribe: unsubscribe,
-		Footer: s.Company + ", " + s.Address + ". You get this email because you have an account on " + c.Origin + ".",
+		Footer: s.Sender() + ". You get this email because you have an account on " + c.Origin + ".",
 	}
 }
 

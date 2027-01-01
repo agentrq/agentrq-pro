@@ -248,7 +248,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		AdminRoutes:  handler.Admin(routes),
 		PublicRoutes: handler.Public(routes),
 		AccountData:  accountData(f),
-		News:         news(f),
+		News:         news(f, cfg),
 		Start:        func(ctx context.Context) error { return errors.Join(c.Start(ctx), f.Start(ctx)) },
 		Stop:         func(ctx context.Context) error { return errors.Join(c.Stop(ctx), f.Stop(ctx)) },
 	}, nil
@@ -260,8 +260,15 @@ const newsRoute = "account_settings:update"
 
 // news has AgentRQ's news and the admins' emails be one choice of the person's:
 // with the admins following up, everybody gets both who has not said no.
-func news(f followup.Controller) *addon.News {
+func news(f followup.Controller, cfg config) *addon.News {
+	var sender, lacks string
+	if cfg.FollowUp {
+		s := cfg.followUp()
+		sender, lacks = s.Sender(), s.NewsLacks()
+	}
 	return &addon.News{
+		Sender:    sender,
+		Lacks:     lacks,
 		Everybody: f.Offered(),
 		Refused: func(db *gorm.DB, people []addon.User) ([]int64, error) {
 			emails := make(map[int64]string, len(people))
