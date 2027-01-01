@@ -669,6 +669,9 @@ func TestProjectPartsGoWithWhatTheyRestOn(t *testing.T) {
 			_, err := r.ArchiveWorkspace(ctx, w)
 			return err
 		}, [3]int64{1, 1, 2}},
+		"Bob's workspace is moved to another account": {func(t *testing.T, db *gorm.DB, r testRepo) error {
+			return r.MoveWorkspace(ctx, pjBobs, pjBob, 999)
+		}, [3]int64{1, 1, 2}},
 		"Bob's workspace is deleted": {func(t *testing.T, db *gorm.DB, r testRepo) error {
 			return r.DeleteWorkspace(ctx, pjBobs, pjBob)
 		}, [3]int64{1, 1, 2}},

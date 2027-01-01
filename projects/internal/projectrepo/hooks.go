@@ -92,15 +92,10 @@ func Hooks(slot *HookSlot) addon.Hooks {
 			}
 			return deleteTaskLinks(tx, taskIDs)
 		},
-		WorkspaceArchived: func(tx *gorm.DB, workspaceID, userID int64, at time.Time) error {
-			// Teammates can no longer read it, so it leaves the projects,
-			// and its tasks and its forks' their issues.
-			return h.touch(tx, func(tx *gorm.DB) error {
-				if err := unlinkWorkspaceTasks(tx, workspaceID, 0, issueActor{UserID: userID, At: at}); err != nil {
-					return err
-				}
-				return deleteWorkspaceProjects(tx, workspaceID)
-			})
+		WorkspaceArchived: h.leaveProjects,
+		// The account it goes to is none of the team's.
+		WorkspaceMoved: func(tx *gorm.DB, workspaceID, from, _ int64) error {
+			return h.leaveProjects(tx, workspaceID, from, time.Now().UTC())
 		},
 		WorkspaceDeleting: func(tx *gorm.DB, workspaceID, userID int64, at time.Time) error {
 			// Its tasks and its forks' leave the issues they work on, which
@@ -147,6 +142,17 @@ func TeamHooks(slot *HookSlot) teams.Hooks {
 		},
 		AccountIDReset: MoveAccountID,
 	}
+}
+
+// leaveProjects takes a workspace that teammates can no longer read off the
+// projects, and its tasks and its forks' off their issues.
+func (h hooks) leaveProjects(tx *gorm.DB, workspaceID, userID int64, at time.Time) error {
+	return h.touch(tx, func(tx *gorm.DB) error {
+		if err := unlinkWorkspaceTasks(tx, workspaceID, 0, issueActor{UserID: userID, At: at}); err != nil {
+			return err
+		}
+		return deleteWorkspaceProjects(tx, workspaceID)
+	})
 }
 
 // touch runs fn on tx collecting the issues it works out again, and tells

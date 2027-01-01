@@ -43,6 +43,8 @@ type Repository interface {
 	// WebhookWorkspaces lists the workspaces that have a webhook.
 	WebhookWorkspaces(ctx context.Context) ([]int64, error)
 	MoveWorkspaceWebhooks(ctx context.Context, oldID, newID int64) error
+	// SaveWorkspaceOwner gives a workspace's webhooks to the account userID.
+	SaveWorkspaceOwner(ctx context.Context, workspaceID, userID int64) error
 	// SaveAccountID moves an account's webhooks, and the account in the
 	// messages waiting, to its new id.
 	SaveAccountID(ctx context.Context, oldID, newID int64) error

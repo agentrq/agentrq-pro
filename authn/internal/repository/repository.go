@@ -56,6 +56,9 @@ type (
 		// HasMember is whether accountID is the account of a membership of
 		// userID's.
 		HasMember(ctx context.Context, userID, accountID int64) (bool, error)
+		// GetMembershipPlace is the organization of the membership of userID's
+		// whose account is accountID; ErrNotFound when they have none such.
+		GetMembershipPlace(ctx context.Context, userID, accountID int64) (int64, error)
 		// ListJoined are a person's memberships, their Personal organization
 		// first and then the first they joined or made.
 		ListJoined(ctx context.Context, userID int64) ([]model.Joined, error)
@@ -351,6 +354,17 @@ func (r *repository) HasMember(ctx context.Context, userID, accountID int64) (bo
 	var n int64
 	err := r.conn(ctx).Model(&model.Member{}).Where("id = ? AND user_id = ?", accountID, userID).Count(&n).Error
 	return n > 0, err
+}
+
+func (r *repository) GetMembershipPlace(ctx context.Context, userID, accountID int64) (int64, error) {
+	var ids []int64
+	if err := r.conn(ctx).Model(&model.Member{}).Where("id = ? AND user_id = ?", accountID, userID).Pluck("organization_id", &ids).Error; err != nil {
+		return 0, err
+	}
+	if len(ids) == 0 {
+		return 0, ErrNotFound
+	}
+	return ids[0], nil
 }
 
 func (r *repository) ListJoined(ctx context.Context, userID int64) (joined []model.Joined, err error) {

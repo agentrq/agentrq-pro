@@ -33,6 +33,10 @@ func (r *repository) SaveAccountID(ctx context.Context, oldID, newID int64) erro
 	return MoveAccountID(r.conn(ctx), oldID, newID)
 }
 
+func (r *repository) SaveWorkspaceOwner(ctx context.Context, workspaceID, userID int64) error {
+	return r.conn(ctx).Model(&model.Webhook{}).Where("workspace_id = ?", workspaceID).UpdateColumn("user_id", userID).Error
+}
+
 // moveWaiting moves the account in the deliveries' messages: one whose last
 // attempt was made has none.
 func moveWaiting(tx *gorm.DB, oldID, newID int64) error {

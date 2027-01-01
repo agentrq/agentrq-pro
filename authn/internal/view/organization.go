@@ -70,6 +70,12 @@ type CreateRequest struct {
 	Name string `json:"name"`
 }
 
+// MoveWorkspaceRequest asks for a workspace to go to another organization:
+// AccountID is the person's account there.
+type MoveWorkspaceRequest struct {
+	AccountID string `json:"accountId"`
+}
+
 // Workplace is an account the person can work on: theirs in one organization.
 type Workplace struct {
 	AccountID string `json:"accountId"`

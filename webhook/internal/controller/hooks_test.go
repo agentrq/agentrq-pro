@@ -22,7 +22,18 @@ func TestTheServersHooksMoveAndDeleteTheWebhooks(t *testing.T) {
 	if err != nil || got.UserID != stranger {
 		t.Fatalf("moved = account %d, %v", got.UserID, err)
 	}
+	// Moved back, it is of the account it was moved to, and stays when the one
+	// it left is cleared.
+	if err := WorkspaceMoved(ctx, f.repo, otherWS, owner); err != nil {
+		t.Fatal(err)
+	}
 	if err := AccountCleared(ctx, f.repo, stranger); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := f.repo.GetWebhook(ctx, w.ID, otherWS); err != nil || got.UserID != owner {
+		t.Fatalf("given = account %d, %v", got.UserID, err)
+	}
+	if err := AccountCleared(ctx, f.repo, owner); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := f.repo.CountWebhooks(ctx, otherWS); err != nil || n != 0 {

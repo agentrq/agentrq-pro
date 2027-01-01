@@ -109,6 +109,12 @@ func build(h addon.Host) (addon.Parts, error) {
 		Seats:         h.Seats,
 		UserByEmail:   h.UserByEmail,
 	})
+	workspaces := controller.NewWorkspaces(controller.WorkspacesParams{
+		Repository:    repo,
+		MoveWorkspace: moveWorkspace(h.MoveWorkspace),
+		Count:         h.Count,
+		Closed:        limit.ClosedAccounts,
+	})
 	ctrl := controller.New(controller.Params{
 		Accounts:      people,
 		Organizations: orgs,
@@ -135,7 +141,7 @@ func build(h addon.Host) (addon.Parts, error) {
 			LoginPage: handler.LoginPage(ctrl),
 		},
 		Accounts: repository.Accounts{},
-		Routes:   handler.OrganizationRoutes(handler.OrganizationParams{Organizations: orgs, Members: members, Deletions: deletions, PersonID: h.PersonID, AccountID: h.AccountID, Origins: h.Origins, Request: h.Request}),
+		Routes:   handler.OrganizationRoutes(handler.OrganizationParams{Organizations: orgs, Members: members, Deletions: deletions, Workspaces: workspaces, PersonID: h.PersonID, AccountID: h.AccountID, Origins: h.Origins, Request: h.Request}),
 		// An invited address keeps its seat of the server's license.
 		ReservedSeats: members.ReservedEmails,
 		// The server takes one add-on's closed accounts, so those another
@@ -157,6 +163,18 @@ func build(h addon.Host) (addon.Parts, error) {
 func emptyAccount(empty func(ctx context.Context, userID int64, stillDue func(tx *gorm.DB) error) error) func(context.Context, int64, func(repository.Repository) error) error {
 	return func(ctx context.Context, account int64, due func(repository.Repository) error) error {
 		return empty(ctx, account, func(tx *gorm.DB) error { return due(repository.Within(tx)) })
+	}
+}
+
+// moveWorkspace is the server's, asking allowed with the repository on the
+// transaction that moves the workspace.
+func moveWorkspace(move func(ctx context.Context, workspaceID, from, to int64, allowed func(tx *gorm.DB) error) error) func(context.Context, int64, int64, int64, func(repository.Repository) error) error {
+	return func(ctx context.Context, workspaceID, from, to int64, allowed func(repository.Repository) error) error {
+		err := move(ctx, workspaceID, from, to, func(tx *gorm.DB) error { return allowed(repository.Within(tx)) })
+		if LockedOut(err) {
+			return controller.ErrBusy // no wait of that transaction is a long one
+		}
+		return err
 	}
 }
 

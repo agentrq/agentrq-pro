@@ -51,7 +51,7 @@ var AddOn = addon.AddOn{
 		{Model: &model.Webhook{}, Column: "secret"},
 		{Model: &model.Webhook{}, Column: "prev_secret"},
 	}},
-	Hooks:      addon.Hooks{AccountDeleted: accountCleared, AccountEmptied: accountCleared, AccountIDReset: accountIDReset, WorkspaceIDReset: workspaceIDReset},
+	Hooks:      addon.Hooks{AccountDeleted: accountCleared, AccountEmptied: accountCleared, AccountIDReset: accountIDReset, WorkspaceIDReset: workspaceIDReset, WorkspaceMoved: workspaceMoved},
 	Check:      check,
 	Build:      build,
 	Telemetry:  webhookctrl.Telemetry,
@@ -84,6 +84,11 @@ func accountIDReset(tx *gorm.DB, oldID, newID int64) error {
 func workspaceIDReset(tx *gorm.DB, _, oldID, newID int64) error {
 	ctx, r := repository.In(tx)
 	return webhookctrl.WorkspaceIDReset(ctx, r, oldID, newID)
+}
+
+func workspaceMoved(tx *gorm.DB, workspaceID, _, to int64) error {
+	ctx, r := repository.In(tx)
+	return webhookctrl.WorkspaceMoved(ctx, r, workspaceID, to)
 }
 
 // config is the add-on's block.

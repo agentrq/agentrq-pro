@@ -26,3 +26,9 @@ func AccountIDReset(ctx context.Context, r Repository, oldID, newID int64) error
 func WorkspaceIDReset(ctx context.Context, r Repository, oldID, newID int64) error {
 	return r.MoveWorkspaceWebhooks(ctx, oldID, newID)
 }
+
+// WorkspaceMoved gives a workspace's webhooks to the account it was moved to:
+// with the one it left named, they would go when that one is deleted.
+func WorkspaceMoved(ctx context.Context, r Repository, workspaceID, to int64) error {
+	return r.SaveWorkspaceOwner(ctx, workspaceID, to)
+}

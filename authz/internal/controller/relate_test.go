@@ -181,6 +181,11 @@ func TestHooks(t *testing.T) {
 	must(ObjectCreated(ctx, m, entity.ObjectPano, 100))
 	must(ObjectCreated(ctx, m, entity.ObjectWorkspace, 101))
 	m.want(t, map[key]int64{ws: 70, doc: 70, other: 80})
+	m.owners[other] = 7
+	must(WorkspaceMoved(ctx, m, 101))
+	m.want(t, map[key]int64{ws: 70, doc: 70, other: 70})
+	m.owners[other] = 8
+	must(WorkspaceMoved(ctx, m, 101))
 	must(WorkspaceIDReset(ctx, m, 100, 150))
 	must(ObjectDeleted(ctx, m, entity.ObjectPano, 100))
 	m.want(t, map[key]int64{{model.ObjectWorkspace, 150}: 70, other: 80})
@@ -219,6 +224,13 @@ func TestHooksWhenTheDatabaseRefuses(t *testing.T) {
 		if err := hook(m); !errors.Is(err, conflict{}) || strings.Contains(m.asked(), "Rollback") || log.Len() != 0 {
 			t.Errorf("%s: %v, having asked %q", method, err, m.asked())
 		}
+	}
+
+	// A move the database refuses keeps the relation there was.
+	m := three()
+	m.fail["DeleteRelation"] = down
+	if err := WorkspaceMoved(ctx, m, 100); err != nil || m.asked() != strings.Replace(rolledBack, "%s", "DeleteRelation", 1) {
+		t.Errorf("moved: %v, having asked %q", err, m.asked())
 	}
 
 	lost := errors.New("lost")

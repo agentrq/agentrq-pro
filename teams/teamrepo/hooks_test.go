@@ -213,22 +213,29 @@ func hookRowsOf(db *gorm.DB, workspaceID int64) []int64 {
 	return out
 }
 
-// A workspace the server deleted takes its shares, memory exclusions and
-// team skill choices with it; another's stay. A table that cannot be
-// cleared fails the hook, and so the server's delete.
+// A workspace the server deleted, or moved to another account, takes its
+// shares, memory exclusions and team skill choices with it; another's stay. A
+// table that cannot be cleared fails the hook, and so the server's delete.
 func TestHooksWorkspaceDeletedDropsItsTeamRows(t *testing.T) {
-	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, _ *Repo) {
-		hookWorkspaceRows(t, db, 100, 101)
-		if err := db.Transaction(func(tx *gorm.DB) error { return Hooks().WorkspaceDeleted(tx, 100) }); err != nil {
-			t.Fatal(err)
-		}
-		if got := fmt.Sprint(hookRowsOf(db, 100)); got != "[0 0 0 0]" {
-			t.Errorf("the deleted workspace's rows: %s, want none", got)
-		}
-		if got := fmt.Sprint(hookRowsOf(db, 101)); got != "[1 1 1 1]" {
-			t.Errorf("another workspace's rows: %s, want one each", got)
-		}
-	})
+	for how, hook := range map[string]func(tx *gorm.DB) error{
+		"deleted": func(tx *gorm.DB) error { return Hooks().WorkspaceDeleted(tx, 100) },
+		"moved":   func(tx *gorm.DB) error { return Hooks().WorkspaceMoved(tx, 100, 10, 11) },
+	} {
+		t.Run(how, func(t *testing.T) {
+			forEachTeamDB(t, func(t *testing.T, db *gorm.DB, _ *Repo) {
+				hookWorkspaceRows(t, db, 100, 101)
+				if err := db.Transaction(hook); err != nil {
+					t.Fatal(err)
+				}
+				if got := fmt.Sprint(hookRowsOf(db, 100)); got != "[0 0 0 0]" {
+					t.Errorf("the workspace's rows: %s, want none", got)
+				}
+				if got := fmt.Sprint(hookRowsOf(db, 101)); got != "[1 1 1 1]" {
+					t.Errorf("another workspace's rows: %s, want one each", got)
+				}
+			})
+		})
+	}
 	for _, m := range WorkspaceRows {
 		t.Run(fmt.Sprintf("%T unclearable", m), func(t *testing.T) {
 			db := teamDBs(t)["sqlite"]
