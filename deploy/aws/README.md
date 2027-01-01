@@ -104,7 +104,7 @@ start again at step 2.
 - An **agentrq-rp-pro image with cluster mode**: one whose agentrq-rp release
   is newer than v0.7.0. An earlier one refuses to start with
   `AGENTRQ_RP_CLUSTER`, which these templates set. For `ClientAddress` other
-  than `source`, one whose agentrq-rp release is newer than v0.9.2.
+  than `source`, one whose agentrq-rp release is v0.10.0 or newer.
 - A **VPC**, with two or more public subnets for the load balancer and two
   or more private subnets with a route out (NAT) for the task and the
   database. The task reaches Let's Encrypt, the image's registry, S3 and
@@ -185,7 +185,10 @@ not read the header, do both**, and change the image in an update after them.
 Never go from `source` to `header`, or back, in one update: new connections
 would go to target groups no task is in yet.
 
-These updates have not been run on AWS yet. Try them on a test deployment first.
+The steps of the change-over were run on AWS, without an outage, on a test
+deployment made from another template with the same parts. **The Terraform module itself has not
+been run through them**, nor has this CloudFormation template. Try them on a test
+deployment of your own first.
 
 ## CloudFormation
 
@@ -389,8 +392,8 @@ first, as the guide of that release says, then update and leave these settings
 out. The earlier keys it copied stay in Secrets Manager, outside the stack or
 module: [old backups need them](#a-restored-database-from-before-a-change-of-the-key).
 
-**An image whose agentrq-rp does not read the PROXY protocol header** (v0.9.2
-and older) needs `ClientAddress=source` first ([The client's
+**An image whose agentrq-rp does not read the PROXY protocol header** (older
+than v0.10.0) needs `ClientAddress=source` first ([The client's
 address](#the-clients-address)).
 
 **An image from before cluster mode needs the template from before it too.**
