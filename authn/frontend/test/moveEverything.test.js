@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, h, nextTick } from 'vue'
 import { forgetUser } from '../../../agentrq/frontend/src/api'
 import { goToAccount } from '../account.js'
+import { closedAccount } from '../../../agentrq/frontend/src/utils/closedAccount'
 import addOn from '../index.js'
 import { MERGED_KEY } from '../merged'
 import { places } from '../places'
@@ -46,12 +47,13 @@ describe('moving everything to another organization', () => {
         state.move = { state: 'stopping', accountId: '8' }
         return res(202, state.move)
       }
-      if (url.endsWith('/organization/move')) return state.move ? res(200, state.move) : res(500, { error: { message: 'away' } })
+      if (url.endsWith('/organization/move')) return state.status ? res(state.status, { error: 'another_account' }) : state.move ? res(200, state.move) : res(500, { error: { message: 'away' } })
       return state.preview ? res(200, state.preview) : res(404, { error: { message: 'not found' } })
     }))
     places.value = [own, acme]
     goToAccount.mockClear()
     forgetUser()
+    closedAccount.value = null
   })
   afterEach(() => {
     app?.unmount()
@@ -248,6 +250,8 @@ describe('moving everything to another organization', () => {
     await look()
     expect(said('move-everything-goes')).toContain('0 workspaces')
     expect(one('move-everything-machines').querySelector('ul')).toBeNull()
+    expect(said('move-everything-machines')).toBe('All your agents stop. After the move you have to start them again yourself.')
+    expect(one('move-everything-gitlab')).toBeNull()
     expect(one('move-everything-stays')).toBeNull()
     // Closed, nothing is asked.
     ;[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Cancel').click()
@@ -289,6 +293,40 @@ describe('moving everything to another organization', () => {
     await later()
     expect(said('move-everything-refused')).toBe('An agent did not stop.')
     expect(one('move-everything-to')).not.toBeNull()
+  })
+
+  it('no longer follows one it is refused to see, but does one it may ask about later', async () => {
+    state.move = { state: 'stopping', accountId: '8' }
+    await open()
+    for (state.status of [408, 429, 503]) {
+      await later()
+      expect(one('move-everything-progress')).not.toBeNull()
+    }
+    state.status = 409
+    await later()
+    expect(said('move-everything-refused')).toBe('This page can no longer follow the move. Load it again to see where it is.')
+    const asked = fetch.mock.calls.length
+    await later(5000)
+    expect(fetch.mock.calls.length).toBe(asked)
+  })
+
+  it('is there for who has no plan here, whose lists are closed', async () => {
+    await open()
+    closedAccount.value = { message: 'It has no plan.', pages: ['/no-plan'] }
+    const asked = fetch.mock.calls.length
+    await look()
+    expect(fetch.mock.calls.slice(asked).filter(([url]) => /\/(machines|workspaces)/.test(url))).toEqual([])
+    expect(said('move-everything-goes')).toContain('All your workspaces, archived ones and forks too,')
+    expect(said('move-everything-machines')).toContain('Your machines come along.')
+    await agree()
+    expect(state.asked).toHaveLength(1)
+  })
+
+  it('says that a GitLab connection is lost', async () => {
+    state.preview.losesGitLab = true
+    await open()
+    await look()
+    expect(said('move-everything-gitlab')).toContain('Your GitLab connection here is removed, as you have one there already.')
   })
 
   it('names an organization it does not know', async () => {

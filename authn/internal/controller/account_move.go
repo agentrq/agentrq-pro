@@ -89,6 +89,9 @@ func (a *accountMoves) Preview(ctx context.Context, by entity.Acting, to int64) 
 	if len(out.Refusals) > 0 {
 		return out, nil
 	}
+	if out.LosesGitLab, err = a.Repository.HaveGitLab(ctx, by.AccountID, to); err != nil {
+		return entity.MovePreview{}, err
+	}
 	if out.Merges, out.Apart, err = a.Merges(ctx, by.AccountID, to); err != nil {
 		return entity.MovePreview{}, err
 	}

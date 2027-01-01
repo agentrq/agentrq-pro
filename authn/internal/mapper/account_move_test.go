@@ -16,8 +16,8 @@ import (
 
 func TestAMoveAsTheAPIAnswersIt(t *testing.T) {
 	for want, v := range map[string]any{
-		`{"name":"Acme","refusals":[],"staying":[],"merges":[],"apart":[]}`:                                    MovePreviewToView(entity.MovePreview{Name: "Acme"}),
-		`{"name":"","refusals":["No."],"staying":[{"title":"Teams","names":["Crew"]}],"merges":[],"apart":[]}`: MovePreviewToView(entity.MovePreview{Refusals: []string{"No."}, Staying: StayingToEntity([]accountmove.Staying{{Title: "Teams", Names: []string{"Crew"}}})}),
+		`{"name":"Acme","refusals":[],"staying":[],"losesGitLab":false,"merges":[],"apart":[]}`:                                   MovePreviewToView(entity.MovePreview{Name: "Acme"}),
+		`{"name":"","refusals":["No."],"staying":[{"title":"Teams","names":["Crew"]}],"losesGitLab":true,"merges":[],"apart":[]}`: MovePreviewToView(entity.MovePreview{LosesGitLab: true, Refusals: []string{"No."}, Staying: StayingToEntity([]accountmove.Staying{{Title: "Teams", Names: []string{"Crew"}}})}),
 		`{"state":""}`: MoveStatusToView(MoveStatusToEntity(addon.AccountMoveStatus{})),
 		`{"state":"failed","accountId":"00000000009","why":"Busy."}`: MoveStatusToView(MoveStatusToEntity(addon.AccountMoveStatus{State: addon.AccountMoveFailed, ToUserID: 9, Why: "Busy."})),
 	} {
@@ -37,7 +37,7 @@ func TestMergesComeBackAsTheyWere(t *testing.T) {
 	})
 	page := MovePreviewToView(entity.MovePreview{Merges: merges, Apart: apart})
 	got, err := json.Marshal(page)
-	want := `{"name":"","refusals":[],"staying":[],"merges":[{"workspaceId":"00000000005","otherId":"00000000006","name":"api","allowsAll":true,"says":["Sends."]},` +
+	want := `{"name":"","refusals":[],"staying":[],"losesGitLab":false,"merges":[{"workspaceId":"00000000005","otherId":"00000000006","name":"api","allowsAll":true,"says":["Sends."]},` +
 		`{"workspaceId":"00000000007","otherId":"00000000008","name":"fix","forkOfId":"00000000005","allowsAll":false,"says":[]}],"apart":[{"name":"web","why":"Shared."}]}`
 	if err != nil || string(got) != want {
 		t.Errorf("%s, %v, want %s", got, err, want)

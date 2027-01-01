@@ -129,7 +129,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		Count:  h.Count,
 		Closed: limit.ClosedAccounts,
 		Stays: func(ctx context.Context, from int64) ([]entity.Staying, error) {
-			lists, err := accountmove.Stays(ctx, from)
+			lists, err := accountmove.Stays(ctx, h.DB(ctx), from)
 			return mapper.StayingToEntity(lists), err
 		},
 		Refuses: accountmove.Refuses,

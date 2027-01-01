@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/utils/tests"
 )
 
 // What each add-on says is told together, Teams' before Projects', and a list
@@ -18,8 +19,12 @@ import (
 func TestWhatTheAddOnsSay(t *testing.T) {
 	t.Cleanup(func() { parts = map[string]Part{} })
 	ctx, down := context.Background(), errors.New("down")
-	says := func(titles ...string) func(context.Context, int64) ([]Staying, error) {
-		return func(_ context.Context, from int64) ([]Staying, error) {
+	db, err := gorm.Open(tests.DummyDialector{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	says := func(titles ...string) func(*gorm.DB, int64) ([]Staying, error) {
+		return func(_ *gorm.DB, from int64) ([]Staying, error) {
 			out := []Staying{{Title: "Nothing"}}
 			for _, title := range titles {
 				out = append(out, Staying{Title: title, Names: []string{fmt.Sprint(from)}})
@@ -40,7 +45,7 @@ func TestWhatTheAddOnsSay(t *testing.T) {
 	Have("limits", Part{Refuses: refuses("machines")})
 	Have("webhook", Part{Uses: uses(6)})
 
-	if got, err := Stays(ctx, 7); err != nil || fmt.Sprint(got) != "[{Teams [7]} {Projects [7]}]" {
+	if got, err := Stays(ctx, db, 7); err != nil || fmt.Sprint(got) != "[{Teams [7]} {Projects [7]}]" {
 		t.Errorf("stays %v, %v", got, err)
 	}
 	if got, err := Refuses(ctx, 7, 8); err != nil || fmt.Sprint(got) != "[machines 7 8]" {
@@ -58,11 +63,11 @@ func TestWhatTheAddOnsSay(t *testing.T) {
 		t.Error("an add-on that is off uses it")
 	}
 	Have("limits", Part{
-		Stays:   func(context.Context, int64) ([]Staying, error) { return nil, down },
+		Stays:   func(*gorm.DB, int64) ([]Staying, error) { return nil, down },
 		Refuses: func(context.Context, int64, int64) ([]string, error) { return nil, down },
 		Uses:    func(*gorm.DB, int64) (bool, error) { return false, down },
 	})
-	_, stays := Stays(ctx, 7)
+	_, stays := Stays(ctx, db, 7)
 	_, refusesErr := Refuses(ctx, 7, 8)
 	_, usesErr := Uses(nil, 5)
 	for _, err := range []error{stays, refusesErr, usesErr} {

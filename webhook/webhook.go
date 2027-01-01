@@ -68,8 +68,7 @@ var AddOn = addon.AddOn{
 
 func init() {
 	addon.Register(AddOn)
-	// Its webhooks are merged while it is off too, and send again once it is on.
-	accountmove.Have(AddOn.Name, accountmove.Part{Merging: webhooksMerging})
+	accountmove.Have("webhook", accountmove.Part{Uses: usesWorkspace, Merging: webhooksMerging})
 }
 
 // The server calls these in a transaction of its own.
@@ -203,7 +202,6 @@ func build(h addon.Host) (addon.Parts, error) {
 		slot.Release()
 		return addon.Parts{}, fmt.Errorf("webhook queue: %w", err)
 	}
-	accountmove.Have("webhook", accountmove.Part{Uses: usesWorkspace, Merging: webhooksMerging})
 	ctrl := webhookctrl.New(webhookctrl.Params{
 		Repository: repository.New(h.DB),
 		Host:       h,

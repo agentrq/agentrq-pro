@@ -34,15 +34,16 @@
       <template #icon><svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 8l4 4m0 0l-4 4m4-4H3" /></svg></template>
       <template v-if="plan">
         <p v-if="plan.changed" data-test="move-everything-changed" role="alert" class="text-black dark:text-white font-semibold">What would be merged has changed since you looked, so nothing was moved. This is how it is now.</p>
-        <p data-test="move-everything-goes">{{ amount(plan.workspaces, 'workspace') }}, archived ones and forks too, and all else that is yours here move to <span class="text-black dark:text-white font-semibold break-words">{{ plan.name }}</span>. Your supervisor becomes the one there.</p>
+        <p data-test="move-everything-goes">{{ plan.workspaces }}, archived ones and forks too, and all else that is yours here move to <span class="text-black dark:text-white font-semibold break-words">{{ plan.name }}</span>. Your supervisor becomes the one there.</p>
         <MergesList :merges="plan.merges" :apart="plan.apart" />
         <div data-test="move-everything-machines">
-          <p><span class="text-black dark:text-white font-semibold">All your agents stop.</span> After the move you have to start them again yourself.<template v-if="plan.machines.length"> Your machines come along:</template></p>
+          <p><span class="text-black dark:text-white font-semibold">All your agents stop.</span> After the move you have to start them again yourself.<template v-if="plan.closed || plan.machines.length"> Your machines come along{{ plan.closed ? '.' : ':' }}</template></p>
           <ul v-if="plan.machines.length" class="mt-1 list-disc pl-5 max-h-32 overflow-y-auto" tabindex="0" aria-label="Your machines">
             <li v-for="m in plan.machines" :key="m.id" class="break-words">{{ m.name || m.hostname }}, {{ m.online ? amount(m.sessions ?? 0, 'agent') : 'offline' }}</li>
           </ul>
         </div>
         <p>An agent or app you connected by hand, with a token, stops too. It needs a new token afterwards.</p>
+        <p v-if="plan.losesGitLab" data-test="move-everything-gitlab">Your GitLab connection here is removed, as you have one there already. Git Sync uses that one from then on, so it has to reach the same projects.</p>
         <div v-if="plan.staying.length" data-test="move-everything-stays">
           <p>What belongs to others too stays in this organization:</p>
           <dl class="mt-1 max-h-40 overflow-y-auto space-y-1" tabindex="0" aria-label="What stays">
@@ -61,6 +62,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
 import { fetchMachines, fetchWorkspaces } from '../../../agentrq/frontend/src/api'
 import DeleteModal from '../../../agentrq/frontend/src/components/DeleteModal.vue'
+import { closedAccount } from '../../../agentrq/frontend/src/utils/closedAccount'
 import { ERROR, HELP, SECONDARY_BUTTON, fieldClass } from '../../../agentrq/frontend/src/utils/formStyles'
 import { goToAccount } from '../account'
 import { fetchMove, moveEverything, previewMove } from '../api'
@@ -96,11 +98,13 @@ async function ask(why = '') {
   busy.value = true
   refusals.value = []
   try {
-    const [preview, { machines }, { workspaces }] = await Promise.all([previewMove(to.value), fetchMachines(), fetchWorkspaces(true)])
+    // Without a plan the lists are closed, and the move is not.
+    const closed = !!closedAccount.value
+    const [preview, { machines }, { workspaces }] = await Promise.all([previewMove(to.value), ...(closed ? [{}, {}] : [fetchMachines(), fetchWorkspaces(true)])])
     const changed = !!why && compared(preview.merges) !== compared(agreed.merges)
     if (preview.refusals.length) refusals.value = preview.refusals.map(sentence)
     else if (why && !changed) refusals.value = [sentence(why)]
-    else plan.value = { ...preview, changed, machines: machines || [], workspaces: (workspaces || []).length }
+    else plan.value = { ...preview, changed, closed, machines: machines || [], workspaces: closed ? 'All your workspaces' : amount((workspaces || []).length, 'workspace') }
   } catch (err) {
     refusals.value = [sentence(why || err.message)]
   }
@@ -136,12 +140,16 @@ onUnmounted(() => {
   clearTimeout(timer)
 })
 
+// A refusal, which the next answer would be too: the account was changed in
+// another tab, or the person is in the organization no more.
+const lasting = (err) => err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429
+
 // Asks until it has moved or failed. A server that is away, as in an update,
 // goes on once it is back, and so does the page.
 function follow(account) {
   if (left) return
   timer = setTimeout(async () => {
-    const move = await fetchMove().catch(() => null)
+    const move = await fetchMove().catch((err) => (lasting(err) ? { state: 'failed', why: 'This page can no longer follow the move. Load it again to see where it is' } : null))
     if (left) return
     if (!move || move.state === 'stopping') return follow(account)
     if (move.state === 'failed') {

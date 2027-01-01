@@ -62,7 +62,7 @@ func TestEverythingIsMovedToAnotherOrganization(t *testing.T) {
 	m := accountMovesOf(w, &moved)
 	by := entity.Acting{PersonID: bob, AccountID: bob}
 	preview, err := m.Preview(ctx, by, bobThere)
-	if err != nil || preview.Name != "Acme" || len(preview.Refusals) != 0 || fmt.Sprint(preview.Staying) != fmt.Sprintf("[{Teams [%d]}]", bob) {
+	if err != nil || preview.Name != "Acme" || len(preview.Refusals) != 0 || fmt.Sprint(preview.Staying) != fmt.Sprintf("[{Teams [%d]}]", bob) || !preview.LosesGitLab {
 		t.Fatalf("previewed %+v, %v", preview, err)
 	}
 	merges := fmt.Sprintf("[{%d %d api 0 false []}]", bob, bobThere)
@@ -145,7 +145,7 @@ func TestEverythingIsNotMoved(t *testing.T) {
 	}
 	w.failing(t, func() error { return m.Start(ctx, by, bobThere, p.Name, nil) },
 		"ListJoined", "Closed", "Refuses", "GetMembershipPlace", "HoldOrganization", "MoveAccount")
-	w.failing(t, func() error { _, err := m.Preview(ctx, by, bobThere); return err }, "ListJoined", "Closed", "Refuses", "Stays", "Merges")
+	w.failing(t, func() error { _, err := m.Preview(ctx, by, bobThere); return err }, "ListJoined", "Closed", "Refuses", "Stays", "HaveGitLab", "Merges")
 	if len(moved) != 0 {
 		t.Errorf("moved %q", moved)
 	}

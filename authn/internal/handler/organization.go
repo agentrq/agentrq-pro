@@ -53,6 +53,11 @@ const (
 	memberDelete     = "organization_member:delete"
 	membershipDelete = "organization_membership:delete"
 
+	// Those of moving everything to another organization.
+	moveRead    = "organization_move:read"
+	movePreview = "organization_move:preview"
+	moveCreate  = "organization_move:create"
+
 	// Those of the invitations to the person.
 	invitedList    = "invited:list"
 	invitedOpen    = "invited:open"
@@ -68,9 +73,10 @@ func AnswerRoutes() []string {
 }
 
 // RemovalRoutes are the names of the routes by which people go: to leave, to
-// be removed, and to see and take back who is invited.
+// be removed, to see and take back who is invited, and to take all they have to
+// another organization.
 func RemovalRoutes() []string {
-	return []string{memberDelete, membershipDelete, invitationList, invitationDelete}
+	return []string{memberDelete, membershipDelete, invitationList, invitationDelete, moveRead, movePreview, moveCreate}
 }
 
 // noOrganizationPage is the web app's page for somebody in no organization.
@@ -108,9 +114,9 @@ func OrganizationRoutes(p OrganizationParams) func(r fiber.Router) {
 		r.Delete("/organization/membership", p.leave).Name(membershipDelete)
 
 		r.Post("/organization/workspaces/:id/move", p.ownPage, p.moveWorkspace).Name("organization_workspace:move")
-		r.Get("/organization/move", p.moveStatus).Name("organization_move:read")
-		r.Get("/organization/move/:accountId", p.movePreview).Name("organization_move:preview")
-		r.Post("/organization/move", p.ownPage, p.moveAccount).Name("organization_move:create")
+		r.Get("/organization/move", p.moveStatus).Name(moveRead)
+		r.Get("/organization/move/:accountId", p.movePreview).Name(movePreview)
+		r.Post("/organization/move", p.ownPage, p.moveAccount).Name(moveCreate)
 
 		r.Get("/organization-invitations", p.invitedTo).Name(invitedList)
 		r.Post("/organization-invitations/open", p.openInvitation).Name(invitedOpen)

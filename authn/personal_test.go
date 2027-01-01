@@ -25,6 +25,7 @@ import (
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
 	"github.com/agentrq/agentrq-pro/authn/internal/model"
 	"github.com/agentrq/agentrq-pro/authn/internal/repository"
+	"github.com/agentrq/agentrq-pro/internal/accountmove"
 	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
 	"github.com/agentrq/agentrq-pro/internal/people/peopletest"
 	"github.com/agentrq/agentrq-pro/teams/teammodel"
@@ -76,6 +77,8 @@ var (
 )
 
 func TestMain(m *testing.M) {
+	// Most servers here are made without Teams, whose tables are not there then.
+	accountmove.Have("teams", accountmove.Part{})
 	os.Exit(func() int {
 		check := func(err error) {
 			if err != nil {

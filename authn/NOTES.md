@@ -201,8 +201,8 @@
   each sets in its `Build`. Limits are asked before anything stops and not
   again: a machine added there meanwhile can make one too many.
 - **Whether two workspaces are merged is also an add-on's word there**
-  (`Part.Apart`), set in `init` and not only in `Build`: a team's share is
-  there while Teams is off, and the server asks again as the move ends.
+  (`Part.Apart`), from its `init` on: a team's share is there while Teams is
+  off, and the server asks again as the move ends.
 - **The page sends back the merges it showed**, never ones read anew: the
   server compares them, and a fresh list would agree to what nobody saw.
 - **What was merged is told from the tab's own storage** (`merged.js`), to the

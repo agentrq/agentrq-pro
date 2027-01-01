@@ -19,6 +19,9 @@ type (
 		// Refusals are why it cannot be moved, none when it can.
 		Refusals []string
 		Staying  []Staying
+		// LosesGitLab is whether its GitLab connection is removed: an account has
+		// one, and the other has its own.
+		LosesGitLab bool
 		// Merges are the workspaces that become one with one of the same name
 		// there, each before its forks, and Apart those that stay beside one.
 		Merges []Merge

@@ -85,8 +85,11 @@ type MovePreviewResponse struct {
 	Name     string    `json:"name"`
 	Refusals []string  `json:"refusals"`
 	Staying  []Staying `json:"staying"`
-	Merges   []Merge   `json:"merges"`
-	Apart    []Kept    `json:"apart"`
+	// LosesGitLab is whether the GitLab connection here is removed, as the other
+	// account has one.
+	LosesGitLab bool    `json:"losesGitLab"`
+	Merges      []Merge `json:"merges"`
+	Apart       []Kept  `json:"apart"`
 }
 
 // Merge is two workspaces of one name that become one: WorkspaceID moves and

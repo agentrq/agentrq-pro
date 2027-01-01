@@ -38,8 +38,8 @@ func (r *Repo) MoveAccount(tx *gorm.DB, from int64) error {
 // Staying is what the move of everything of the account leaves behind: the
 // teams it is in, what it shared with them, and the team workspaces whose Git
 // Sync pushes with its connection.
-func (r *Repo) Staying(ctx context.Context, account int64) ([]accountmove.Staying, error) {
-	teams, err := r.AccountTeams(ctx, account)
+func Staying(db *gorm.DB, account int64) ([]accountmove.Staying, error) {
+	teams, err := New(func(context.Context) *gorm.DB { return db }, Deps{}).AccountTeams(db.Statement.Context, account)
 	if err != nil {
 		return nil, err
 	}
@@ -54,7 +54,7 @@ func (r *Repo) Staying(ctx context.Context, account int64) ([]accountmove.Stayin
 		{"Git Sync of team workspaces, which you set up", "addon_teams_workspace_git_syncs", "addon_teams_workspaces", "team_workspace_id", "name"},
 	} {
 		var rows []struct{ Name, TeamName string }
-		if err := r.conn(ctx).Table(l.table+" AS s").
+		if err := db.Table(l.table+" AS s").
 			Joins("JOIN "+l.things+" AS w ON w.id = s."+l.column).
 			Joins("JOIN addon_teams_teams AS t ON t.id = s.team_id").
 			Select("w."+l.name+" AS name, t.name AS team_name").
