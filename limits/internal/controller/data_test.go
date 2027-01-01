@@ -37,6 +37,7 @@ type old struct {
 	plans   map[int64]limit.Plan
 	noPlans bool
 	asked   []string // whose tasks were deleted, and how old
+	why     error    // what stopped a slow count
 }
 
 // errSlow makes a count last until its context ends, and errList a step fail
@@ -113,6 +114,7 @@ func (o *old) data() *Data {
 			err := o.did(fmt.Sprintf("count %d", user))
 			if err == errSlow {
 				<-ctx.Done()
+				o.why = context.Cause(ctx)
 				return 0, errors.New("canceling statement due to user request")
 			}
 			if err != nil {
@@ -416,6 +418,9 @@ func TestPreview(t *testing.T) {
 		got, err := o.data().Preview(ctx, 0, c.kind, c.value)
 		if got != c.want || !errors.Is(err, c.err) || err == nil != (c.err == nil) {
 			t.Errorf("%s of %d, now %d: %+v, %v", c.kind, c.value, c.now, got, err)
+		}
+		if c.fail == errSlow && !errors.Is(o.why, planned()) {
+			t.Errorf("a slow count was stopped by %v", o.why)
 		}
 		if slices.ContainsFunc(o.ops, func(op string) bool { return !strings.HasPrefix(op, "count") }) {
 			t.Errorf("a preview did %q", o.ops)

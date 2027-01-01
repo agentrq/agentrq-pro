@@ -17,6 +17,7 @@ import (
 	"github.com/agentrq/agentrq-pro/limits/internal/mapper"
 	"github.com/agentrq/agentrq-pro/limits/internal/model"
 	"github.com/agentrq/agentrq-pro/limits/internal/repository"
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
 )
 
@@ -312,7 +313,7 @@ func (c *controller) Impact(ctx context.Context, plan int16, values map[string]e
 			return out, ErrValue
 		}
 	}
-	waits, cancel := context.WithTimeout(ctx, c.Patience)
+	waits, cancel := addon.Budget(ctx, c.Patience)
 	defer cancel()
 	// The organizations on the plan, those of them with an account that would
 	// have more than allowed, and the agents each runs beyond its accounts' own.
