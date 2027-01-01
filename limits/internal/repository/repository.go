@@ -15,6 +15,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/agentrq/agentrq-pro/authn"
+	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/limits/internal/model"
 )
 
@@ -55,11 +56,15 @@ type (
 		// CountSessions is how many sessions of account's have one of statuses,
 		// leaving out those of the kind except.
 		CountSessions(ctx context.Context, account int64, statuses []string, except string) (int64, error)
+		// CountSessionsBy is CountSessions of each of accounts that has any.
+		CountSessionsBy(ctx context.Context, accounts []int64, statuses []string, except string) (map[int64]int64, error)
 		// CountSessionsOfEach is CountSessions of each account of the
 		// organization that has such a session, in no order.
 		CountSessionsOfEach(ctx context.Context, organizationID int64, statuses []string, except string) ([]int64, error)
 		// CountMachines is how many machines account has.
 		CountMachines(ctx context.Context, account int64) (int64, error)
+		// CountMachinesBy is CountMachines of each of accounts that has any.
+		CountMachinesBy(ctx context.Context, accounts []int64) (map[int64]int64, error)
 		// ListAccounts are the accounts of the organizations, the frozen ones
 		// too, by id, up to most from after the id after on.
 		ListAccounts(ctx context.Context, after int64, most int) ([]int64, error)
@@ -169,6 +174,10 @@ func (r *repository) CountSessions(ctx context.Context, account int64, statuses 
 	return n, err
 }
 
+func (r *repository) CountSessionsBy(ctx context.Context, accounts []int64, statuses []string, except string) (map[int64]int64, error) {
+	return limit.CountByAccount(r.conn(ctx).Model(&model.Session{}).Where("user_id IN ? AND status IN ? AND kind <> ?", accounts, statuses, except))
+}
+
 func (r *repository) CountSessionsOfEach(ctx context.Context, organizationID int64, statuses []string, except string) (out []int64, err error) {
 	db := r.conn(ctx)
 	err = db.Model(&model.Session{}).Select("COUNT(*)").Where("user_id IN (?) AND status IN ? AND kind <> ?", authn.OrganizationAccounts(db, organizationID), statuses, except).
@@ -179,6 +188,10 @@ func (r *repository) CountSessionsOfEach(ctx context.Context, organizationID int
 func (r *repository) CountMachines(ctx context.Context, account int64) (n int64, err error) {
 	err = r.conn(ctx).Model(&model.Machine{}).Where("user_id = ?", account).Count(&n).Error
 	return n, err
+}
+
+func (r *repository) CountMachinesBy(ctx context.Context, accounts []int64) (map[int64]int64, error) {
+	return limit.CountByAccount(r.conn(ctx).Model(&model.Machine{}).Where("user_id IN ?", accounts))
 }
 
 func (r *repository) ListAccounts(ctx context.Context, after int64, most int) ([]int64, error) {

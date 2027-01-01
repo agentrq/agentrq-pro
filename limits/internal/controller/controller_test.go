@@ -43,14 +43,21 @@ func params(f *fake) Params {
 		},
 		Plans:     func(context.Context) ([]limit.NamedPlan, error) { return plans, f.fail["plans"] },
 		PlansAway: func(context.Context) (bool, error) { return f.away, f.fail["away"] },
-		PlanOf:    func(_ context.Context, id int64) (limit.Plan, error) { return has[id], f.fail["plan"] },
-		Count: func(_ context.Context, key string, id int64) (int64, error) {
-			if key == "agents" {
-				return 2 * id, f.fail["count"]
-			}
-			return id, f.fail["count"]
+		PlansOf:   plansOf(func(id int64) (limit.Plan, error) { return has[id], f.fail["plan"] }),
+		Count: func(_ context.Context, key string, ids []int64) (map[int64]int64, error) {
+			return each(ids, func(id int64) (int64, error) {
+				if key == "agents" {
+					return 2 * id, f.fail["count"]
+				}
+				return id, f.fail["count"]
+			})
 		},
 	}
+}
+
+// plansOf is a Params.PlansOf with the plan that of says for each account.
+func plansOf(of func(id int64) (limit.Plan, error)) func(context.Context, []int64) (map[int64]limit.Plan, error) {
+	return func(_ context.Context, ids []int64) (map[int64]limit.Plan, error) { return each(ids, of) }
 }
 
 func newOn(f *fake) Controller { return New(params(f)) }
@@ -182,7 +189,7 @@ func TestImpact(t *testing.T) {
 		"nothing there is":                 {map[string]entity.Value{"things": 3}, nil, entity.Impact{Over: map[string]int64{}}, ErrNoKind},
 		"no number":                        {map[string]entity.Value{"machines": entity.Unknown}, nil, entity.Impact{Over: map[string]int64{}}, ErrValue},
 		"agents without end":               {map[string]entity.Value{"agents": entity.Unlimited}, nil, entity.Impact{Over: map[string]int64{}}, ErrValue},
-		"not counted":                      {map[string]entity.Value{"machines": 3}, map[string]error{"count": down}, entity.Impact{Organizations: 1, Over: map[string]int64{}}, down},
+		"not counted":                      {map[string]entity.Value{"machines": 3}, map[string]error{"count": down}, entity.Impact{Organizations: 2, Over: map[string]int64{}}, down},
 		"it is not known who has it":       {nil, map[string]error{"plan": down}, entity.Impact{Over: map[string]int64{}}, down},
 		"the organizations cannot be read": {nil, map[string]error{"accounts": down}, entity.Impact{Over: map[string]int64{}}, down},
 		"it is not known whose it is":      {nil, map[string]error{"memberships": down}, entity.Impact{Over: map[string]int64{}}, down},
@@ -198,7 +205,7 @@ func TestImpact(t *testing.T) {
 	// One organization of two people: it is one, and they share what was
 	// bought on top. A frozen account runs nothing.
 	bought := params(&fake{rows: rows, organizations: []int64{7, 9}, of: map[int64]int64{9: 7}, frozen: []int64{6}})
-	bought.PlanOf = func(context.Context, int64) (limit.Plan, error) { return limit.Plan{ID: 2, Agents: 10, Extra: 5}, nil }
+	bought.PlansOf = plansOf(func(int64) (limit.Plan, error) { return limit.Plan{ID: 2, Agents: 10, Extra: 5}, nil })
 	for agents, want := range map[entity.Value]map[string]int64{14: {}, 13: {"agents": 1}} {
 		got, err := New(bought).Impact(ctx, 2, map[string]entity.Value{"agents": agents})
 		if err != nil || got.Organizations != 1 || !reflect.DeepEqual(got.Over, want) {
@@ -208,14 +215,21 @@ func TestImpact(t *testing.T) {
 	// Who is alone with three seats has the number three times, as it would
 	// be then too.
 	alone := params(&fake{rows: rows, organizations: []int64{7}})
-	alone.PlanOf = func(context.Context, int64) (limit.Plan, error) {
-		return limit.Plan{ID: 2, Agents: 30, Times: 3}, nil
-	}
+	alone.PlansOf = plansOf(func(int64) (limit.Plan, error) { return limit.Plan{ID: 2, Agents: 30, Times: 3}, nil })
 	for agents, want := range map[entity.Value]map[string]int64{5: {}, 4: {"agents": 1}} {
 		got, err := New(alone).Impact(ctx, 2, map[string]entity.Value{"agents": agents})
 		if err != nil || !reflect.DeepEqual(got.Over, want) {
 			t.Errorf("14 agents, three times %d: %+v, %v", agents, got, err)
 		}
+	}
+	// Nobody on a page has the plan: nothing more is asked about it.
+	if got, err := newOn(&fake{rows: rows, organizations: []int64{8}, fail: map[string]error{"memberships": down}}).Impact(ctx, 2, nil); err != nil || got.Organizations != 0 || !got.All {
+		t.Errorf("nobody has it: %+v, %v", got, err)
+	}
+	// Or only accounts of people who are out of their organization.
+	out := params(&fake{rows: rows, frozen: []int64{7}})
+	if got, err := New(out).Impact(ctx, 2, map[string]entity.Value{"machines": 0}); err != nil || got.Organizations != 0 || len(got.Over) != 0 || !got.All {
+		t.Errorf("all are frozen: %+v, %v", got, err)
 	}
 	// Agents where the plan says no number any more are the system's.
 	p := params(&fake{rows: rows, organizations: []int64{7}})
@@ -223,9 +237,9 @@ func TestImpact(t *testing.T) {
 		t.Errorf("14 agents, 15 by the system: %+v, %v", got, err)
 	}
 	// Who waits too long is told what was counted by then.
-	p.Count = func(ctx context.Context, _ string, _ int64) (int64, error) {
+	p.Count = func(ctx context.Context, _ string, _ []int64) (map[int64]int64, error) {
 		<-ctx.Done()
-		return 0, errors.New("canceling statement due to user request")
+		return nil, errors.New("canceling statement due to user request")
 	}
 	if got, err := New(p).Impact(ctx, 2, map[string]entity.Value{"machines": 1}); err != nil || got.All || got.Organizations != 1 {
 		t.Errorf("slow: %+v, %v", got, err)

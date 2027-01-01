@@ -220,6 +220,9 @@ func places(t *testing.T, want limit.Kind) {
 			t.Errorf("asked for a place of %q, held for %v too", k.Key, others)
 		}
 		n, err := k.Count(tx, account)
+		if each, of := k.CountEach(tx, []int64{account, 404}); of != nil || each[account] != n || each[404] != 0 {
+			t.Errorf("of each: %v, %v, want %d", each, of, n)
+		}
 		return 2, max(n-2, 0), err
 	})
 	t.Cleanup(func() { limit.Keep(nil) })

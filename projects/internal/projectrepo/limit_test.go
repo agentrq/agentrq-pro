@@ -26,6 +26,9 @@ func TestAProjectTakesAPlace(t *testing.T) {
 		ctx := context.Background()
 		limit.Keep(func(tx *gorm.DB, account int64, others []int64, k limit.Kind) (int64, int64, error) {
 			n, err := k.Count(tx, account)
+			if each, of := k.CountEach(tx, []int64{account, 404}); of != nil || each[account] != n || each[404] != 0 {
+				t.Errorf("of each: %v, %v, want %d", each, of, n)
+			}
 			if !slices.Equal(slices.Sorted(slices.Values(others)), []int64{pjAlice, pjBob}) {
 				t.Errorf("held for %v, want everybody in the team", others)
 			}

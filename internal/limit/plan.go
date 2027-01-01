@@ -64,6 +64,9 @@ type (
 		// Of is the plan of the organization that what account makes belongs
 		// to, as tx sees it.
 		Of func(tx *gorm.DB, account int64) (Plan, error)
+		// OfEach is Of for each of accounts, in a few queries for all; nil has
+		// them asked for one by one.
+		OfEach func(tx *gorm.DB, accounts []int64) (map[int64]Plan, error)
 		// Member is whether whoever's account this is buys nothing for its
 		// organization, being no admin of it; nil is nobody.
 		Member func(tx *gorm.DB, account int64) (bool, error)
@@ -116,6 +119,27 @@ func PlanOf(tx *gorm.DB, account int64) (Plan, error) {
 		return p.Of(tx, account)
 	}
 	return Plan{}, nil
+}
+
+// PlansOf is PlanOf of each of accounts.
+func PlansOf(tx *gorm.DB, accounts []int64) (map[int64]Plan, error) {
+	if p := plans.Load(); p != nil && p.OfEach != nil {
+		return p.OfEach(tx, accounts)
+	}
+	return oneByOne(accounts, func(account int64) (Plan, error) { return PlanOf(tx, account) })
+}
+
+// oneByOne is what of says of each of accounts.
+func oneByOne[T any](accounts []int64, of func(account int64) (T, error)) (map[int64]T, error) {
+	out := make(map[int64]T, len(accounts))
+	for _, account := range accounts {
+		v, err := of(account)
+		if err != nil {
+			return nil, err
+		}
+		out[account] = v
+	}
+	return out, nil
 }
 
 // IsMember is whether whoever's account this is buys nothing for its
@@ -172,10 +196,38 @@ func ValuesOf(ctx context.Context, plan int16) (map[string]int64, error) {
 // Count is how many of the kind with that key account's organization has, or
 // -1 where no add-on here counts them.
 func Count(tx *gorm.DB, key string, account int64) (int64, error) {
+	if k, ok := countable(key); ok {
+		return k.Count(tx, account)
+	}
+	return -1, nil
+}
+
+// CountEach is Count of each of accounts; one that has none may be left out.
+func CountEach(tx *gorm.DB, key string, accounts []int64) (map[int64]int64, error) {
+	if k, ok := countable(key); ok && k.CountEach != nil {
+		return k.CountEach(tx, accounts)
+	}
+	return oneByOne(accounts, func(account int64) (int64, error) { return Count(tx, key, account) })
+}
+
+// countable is the kind with that key, if there is one that is counted.
+func countable(key string) (Kind, bool) {
 	all := Kinds()
 	i := slices.IndexFunc(all, func(k Kind) bool { return k.Key == key && k.Count != nil })
 	if i < 0 {
-		return -1, nil
+		return Kind{}, false
 	}
-	return all[i].Count(tx, account)
+	return all[i], true
+}
+
+// CountByAccount is how many of the rows that db selects each account has, by
+// their user_id: what a CountEach answers.
+func CountByAccount(db *gorm.DB) (map[int64]int64, error) {
+	var rows []struct{ UserID, N int64 }
+	err := db.Select("user_id, COUNT(*) AS n").Group("user_id").Scan(&rows).Error
+	out := make(map[int64]int64, len(rows))
+	for _, r := range rows {
+		out[r.UserID] = r.N
+	}
+	return out, err
 }

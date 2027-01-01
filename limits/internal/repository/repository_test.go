@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -206,6 +207,12 @@ func TestCounts(t *testing.T) {
 		}
 		if n, err := r.CountMachines(ctx, ada); err != nil || n != 2 {
 			t.Errorf("%d machines, %v", n, err)
+		}
+		if n, err := r.CountSessionsBy(ctx, []int64{ada, bob, nobody}, model.ActiveStatuses, model.SignInKind); err != nil || !maps.Equal(n, map[int64]int64{ada: 2, bob: 1}) {
+			t.Errorf("sessions of each: %v, %v", n, err)
+		}
+		if n, err := r.CountMachinesBy(ctx, []int64{ada, nobody}); err != nil || !maps.Equal(n, map[int64]int64{ada: 2}) {
+			t.Errorf("machines of each: %v, %v", n, err)
 		}
 		for account, want := range map[int64]bool{ada: true, nobody: false} {
 			if held, err := r.HoldOrganization(ctx, account); err != nil || held != want {

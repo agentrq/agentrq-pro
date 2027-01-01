@@ -35,9 +35,19 @@ func CountAgents(ctx context.Context, r repository.Repository, account int64) (i
 	return r.CountSessions(ctx, account, model.ActiveStatuses, model.SignInKind)
 }
 
+// CountAgentsBy is CountAgents of each of accounts that has any.
+func CountAgentsBy(ctx context.Context, r repository.Repository, accounts []int64) (map[int64]int64, error) {
+	return r.CountSessionsBy(ctx, accounts, model.ActiveStatuses, model.SignInKind)
+}
+
 // CountMachines is how many machines account has.
 func CountMachines(ctx context.Context, r repository.Repository, account int64) (int64, error) {
 	return r.CountMachines(ctx, account)
+}
+
+// CountMachinesBy is CountMachines of each of accounts that has any.
+func CountMachinesBy(ctx context.Context, r repository.Repository, accounts []int64) (map[int64]int64, error) {
+	return r.CountMachinesBy(ctx, accounts)
 }
 
 // IsMachine is whether what the server made, of type t, takes a machine's

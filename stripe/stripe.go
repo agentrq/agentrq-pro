@@ -204,7 +204,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		Open: slices.Concat([]string{authn.OrganizationRead, authn.OrganizationList, authn.OrganizationDelete, authn.OrganizationCreate, "team:list", "data_file:export"},
 			authn.AnswerRoutes(), authn.RemovalRoutes(), handler.BillingRoutes),
 	})
-	limit.HavePlans(&limit.Plans{Of: planOf(terms), Member: isMember, All: c.LimitedPlans, Closed: c.ListClosed, Unsubscribed: unsubscribed(terms, asked.Account())})
+	limit.HavePlans(&limit.Plans{Of: planOf(terms), OfEach: plansOf(terms), Member: isMember, All: c.LimitedPlans, Closed: c.ListClosed, Unsubscribed: unsubscribed(terms, asked.Account())})
 	routes := handler.Params{Controller: c, Request: h.Request, Identity: h.Identity, AccountID: h.AccountID}
 	return addon.Parts{
 		Routes:       handler.Billing(routes),
@@ -275,6 +275,14 @@ func planOf(terms entity.Terms) func(tx *gorm.DB, account int64) (limit.Plan, er
 	return func(tx *gorm.DB, account int64) (limit.Plan, error) {
 		ctx, r := repository.In(tx)
 		return controller.PlanOf(ctx, r, terms, account, time.Now())
+	}
+}
+
+// plansOf is planOf for each of several accounts.
+func plansOf(terms entity.Terms) func(tx *gorm.DB, accounts []int64) (map[int64]limit.Plan, error) {
+	return func(tx *gorm.DB, accounts []int64) (map[int64]limit.Plan, error) {
+		ctx, r := repository.In(tx)
+		return controller.PlansOf(ctx, r, terms, accounts, time.Now())
 	}
 }
 

@@ -132,3 +132,7 @@ type Deleted struct {
 type Counts struct {
 	Accounts, Members, Organizations int64
 }
+
+// AccountPlace is an account, whose it is and the organization it is in, as a
+// member's or frozen. It has no table.
+type AccountPlace struct{ ID, UserID, OrganizationID int64 }

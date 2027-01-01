@@ -69,6 +69,10 @@ type (
 		// Count is how many the organization of account has in tx, with what
 		// tx has made so far; nil for a kind that Deletes.
 		Count func(tx *gorm.DB, account int64) (int64, error)
+		// CountEach is Count of each of accounts, in one query for all; one
+		// that has none may be left out. Without it they are counted one by
+		// one.
+		CountEach func(tx *gorm.DB, accounts []int64) (map[int64]int64, error)
 	}
 
 	// Keeper is how many places there are, and by how many the organization
