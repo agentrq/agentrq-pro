@@ -47,6 +47,8 @@ const (
 	LeadNoteMost, LeadSubjectMost, LeadBodyMost = 4000, 200, 10000
 	// companyMost and addressMost are those of the sender's.
 	companyMost, addressMost = 100, 300
+	// bccMost is how many addresses can get a copy.
+	bccMost = 5
 )
 
 // LeadSince is a reason, and since when it is so.
@@ -106,8 +108,11 @@ func (f LeadFacts) Reasons(now time.Time) []LeadSince {
 }
 
 // Lead is an organization on the list, with what the admins wrote down about it.
+// One that an admin searched for may have no Reasons and be on no list, and is a
+// person alone, without OrganizationID, where they founded none.
 type Lead struct {
 	OrganizationID, UserID int64
+	Status                 Status
 	// Organization is what it is called, and Name and Email whose it is.
 	Organization, Name, Email string
 	Reasons                   []LeadSince
@@ -122,6 +127,9 @@ type Lead struct {
 	Unsubscribed bool
 	Revision     int64
 }
+
+// ID is the organization's, or the person's for one without.
+func (l Lead) ID() int64 { return cmp.Or(l.OrganizationID, l.UserID) }
 
 // Since is since when it is on the list.
 func (l Lead) Since() time.Time {
@@ -176,6 +184,8 @@ type LeadChange struct {
 	Contacted bool
 	// Revision is that of the row they saw.
 	Revision int64
+	// Found is that they saw it on no list, as one they searched for.
+	Found bool
 }
 
 // Check refuses a note that is too long.
@@ -186,19 +196,31 @@ func (c LeadChange) Check() error {
 	return nil
 }
 
-// Letter is an email from an admin to whose organization it is. Of a new one
-// Subject and Body are the words to begin with.
+// Letter is an email from an admin to whose organization it is, or to a person
+// without one. ID is as a Lead has it. Of a new one Subject and Body are the words
+// to begin with.
 type Letter struct {
-	OrganizationID, AdminID int64
-	Organization            string
-	Name, Email             string
-	Reason                  LeadReason
-	Subject, Body           string
+	ID, AdminID   int64
+	Organization  string
+	Name, Email   string
+	Reason        LeadReason
+	Subject, Body string
 	// ContactedAt is when somebody last wrote to the person from here, for any
 	// organization of theirs, as the admin was told; zero for never.
 	ContactedAt      time.Time
 	ContactedAdminID int64
 	Unsubscribed     bool
+	// Bcc are the addresses that get a copy, as CheckBcc takes them; nil for those
+	// of the setting. Found is as in LeadChange.
+	Bcc   *string
+	Found bool
+}
+
+// Sent is the lead after an email, which went. NoCopy are the addresses that
+// should have had a copy and did not get it.
+type Sent struct {
+	Lead   Lead
+	NoCopy []string
 }
 
 // Check is why it cannot be sent as it is written, a WrongError.
@@ -221,9 +243,10 @@ func (l Letter) Check() error {
 
 // FollowUp is how the admins follow up on those on the list: Company and Address
 // are who sends the emails, as the law has them say, and ReplyTo is where the
-// answers go. AlertTo is who is told of somebody new, "" for nobody.
+// answers go. AlertTo is who is told of somebody new, "" for nobody, and Bcc who
+// gets a copy of each, as CheckBcc takes it.
 type FollowUp struct {
-	Company, Address, ReplyTo, AlertTo string
+	Company, Address, ReplyTo, AlertTo, Bcc string
 }
 
 // CheckFollowUp is what of it cannot be used. alerts is whether somebody is to be
@@ -236,6 +259,9 @@ func CheckFollowUp(f FollowUp, alerts bool) error {
 		if a.address != "" && !isAddress(a.address) {
 			return errors.New("stripe: " + a.key + " has to be an email address alone, such as help@example.com")
 		}
+	}
+	if _, err := CheckBcc(f.Bcc); err != nil {
+		return fmt.Errorf("stripe: followUpBcc: %w", err)
 	}
 	for _, l := range []struct {
 		key, line string
@@ -251,6 +277,24 @@ func CheckFollowUp(f FollowUp, alerts bool) error {
 func isAddress(s string) bool {
 	a, err := mail.ParseAddress(s)
 	return err == nil && a.Address == s
+}
+
+// CheckBcc are the addresses in s, each once, with commas or spaces between them;
+// a WrongError for what is none.
+func CheckBcc(s string) ([]string, error) {
+	var out []string
+	for _, a := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ';' || unicode.IsSpace(r) }) {
+		if !isAddress(a) {
+			return nil, WrongError{Field: "bcc", Text: "Write email addresses alone, such as help@example.com, with commas between them."}
+		}
+		if !slices.ContainsFunc(out, func(b string) bool { return strings.EqualFold(a, b) }) {
+			out = append(out, a)
+		}
+	}
+	if len(out) > bccMost {
+		return nil, WrongError{Field: "bcc", Text: fmt.Sprintf("A copy can go to at most %d addresses.", bccMost)}
+	}
+	return out, nil
 }
 
 // Lacks is what has to be set before anybody can be written to; "" for nothing.
@@ -294,10 +338,13 @@ type ErrWriteOff struct{ Lacks string }
 func (e ErrWriteOff) Error() string { return e.Lacks }
 
 // LeadExport is what is kept of a person's organizations here, for the export of
-// their data. UnsubscribedAt is zero while they are not.
+// their data. UnsubscribedAt is zero while they are not, and UnsubscribedHow is
+// how they were; Person is what is kept of them alone.
 type LeadExport struct {
-	Leads          []Lead
-	UnsubscribedAt time.Time
+	Leads           []Lead
+	UnsubscribedAt  time.Time
+	UnsubscribedHow Unsubscribing
+	Person          MailPerson
 }
 
 // Mail is an email as it goes out, to DeliverTo where that is set though its

@@ -78,10 +78,45 @@ func (LeadAlert) TableName() string { return "addon_stripe_lead_alerts" }
 type Unsubscribe struct {
 	Hash      string    `gorm:"type:varchar(64);primaryKey"`
 	CreatedAt time.Time `gorm:"not null"`
+	// How is how it was. A server that knows only the links writes none.
+	How Unsubscribing `gorm:"not null;default:0"`
 }
 
 // TableName is the unsubscribes' table.
 func (Unsubscribe) TableName() string { return "addon_stripe_unsubscribes" }
+
+// Unsubscribing is how somebody was unsubscribed, as stored: appended, never
+// renumbered.
+type Unsubscribing int16
+
+const (
+	ByLink     Unsubscribing = 0
+	BySettings Unsubscribing = 1
+	ByAdmin    Unsubscribing = 2
+)
+
+// MailPerson is what is kept of a person whom the admins can write to, and goes
+// with their account. It is not where it says that they are unsubscribed: that is
+// an Unsubscribe.
+type MailPerson struct {
+	UserID int64 `gorm:"primaryKey;autoIncrement:false"`
+	// CreatedAt is from when on they could be written to.
+	CreatedAt time.Time `gorm:"not null"`
+	// OnAt is when the person turned the emails on again, and OffAt and OffHow are
+	// of the Unsubscribe that went with it; null for never.
+	OnAt, OffAt *time.Time
+	OffHow      Unsubscribing `gorm:"not null"`
+	// ContactedAt is when an admin last wrote to one who founded no organization,
+	// null for never: of everybody else a Lead says it.
+	ContactedAt      *time.Time
+	ContactedAdminID int64 `gorm:"not null"`
+}
+
+// TableName is their table.
+func (MailPerson) TableName() string { return "addon_stripe_mail_people" }
+
+// Founded is an organization, and whose it is.
+type Founded struct{ OrganizationID, UserID int64 }
 
 // MailKey is what the hashes and the unsubscribe links are made with, in its one
 // row. Another one would know no hash and no link any more.

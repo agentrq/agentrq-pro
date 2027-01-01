@@ -18,6 +18,8 @@ import (
 // followUp registers the routes of the list of those without a subscription.
 func (p Params) followUp(r fiber.Router) {
 	r.Get("/follow-up", p.leads)
+	r.Post("/follow-up/search", p.searchLeads)
+	r.Post("/follow-up/unsubscribe", p.takeOff)
 	r.Put("/follow-up/:id", p.saveLead)
 	r.Get("/follow-up/:id/letter", p.letter)
 	r.Post("/follow-up/:id/letter/preview", p.previewLetter)
@@ -34,6 +36,34 @@ func (p Params) leads(c fiber.Ctx) error {
 	return c.JSON(mapper.LeadsToView(list))
 }
 
+// searchLeads finds people. What is looked for is in the body, as a path is logged.
+func (p Params) searchLeads(c fiber.Ctx) error {
+	s, ok := mapper.LeadSearchToEntity(c.Body())
+	if !ok {
+		return refused(c, http.StatusBadRequest, "That is too long to look for.", "search")
+	}
+	ctx, cancel := p.Request(c)
+	defer cancel()
+	found, err := p.FollowUp.Search(ctx, s)
+	if err != nil {
+		return failedLead(c, err)
+	}
+	return c.JSON(mapper.LeadsFoundToView(found))
+}
+
+func (p Params) takeOff(c fiber.Ctx) error {
+	who, ok := mapper.LeadOffToEntity(c.Body())
+	if !ok {
+		return notJSON(c)
+	}
+	ctx, cancel := p.Request(c)
+	defer cancel()
+	if err := p.FollowUp.TakeOff(ctx, who); err != nil {
+		return failedLead(c, err)
+	}
+	return c.JSON(view.LeadAddress{Unsubscribed: true})
+}
+
 func (p Params) saveLead(c fiber.Ctx) error {
 	change, ok := mapper.LeadChangeToEntity(c.Params("id"), p.PersonID(c), c.Body())
 	if !ok {
@@ -48,7 +78,7 @@ func (p Params) saveLead(c fiber.Ctx) error {
 func (p Params) letter(c fiber.Ctx) error {
 	ctx, cancel := p.Request(c)
 	defer cancel()
-	l, err := p.FollowUp.Letter(ctx, mapper.IDToEntity(c.Params("id")))
+	l, err := p.FollowUp.Letter(ctx, mapper.IDToEntity(c.Params("id")), c.Query("found") != "")
 	if err != nil {
 		return failedLead(c, err)
 	}
@@ -76,8 +106,11 @@ func (p Params) sendLetter(c fiber.Ctx) error {
 	}
 	ctx, cancel := p.Request(c)
 	defer cancel()
-	lead, err := p.FollowUp.Send(ctx, l)
-	return answerLead(c, lead, err)
+	sent, err := p.FollowUp.Send(ctx, l)
+	if err != nil {
+		return failedLead(c, err)
+	}
+	return c.JSON(mapper.SentToView(sent))
 }
 
 func answerLead(c fiber.Ctx, lead entity.Lead, err error) error {

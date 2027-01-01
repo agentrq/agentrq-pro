@@ -31,8 +31,12 @@ const (
 	AuditRead        audit.Action = "admin.follow_up.read"
 	AuditPreview     audit.Action = "admin.follow_up.preview"
 	AuditSend        audit.Action = "admin.follow_up.send"
+	AuditCopy        audit.Action = "admin.follow_up.copy"
 	AuditAlert       audit.Action = "admin.follow_up.alert"
+	AuditSearch      audit.Action = "admin.follow_up.search"
+	AuditTakeOff     audit.Action = "admin.follow_up.unsubscribe"
 	AuditUnsubscribe audit.Action = "follow_up.unsubscribe"
+	AuditSubscribe   audit.Action = "follow_up.subscribe"
 )
 
 // The actions of the telemetry.
@@ -58,10 +62,12 @@ type (
 		Setting entity.FollowUp
 		On      bool
 		// MailOn is whether the server sends email, Send sends one, and Page is
-		// how it looks, as an HTML page. Alert writes to an admin.
+		// how it looks, as an HTML page. Alert writes to an admin. Fill puts the
+		// first name of somebody into a text; its error is for who wrote that.
 		MailOn func() bool
 		Send   func(ctx context.Context, m entity.Mail) error
 		Page   func(m entity.Mail) string
+		Fill   func(text, name string) (string, error)
 		Alert  func(ctx context.Context, m entity.Mail) error
 		// Contacts are people's names and addresses, without those who are not
 		// there, and Called what an organization of that name is called, whose
@@ -84,19 +90,33 @@ type (
 		// Save writes down what an admin changed about one on the list, and is the
 		// lead after it. ErrLeadChanged for one that somebody else changed since.
 		Save(ctx context.Context, c entity.LeadChange) (entity.Lead, error)
-		// Letter is the email to begin with, to whose organization it is.
-		Letter(ctx context.Context, organizationID int64) (entity.Letter, error)
+		// Search is who has one of the ids, addresses or names, on the list or not.
+		Search(ctx context.Context, s entity.LeadSearch) (entity.LeadsFound, error)
+		// Letter is the email to begin with, to the one of id, as a Lead has it; found
+		// is as in LeadChange.
+		Letter(ctx context.Context, id int64, found bool) (entity.Letter, error)
 		// Preview is how l looks to whoever gets it, as an HTML page; its link to
 		// unsubscribe does nothing.
 		Preview(ctx context.Context, l entity.Letter) (string, error)
-		// Send sends l, once, and is the lead after it. ErrContacted when somebody
+		// Send sends l, once, and a copy to each of its Bcc. ErrContacted when somebody
 		// has written to the person since l.ContactedAt.
-		Send(ctx context.Context, l entity.Letter) (entity.Lead, error)
+		Send(ctx context.Context, l entity.Letter) (entity.Sent, error)
+		// TakeOff has somebody get no more of these emails, as they asked an admin.
+		// Only they can undo it.
+		TakeOff(ctx context.Context, who entity.LeadOff) error
 		// KnowsLink is whether token is of a link of ours: ErrBadLink for none.
 		// Unsubscribe has the address that it was sent to get no more of these
 		// emails.
 		KnowsLink(ctx context.Context, token string) error
 		Unsubscribe(ctx context.Context, token string) error
+		// Offered is whether anybody can be written to, so that there is something to
+		// say of these emails.
+		Offered() bool
+		// Preference is whether the person gets them, and SavePreference has it be on,
+		// as the person themselves chose; both are not Offered where there is nothing
+		// to choose.
+		Preference(ctx context.Context, personID int64) (entity.Preference, error)
+		SavePreference(ctx context.Context, personID int64, on bool) (entity.Preference, error)
 		// Export is what is kept of the person whose account it is.
 		Export(ctx context.Context, accountID int64) (entity.LeadExport, error)
 		// Start tells an admin of who is new, until ctx ends. Stop waits for what
@@ -188,7 +208,10 @@ func (c *controller) named(ctx context.Context, all []entity.Lead) error {
 	}
 	for i, l := range all {
 		p := contacts[l.UserID]
-		all[i].Name, all[i].Email, all[i].Organization = p.Name, p.Email, c.Called(names[l.OrganizationID], called(p))
+		all[i].Name, all[i].Email = p.Name, p.Email
+		if l.OrganizationID != 0 {
+			all[i].Organization = c.Called(names[l.OrganizationID], called(p))
+		}
 	}
 	return c.unsubscribed(ctx, all)
 }
@@ -232,10 +255,13 @@ func (c *controller) List(ctx context.Context, q entity.LeadQuery) (entity.Leads
 	return out, nil
 }
 
-// one is the lead of an organization, with its names; ErrNoLead for one that is
-// not on the list.
-func (c *controller) one(ctx context.Context, organizationID int64) (entity.Lead, error) {
-	all, err := c.leads(ctx, organizationID)
+// one is the lead of id, with its names; ErrNoLead for one that is not on the
+// list, unless found is set and it is there at all.
+func (c *controller) one(ctx context.Context, id int64, found bool) (entity.Lead, error) {
+	all, err := c.leads(ctx, id)
+	if err == nil && len(all) == 0 && found {
+		all, err = c.anywhere(ctx, id)
+	}
 	if err != nil {
 		return entity.Lead{}, err
 	}
@@ -249,7 +275,10 @@ func (c *controller) Save(ctx context.Context, ch entity.LeadChange) (entity.Lea
 	if err := ch.Check(); err != nil {
 		return entity.Lead{}, err
 	}
-	l, err := c.one(ctx, ch.OrganizationID)
+	l, err := c.one(ctx, ch.OrganizationID, ch.Found)
+	if err == nil && l.OrganizationID == 0 {
+		err = entity.ErrNoLead
+	}
 	if err != nil {
 		return entity.Lead{}, err
 	}
@@ -277,7 +306,7 @@ func (c *controller) Save(ctx context.Context, ch entity.LeadChange) (entity.Lea
 	}
 	audit.SuccessFromContext(ctx, AuditSave).Int64("organization_id", l.OrganizationID).Bool("note", ch.Note != nil).Bool("done", ch.Done != nil).Bool("contacted", ch.Contacted).
 		Msg("what is written down about an organization without a subscription was changed")
-	return c.one(ctx, l.OrganizationID)
+	return c.one(ctx, l.OrganizationID, ch.Found)
 }
 
 // change has does change the row of an organization, in one transaction.
@@ -319,6 +348,12 @@ func (c *controller) Export(ctx context.Context, accountID int64) (entity.LeadEx
 	if err != nil {
 		return out, err
 	}
-	out.UnsubscribedAt, err = c.unsubscribedAt(ctx, contacts[person].Email)
+	u, err := c.unsubscribe(ctx, contacts[person].Email)
+	if err != nil {
+		return out, err
+	}
+	out.UnsubscribedAt, out.UnsubscribedHow = u.CreatedAt, mapper.UnsubscribingToEntity(u.How)
+	kept, err := c.Repository.ListPeople(ctx, person)
+	out.Person = mapper.MailPersonToEntity(kept[person])
 	return out, err
 }

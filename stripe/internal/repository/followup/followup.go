@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -43,8 +44,32 @@ type (
 		// ListKept is what was written down about the organizations that the
 		// account is the founder's of.
 		ListKept(ctx context.Context, accountID int64) ([]model.LeadRow, error)
-		// PersonOf is whose account it is, 0 for nobody's.
+		// PersonOf is whose account it is, 0 for nobody's, and ListPersons that of
+		// each of ids that is an account, by it.
 		PersonOf(ctx context.Context, accountID int64) (int64, error)
+		ListPersons(ctx context.Context, ids []int64) (map[int64]int64, error)
+
+		// ListFound are the organizations of ids as ListRows has them, whatever they
+		// are at. ListFounded are those that the people founded.
+		ListFound(ctx context.Context, ids []int64) ([]model.LeadRow, error)
+		ListFounded(ctx context.Context, userIDs []int64) ([]model.Founded, error)
+		// ListPeopleOf are the ids of the people who have one of emails, and FindPeople
+		// those of at most most who have one of texts in their name or address;
+		// FindOrganizations are the organizations with one in their name. All that is
+		// looked for is in lower case.
+		ListPeopleOf(ctx context.Context, emails []string) ([]int64, error)
+		FindPeople(ctx context.Context, texts []string, most int) ([]int64, error)
+		FindOrganizations(ctx context.Context, texts []string, most int) ([]int64, error)
+
+		// BeginPeople stores a row of everybody who has none. ListPeople are those of
+		// userIDs that there are, by user.
+		BeginPeople(ctx context.Context, now time.Time) error
+		ListPeople(ctx context.Context, userIDs ...int64) (map[int64]model.MailPerson, error)
+		// SaveContact writes that somebody wrote to the person at p.ContactedAt, and
+		// SaveOn that they turned the emails on again, with what p says of when
+		// those were off. Both store the row if there is none.
+		SaveContact(ctx context.Context, p model.MailPerson) error
+		SaveOn(ctx context.Context, p model.MailPerson) error
 
 		// CreateLead stores a row with nothing in it, unless it is there, and
 		// SaveLead writes l over the one of revision l.Revision, and is whether it
@@ -59,8 +84,8 @@ type (
 		// HoldPerson keeps everyone else who holds the person waiting until the
 		// transaction ends.
 		HoldPerson(ctx context.Context, userID int64) error
-		// DeleteGone deletes what is kept of organizations that are not there any
-		// more, and ForgetPerson that somebody wrote to the account.
+		// DeleteGone deletes what is kept of organizations and people that are not
+		// there any more, and ForgetPerson what is of the person.
 		DeleteGone(ctx context.Context) error
 		ForgetPerson(ctx context.Context, userID int64) error
 
@@ -78,10 +103,12 @@ type (
 		// there is one.
 		GetKey(ctx context.Context) (string, error)
 		CreateKey(ctx context.Context, sealed string, now time.Time) error
-		// ListUnsubscribed are those of hashes that are unsubscribed, and
-		// CreateUnsubscribe adds one; it is whether that is new.
-		ListUnsubscribed(ctx context.Context, hashes []string) (map[string]time.Time, error)
-		CreateUnsubscribe(ctx context.Context, hash string, now time.Time) (bool, error)
+		// ListUnsubscribed are those of hashes that are unsubscribed, by hash: of one
+		// page or search, never of everybody. CreateUnsubscribe adds one, and
+		// DeleteUnsubscribe takes one away; each is whether that changed anything.
+		ListUnsubscribed(ctx context.Context, hashes []string) (map[string]model.Unsubscribe, error)
+		CreateUnsubscribe(ctx context.Context, u model.Unsubscribe) (bool, error)
+		DeleteUnsubscribe(ctx context.Context, hash string) (bool, error)
 	}
 
 	repository struct {
@@ -111,6 +138,13 @@ func (r *repository) Transaction(ctx context.Context, steps func(Repository) err
 	})
 }
 
+// opened are the last payment pages alone, each as the row itself: SQLite says of
+// no expression, such as MAX, that it is a time.
+func opened(db *gorm.DB) *gorm.DB {
+	return db.Model(&model.Consent{}).Select("organization_id, created_at AS opened_at").
+		Where("NOT EXISTS (SELECT 1 FROM addon_stripe_consents AS n WHERE n.organization_id = addon_stripe_consents.organization_id AND (n.created_at > addon_stripe_consents.created_at OR n.created_at = addon_stripe_consents.created_at AND n.checkout_id > addon_stripe_consents.checkout_id))")
+}
+
 // listed are the organizations at one of statuses that an admin has decided on.
 func listed(db *gorm.DB, statuses ...model.Status) *gorm.DB {
 	return db.Table("addon_stripe_subscriptions AS s").
@@ -121,13 +155,9 @@ func listed(db *gorm.DB, statuses ...model.Status) *gorm.DB {
 
 func (r *repository) ListRows(ctx context.Context, statuses []model.Status, ids ...int64) (out []model.LeadRow, err error) {
 	db := r.conn(ctx)
-	// The last payment page alone, as the row itself: SQLite says of no
-	// expression, such as MAX, that it is a time.
-	opened := db.Model(&model.Consent{}).Select("organization_id, created_at AS opened_at").
-		Where("NOT EXISTS (SELECT 1 FROM addon_stripe_consents AS n WHERE n.organization_id = addon_stripe_consents.organization_id AND (n.created_at > addon_stripe_consents.created_at OR n.created_at = addon_stripe_consents.created_at AND n.checkout_id > addon_stripe_consents.checkout_id))")
 	q := listed(db, statuses...).Select(rowColumns+", s.status, s.created_at, s.began_at, s.ended_at, s.paid_until, s.payable_until, s.checkout_plan_id, c.opened_at").
 		Joins("LEFT JOIN addon_stripe_leads AS l ON l.organization_id = s.organization_id").
-		Joins("LEFT JOIN (?) AS c ON c.organization_id = s.organization_id", opened)
+		Joins("LEFT JOIN (?) AS c ON c.organization_id = s.organization_id", opened(db))
 	if len(ids) > 0 {
 		q = q.Where("s.organization_id IN ?", ids)
 	}
@@ -153,6 +183,66 @@ func (r *repository) PersonOf(ctx context.Context, accountID int64) (int64, erro
 		err = nil
 	}
 	return person, err
+}
+
+func (r *repository) ListPersons(ctx context.Context, ids []int64) (map[int64]int64, error) {
+	all, err := authn.AccountsOf(r.conn(ctx), ids)
+	out := make(map[int64]int64, len(all))
+	for _, a := range all {
+		if _, known := out[a.ID]; !known {
+			out[a.ID] = a.UserID
+		}
+	}
+	return out, err
+}
+
+func (r *repository) ListFound(ctx context.Context, ids []int64) (out []model.LeadRow, err error) {
+	db := r.conn(ctx)
+	err = db.Table("(?) AS f", authn.Founders(db)).Select(rowColumns+", COALESCE(s.status, 0) AS status, s.paid_until").
+		Joins("LEFT JOIN addon_stripe_subscriptions AS s ON s.organization_id = f.organization_id").
+		Joins("LEFT JOIN addon_stripe_leads AS l ON l.organization_id = f.organization_id").
+		Where("f.organization_id IN ? AND f.user_id <> ?", ids, addon.RootAccountID).
+		Where("f.organization_id IN (?)", authn.Organizations(db)).
+		Order("f.organization_id").Scan(&out).Error
+	return out, err
+}
+
+func (r *repository) ListFounded(ctx context.Context, userIDs []int64) (out []model.Founded, err error) {
+	db := r.conn(ctx)
+	err = db.Table("(?) AS f", authn.Founders(db)).Select("f.organization_id, f.user_id").
+		Where("f.user_id IN ?", userIDs).Where("f.organization_id IN (?)", authn.Organizations(db)).
+		Order("f.organization_id").Scan(&out).Error
+	return out, err
+}
+
+func (r *repository) ListPeopleOf(ctx context.Context, emails []string) ([]int64, error) {
+	return find(authn.People(r.conn(ctx)).Where("LOWER(email) IN ?", emails), -1)
+}
+
+func (r *repository) FindPeople(ctx context.Context, texts []string, most int) ([]int64, error) {
+	match := r.conn(ctx).Where("1 = 0")
+	for _, text := range texts {
+		part := "%" + escaped.Replace(text) + "%"
+		match = match.Or(`LOWER(name) LIKE ? ESCAPE '\' OR LOWER(email) LIKE ? ESCAPE '\'`, part, part)
+	}
+	return find(authn.People(r.conn(ctx)).Where(match), most)
+}
+
+func (r *repository) FindOrganizations(ctx context.Context, texts []string, most int) ([]int64, error) {
+	match := r.conn(ctx).Where("1 = 0")
+	for _, text := range texts {
+		match = match.Or(`LOWER(name) LIKE ? ESCAPE '\'`, "%"+escaped.Replace(text)+"%")
+	}
+	return find(authn.OrganizationNames(r.conn(ctx)).Where(match), most)
+}
+
+// escaped is a text whose own signs mean nothing in a LIKE.
+var escaped = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+// find are the newest ids of q, at most most; -1 for all.
+func find(q *gorm.DB, most int) (ids []int64, err error) {
+	err = q.Order("id DESC").Limit(most).Pluck("id", &ids).Error
+	return ids, err
 }
 
 func (r *repository) ListAgents(ctx context.Context, ids []int64) ([]model.LeadAgents, error) {
@@ -241,12 +331,57 @@ func (r *repository) DeleteGone(ctx context.Context) error {
 	return errors.Join(
 		db.Where("organization_id NOT IN (?)", authn.Organizations(db)).Delete(&model.Lead{}).Error,
 		db.Where("organization_id NOT IN (?)", authn.Organizations(db)).Delete(&model.LeadTold{}).Error,
+		db.Where("user_id NOT IN (?)", authn.People(db).Select("id")).Delete(&model.MailPerson{}).Error,
 	)
 }
 
 func (r *repository) ForgetPerson(ctx context.Context, userID int64) error {
-	return r.conn(ctx).Model(&model.Lead{}).Where("contacted_user_id = ?", userID).
-		UpdateColumns(map[string]any{"contacted_user_id": 0, "contacted_at": nil, "contacted_admin_id": 0, "revision": gorm.Expr("revision + 1")}).Error
+	return errors.Join(
+		r.conn(ctx).Model(&model.Lead{}).Where("contacted_user_id = ?", userID).
+			UpdateColumns(map[string]any{"contacted_user_id": 0, "contacted_at": nil, "contacted_admin_id": 0, "revision": gorm.Expr("revision + 1")}).Error,
+		r.conn(ctx).Where("user_id = ?", userID).Delete(&model.MailPerson{}).Error,
+	)
+}
+
+func (r *repository) BeginPeople(ctx context.Context, now time.Time) error {
+	db := r.conn(ctx)
+	for {
+		var ids []int64
+		err := authn.People(db).Where("id NOT IN (?)", db.Model(&model.MailPerson{}).Select("user_id")).Order("id").Limit(1000).Pluck("id", &ids).Error
+		if err != nil || len(ids) == 0 {
+			return err
+		}
+		rows := make([]model.MailPerson, len(ids))
+		for i, id := range ids {
+			rows[i] = model.MailPerson{UserID: id, CreatedAt: now}
+		}
+		if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error; err != nil {
+			return err
+		}
+	}
+}
+
+func (r *repository) ListPeople(ctx context.Context, userIDs ...int64) (map[int64]model.MailPerson, error) {
+	var rows []model.MailPerson
+	err := r.conn(ctx).Where("user_id IN ?", userIDs).Find(&rows).Error
+	out := make(map[int64]model.MailPerson, len(rows))
+	for _, p := range rows {
+		out[p.UserID] = p
+	}
+	return out, err
+}
+
+func (r *repository) SaveContact(ctx context.Context, p model.MailPerson) error {
+	return r.savePerson(ctx, p, "contacted_at", "contacted_admin_id")
+}
+
+func (r *repository) SaveOn(ctx context.Context, p model.MailPerson) error {
+	return r.savePerson(ctx, p, "on_at", "off_at", "off_how")
+}
+
+// savePerson writes columns of p alone over the row that is there.
+func (r *repository) savePerson(ctx context.Context, p model.MailPerson, columns ...string) error {
+	return r.conn(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "user_id"}}, DoUpdates: clause.AssignmentColumns(columns)}).Create(&p).Error
 }
 
 func (r *repository) StartAlerts(ctx context.Context, now time.Time) (row model.LeadAlert, made bool, err error) {
@@ -289,17 +424,22 @@ func (r *repository) CreateKey(ctx context.Context, sealed string, now time.Time
 	return r.conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&model.MailKey{ID: model.MailKeyID, CreatedAt: now, Secret: sealed}).Error
 }
 
-func (r *repository) ListUnsubscribed(ctx context.Context, hashes []string) (map[string]time.Time, error) {
+func (r *repository) ListUnsubscribed(ctx context.Context, hashes []string) (map[string]model.Unsubscribe, error) {
 	var rows []model.Unsubscribe
 	err := r.conn(ctx).Where("hash IN ?", hashes).Find(&rows).Error
-	out := make(map[string]time.Time, len(rows))
+	out := make(map[string]model.Unsubscribe, len(rows))
 	for _, u := range rows {
-		out[u.Hash] = u.CreatedAt
+		out[u.Hash] = u
 	}
 	return out, err
 }
 
-func (r *repository) CreateUnsubscribe(ctx context.Context, hash string, now time.Time) (bool, error) {
-	res := r.conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&model.Unsubscribe{Hash: hash, CreatedAt: now})
+func (r *repository) CreateUnsubscribe(ctx context.Context, u model.Unsubscribe) (bool, error) {
+	res := r.conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&u)
+	return res.RowsAffected > 0, res.Error
+}
+
+func (r *repository) DeleteUnsubscribe(ctx context.Context, hash string) (bool, error) {
+	res := r.conn(ctx).Where("hash = ?", hash).Delete(&model.Unsubscribe{})
 	return res.RowsAffected > 0, res.Error
 }

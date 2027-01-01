@@ -35,13 +35,14 @@ const (
 	nameMost = 80
 )
 
-// Start also cleans up after an older server, which knows nothing of these
+// Start also writes down who can be written to from now on, as they sign up, and
+// cleans up after an older server, which knows nothing of these
 // tables and may have deleted an account.
 func (c *controller) Start(ctx context.Context) error {
 	go func() {
 		defer close(c.done)
 		c.round(ctx)
-		if !c.On || c.Setting.AlertTo == "" || !c.MailOn() {
+		if !c.alerts() && !c.Offered() {
 			return
 		}
 		t := time.NewTicker(c.Every)
@@ -78,13 +79,19 @@ func (c *controller) round(ctx context.Context) {
 	defer end()
 	defer recovered.Log("[stripe] looking for who is new without a subscription")
 	err := c.Repository.DeleteGone(ctx)
-	if err == nil && c.On && c.Setting.AlertTo != "" && c.MailOn() {
+	if err == nil && c.Offered() {
+		err = c.Repository.BeginPeople(ctx, c.Now())
+	}
+	if err == nil && c.alerts() {
 		err = c.alert(ctx)
 	}
 	if err != nil && ctx.Err() == nil {
-		zlog.Warn().Err(err).Msg("[stripe] the admin could not be told who is new without a subscription; it is tried again")
+		zlog.Warn().Err(err).Msg("[stripe] who is new could not be looked for, or the admin not be told of them; it is tried again")
 	}
 }
+
+// alerts is whether an admin is told of who is new.
+func (c *controller) alerts() bool { return c.On && c.Setting.AlertTo != "" && c.MailOn() }
 
 // told is an organization on the list for a reason.
 type told struct {

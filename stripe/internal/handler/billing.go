@@ -42,6 +42,9 @@ func Billing(p Params) func(fiber.Router) {
 		r.Post("/billing/change/undo", p.takeBack).Name("billing_change:delete")
 		r.Get("/billing/founded", p.founded).Name("founded_subscription:read")
 		r.Post("/billing/founded/:organizationId/cancel", p.cancelFounded).Name("founded_subscription:cancel")
+		if p.FollowUpOn {
+			p.preference(r)
+		}
 	}
 }
 

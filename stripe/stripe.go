@@ -59,10 +59,10 @@ var AddOn = addon.AddOn{
 	Name:  "stripe",
 	Block: block,
 	Defaults: []byte("enabled: false\nallowLiveKey: false\nmanagedPayments: true\npromotionCodes: false\ntermsVersion: \"\"\nsupportEmail: \"\"\n" +
-		"followUp: false\nfollowUpReplyTo: \"\"\nfollowUpCompany: \"\"\nfollowUpAddress: \"\"\nfollowUpAlerts: false\nfollowUpAlertsTo: \"\"\n"),
+		"followUp: false\nfollowUpReplyTo: \"\"\nfollowUpCompany: \"\"\nfollowUpAddress: \"\"\nfollowUpBcc: \"\"\nfollowUpAlerts: false\nfollowUpAlertsTo: \"\"\n"),
 	Telemetry:  []addon.TelemetryAction{{Name: controller.ActionPromotionCheckout}, {Name: controller.ActionCancelFounded}, {Name: controller.ActionFreeDeletion, NotStored: true}, {Name: followup.ActionSend}, {Name: followup.ActionUnsubscribe}},
 	EnabledEnv: "AGENTRQ_STRIPE_ENABLED",
-	Models:     []any{&model.Subscription{}, &model.Plan{}, &model.Product{}, &model.Price{}, &model.Record{}, &model.Trial{}, &model.Consent{}, &model.Notice{}, &model.Lead{}, &model.LeadTold{}, &model.LeadAlert{}, &model.Unsubscribe{}, &model.MailKey{}},
+	Models:     []any{&model.Subscription{}, &model.Plan{}, &model.Product{}, &model.Price{}, &model.Record{}, &model.Trial{}, &model.Consent{}, &model.Notice{}, &model.Lead{}, &model.LeadTold{}, &model.LeadAlert{}, &model.Unsubscribe{}, &model.MailKey{}, &model.MailPerson{}},
 	Sealed:     &addon.Sealed{Columns: []addon.SealedColumn{{Model: &model.MailKey{}, Column: "secret"}}},
 	Hooks:      addon.Hooks{AccountDeleted: accountDeleted, AccountIDReset: accountIDReset},
 	Check:      check,
@@ -99,6 +99,8 @@ type config struct {
 	FollowUpReplyTo string `yaml:"followUpReplyTo"`
 	FollowUpCompany string `yaml:"followUpCompany"`
 	FollowUpAddress string `yaml:"followUpAddress"`
+	// FollowUpBcc is who gets a copy of each.
+	FollowUpBcc string `yaml:"followUpBcc"`
 	// FollowUpAlerts has FollowUpAlertsTo be told by email of who is new there.
 	FollowUpAlerts   bool   `yaml:"followUpAlerts"`
 	FollowUpAlertsTo string `yaml:"followUpAlertsTo"`
@@ -106,7 +108,7 @@ type config struct {
 
 // followUp is what the block says of following up.
 func (c config) followUp() entity.FollowUp {
-	out := entity.FollowUp{Company: c.FollowUpCompany, Address: c.FollowUpAddress, ReplyTo: c.FollowUpReplyTo}
+	out := entity.FollowUp{Company: c.FollowUpCompany, Address: c.FollowUpAddress, ReplyTo: c.FollowUpReplyTo, Bcc: c.FollowUpBcc}
 	if c.FollowUpAlerts {
 		out.AlertTo = c.FollowUpAlertsTo
 	}
@@ -225,7 +227,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		// of their own; people still go. They take their teams along, each with
 		// its projects: an export of the account has only what those are called.
 		Open: slices.Concat([]string{authn.OrganizationRead, authn.OrganizationList, authn.OrganizationDelete, authn.OrganizationCreate, "team:list", "data_file:export"},
-			authn.AnswerRoutes(), authn.RemovalRoutes(), handler.BillingRoutes),
+			authn.AnswerRoutes(), authn.RemovalRoutes(), handler.BillingRoutes, handler.PreferenceRoutes),
 	})
 	limit.HavePlans(&limit.Plans{Of: planOf(terms), OfEach: plansOf(terms), Member: isMember, All: c.LimitedPlans, Closed: c.ListClosed, Unsubscribed: unsubscribed(terms, asked.Account())})
 	send := func(ctx context.Context, m entity.Mail) error { return sent(h.SendMail(ctx, addon.Mail(m))) }
@@ -235,6 +237,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		MailOn:  h.MailOn,
 		Alert:   send, Send: send,
 		Page:     func(m entity.Mail) string { return h.MailPage(addon.Mail(m)) },
+		Fill:     h.MailText,
 		Contacts: func(ctx context.Context, ids []int64) (map[int64]entity.Contact, error) { return contacts(ctx, h, ids) },
 		Called:   authn.Called, Seal: h.Seal, Open: h.Open, Count: h.Count, Every: every, Grace: 5 * time.Second,
 	})
@@ -253,7 +256,7 @@ func build(h addon.Host) (addon.Parts, error) {
 // account's data. An import brings none of it in: it is another server's.
 func accountData(f followup.Controller) *addon.AccountData {
 	skips := func(*gorm.DB, addon.AccountDataImport) (addon.AccountDataResult, error) {
-		return addon.AccountDataResult{Skipped: []string{"What the admins of the other server wrote down about you is not imported."}}, nil
+		return addon.AccountDataResult{Skipped: []string{"What the other server kept about emails from its team, and its admins' notes about you, is not imported."}}, nil
 	}
 	return &addon.AccountData{
 		Version: mapper.LeadExportVersion,

@@ -54,6 +54,7 @@ func Public(p Params) func(fiber.Router) {
 		r.Post(webhookPath, p.webhook)
 		r.Get(unsubscribePath, p.askUnsubscribe)
 		r.Post(unsubscribePath, p.unsubscribe)
+		r.Get(offeredPath, p.offered)
 	}
 }
 
