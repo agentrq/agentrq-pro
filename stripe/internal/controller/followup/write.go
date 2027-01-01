@@ -225,6 +225,10 @@ func (c *controller) send(ctx context.Context, l entity.Letter) (after entity.Le
 	if err != nil {
 		return after, l, nil, err
 	}
+	// Who turned the news off a moment ago is not written to either.
+	if err := c.carry(ctx); err != nil {
+		return after, l, nil, err
+	}
 	lead, err := c.one(ctx, l.ID, l.Found)
 	switch {
 	case err != nil:

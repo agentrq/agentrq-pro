@@ -74,6 +74,10 @@ type (
 		// account is of owner.
 		Contacts func(ctx context.Context, ids []int64) (map[int64]entity.Contact, error)
 		Called   func(name, owner string) string
+		// NewsRefused is who turned AgentRQ's news off, and RefuseNews turns it off
+		// for somebody who unsubscribed here.
+		NewsRefused func(ctx context.Context) ([]int64, error)
+		RefuseNews  func(ctx context.Context, personID int64) error
 		// Seal encrypts with the server's key, and Open decrypts.
 		Seal, Open func(string) (string, error)
 		Count      func(context.Context, addon.Count)
@@ -112,11 +116,12 @@ type (
 		// Offered is whether anybody can be written to, so that there is something to
 		// say of these emails.
 		Offered() bool
-		// Preference is whether the person gets them, and SavePreference has it be on,
-		// as the person themselves chose; both are not Offered where there is nothing
-		// to choose.
-		Preference(ctx context.Context, personID int64) (entity.Preference, error)
-		SavePreference(ctx context.Context, personID int64, on bool) (entity.Preference, error)
+		// Refused are those of people, by their address, who are unsubscribed, read
+		// with r: AgentRQ sends them no news. Chose writes down what somebody chose
+		// of the news, in their settings or, byLink, with the link in some: it is
+		// the same choice.
+		Refused(ctx context.Context, r repository.Repository, people map[int64]string) ([]int64, error)
+		Chose(ctx context.Context, personID int64, email string, on, byLink bool) error
 		// Export is what is kept of the person whose account it is.
 		Export(ctx context.Context, accountID int64) (entity.LeadExport, error)
 		// Start tells an admin of who is new, until ctx ends. Stop waits for what

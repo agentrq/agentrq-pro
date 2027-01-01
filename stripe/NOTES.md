@@ -596,6 +596,10 @@
   copy would carry the person's link to unsubscribe. It never puts `claim` back.
 - **Whoever is on no list is written to only with `found`**: without it a page
   left open would offer a plan to somebody who has subscribed since.
+- **The unsubscribe and AgentRQ's news setting are one choice** (`addon.News`):
+  a no here is written there too (`noNews`), and one from there here (`carry`,
+  each round and before an email goes). Both are kept: the setting goes with the
+  account, the hash stays, and holds for addresses without one.
 - **The unsubscribe decides, not `addon_stripe_mail_people`**: that one holds
   only when and how, and goes with the account. What a search was for is in no
   URL and no log line.

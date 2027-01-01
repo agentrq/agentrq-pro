@@ -182,14 +182,6 @@ func TestFollowUpViews(t *testing.T) {
 	if got, _ := json.Marshal(SentToView(entity.Sent{})); !strings.Contains(string(got), `"noCopy":[]`) {
 		t.Errorf("sent %s", got)
 	}
-	if got := PreferenceToView(entity.Preference{Offered: true, On: true}); !got.Offered || !got.On {
-		t.Errorf("shown as %+v", got)
-	}
-	for body, want := range map[string][2]bool{`{"on":true}`: {true, true}, `{"on":false}`: {false, true}, `{}`: {}, `{`: {}} {
-		if on, ok := PreferenceToEntity([]byte(body)); on != want[0] || ok != want[1] {
-			t.Errorf("%s is %v, %v", body, on, ok)
-		}
-	}
 	if got, ok := LeadOffToEntity([]byte(`{"id":"00000000001","email":"a@example.com"}`)); !ok || got != (entity.LeadOff{ID: 1, Email: "a@example.com"}) {
 		t.Errorf("off: %+v", got)
 	}

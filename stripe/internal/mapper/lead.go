@@ -160,9 +160,9 @@ func SentToView(s entity.Sent) view.Sent {
 	return view.Sent{Lead: LeadToView(s.Lead), NoCopy: append([]string{}, s.NoCopy...)}
 }
 
-var unsubscribingsToEntity = map[model.Unsubscribing]entity.Unsubscribing{model.ByLink: entity.ByLink, model.BySettings: entity.BySettings, model.ByAdmin: entity.ByAdmin}
+var unsubscribingsToEntity = map[model.Unsubscribing]entity.Unsubscribing{model.ByLink: entity.ByLink, model.BySettings: entity.BySettings, model.ByAdmin: entity.ByAdmin, model.ByNews: entity.ByNews}
 
-var unsubscribingsToView = map[entity.Unsubscribing]string{entity.ByLink: "link", entity.BySettings: "settings", entity.ByAdmin: "admin"}
+var unsubscribingsToView = map[entity.Unsubscribing]string{entity.ByLink: "link", entity.BySettings: "settings", entity.ByAdmin: "admin", entity.ByNews: "news"}
 
 // UnsubscribingToEntity is how somebody was unsubscribed, as it is worked on.
 func UnsubscribingToEntity(u model.Unsubscribing) entity.Unsubscribing {
@@ -172,20 +172,6 @@ func UnsubscribingToEntity(u model.Unsubscribing) entity.Unsubscribing {
 // MailPersonToEntity is what is kept of a person, as it is worked on.
 func MailPersonToEntity(p model.MailPerson) entity.MailPerson {
 	return entity.MailPerson{BeganAt: p.CreatedAt, OffAt: timeToEntity(p.OffAt), OnAt: timeToEntity(p.OnAt), OffHow: UnsubscribingToEntity(p.OffHow), ContactedAt: timeToEntity(p.ContactedAt)}
-}
-
-// PreferenceToView is whether a person gets the admins' emails, for the API.
-func PreferenceToView(p entity.Preference) view.Preference {
-	return view.Preference{Offered: p.Offered, On: p.On}
-}
-
-// PreferenceToEntity is what they chose; false for what does not say it.
-func PreferenceToEntity(body []byte) (on, ok bool) {
-	var rq view.PreferenceChange
-	if json.Unmarshal(body, &rq) != nil || rq.On == nil {
-		return false, false
-	}
-	return *rq.On, true
 }
 
 // LeadOffToEntity is whom an admin takes off; false for what is no JSON.

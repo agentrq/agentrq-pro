@@ -96,6 +96,9 @@ func TestFinding(t *testing.T) {
 				t.Errorf("%+v: %v, %v", tc, got, err)
 			}
 		}
+		if got, err := r.ListAddresses(ctx); err != nil || len(got) < 2 || got[110] != "Ada@Example.com" {
+			t.Errorf("addresses %v, %v", got, err)
+		}
 		if got, err := r.FindOrganizations(ctx, []string{"org 1"}, 9); err != nil || !slices.Equal(got, []int64{13, 12, 11, 10}) {
 			t.Errorf("organizations %v, %v", got, err)
 		}

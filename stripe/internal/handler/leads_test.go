@@ -18,6 +18,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/stripe/internal/controller/followup"
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
+	repository "github.com/agentrq/agentrq-pro/stripe/internal/repository/followup"
 )
 
 // fakeLeads is a followup.Controller that says what it was asked.
@@ -67,15 +68,11 @@ func (f *fakeLeads) TakeOff(_ context.Context, who entity.LeadOff) error {
 
 func (f *fakeLeads) Offered() bool { return f.err == nil }
 
-func (f *fakeLeads) Preference(_ context.Context, id int64) (entity.Preference, error) {
-	f.did = fmt.Sprintf("preference of %d", id)
-	return entity.Preference{Offered: true, On: true}, f.err
+func (f *fakeLeads) Refused(context.Context, repository.Repository, map[int64]string) ([]int64, error) {
+	return nil, f.err
 }
 
-func (f *fakeLeads) SavePreference(_ context.Context, id int64, on bool) (entity.Preference, error) {
-	f.did = fmt.Sprintf("preference of %d %v", id, on)
-	return entity.Preference{Offered: true, On: on}, f.err
-}
+func (f *fakeLeads) Chose(context.Context, int64, string, bool, bool) error { return f.err }
 
 func (f *fakeLeads) KnowsLink(_ context.Context, token string) error {
 	f.did = "ask " + token
@@ -186,28 +183,9 @@ func TestUnsubscribe(t *testing.T) {
 	}
 }
 
-// A person's own setting, which is there only where the admins follow up.
-func TestPreference(t *testing.T) {
-	down := errors.New("the database's address")
-	for _, tc := range []struct {
-		method, body string
-		on           bool
-		err          error
-		status       int
-		did, answer  string
-	}{
-		{"GET", "", true, nil, 200, "preference of 5", `{"offered":true,"on":true}`},
-		{"GET", "", true, down, 500, "preference of 5", "internal server error"},
-		{"GET", "", false, nil, 404, "", ""},
-		{"PUT", `{"on":false}`, true, nil, 200, "preference of 5 false", `{"offered":true,"on":false}`},
-		{"PUT", `{"on":true}`, true, down, 500, "preference of 5 true", "internal server error"},
-		{"PUT", `{}`, true, nil, 400, "", "not valid JSON"},
-	} {
-		f := &fakeLeads{err: tc.err}
-		if res, body := ask(t, Billing(f.params(tc.on)), tc.method, "/team-emails", tc.body); res.StatusCode != tc.status || f.did != tc.did || !strings.Contains(body, tc.answer) {
-			t.Errorf("%s %s: %d %s, did %q", tc.method, tc.body, res.StatusCode, body, f.did)
-		}
-	}
+// Whoever signs up is told of the emails where there are any.
+func TestOffered(t *testing.T) {
+	down := errors.New("not set up")
 	for want, err := range map[string]error{`{"offered":true}`: nil, `{"offered":false}`: down} {
 		if res, body := ask(t, Public((&fakeLeads{err: err}).params(true)), "GET", "/emails", ""); res.StatusCode != 200 || body != want {
 			t.Errorf("who signs up is told %d %s", res.StatusCode, body)

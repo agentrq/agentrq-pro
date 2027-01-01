@@ -227,7 +227,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		// of their own; people still go. They take their teams along, each with
 		// its projects: an export of the account has only what those are called.
 		Open: slices.Concat([]string{authn.OrganizationRead, authn.OrganizationList, authn.OrganizationDelete, authn.OrganizationCreate, "team:list", "data_file:export"},
-			authn.AnswerRoutes(), authn.RemovalRoutes(), handler.BillingRoutes, handler.PreferenceRoutes),
+			authn.AnswerRoutes(), authn.RemovalRoutes(), handler.BillingRoutes, []string{newsRoute}),
 	})
 	limit.HavePlans(&limit.Plans{Of: planOf(terms), OfEach: plansOf(terms), Member: isMember, All: c.LimitedPlans, Closed: c.ListClosed, Unsubscribed: unsubscribed(terms, asked.Account())})
 	send := func(ctx context.Context, m entity.Mail) error { return sent(h.SendMail(ctx, addon.Mail(m))) }
@@ -240,6 +240,7 @@ func build(h addon.Host) (addon.Parts, error) {
 		Fill:     h.MailText,
 		Contacts: func(ctx context.Context, ids []int64) (map[int64]entity.Contact, error) { return contacts(ctx, h, ids) },
 		Called:   authn.Called, Seal: h.Seal, Open: h.Open, Count: h.Count, Every: every, Grace: 5 * time.Second,
+		NewsRefused: h.NewsRefused, RefuseNews: h.RefuseNews,
 	})
 	routes := handler.Params{Controller: c, Request: h.Request, Identity: h.Identity, AccountID: h.AccountID, PersonID: h.PersonID, FollowUp: f, FollowUpOn: cfg.FollowUp}
 	return addon.Parts{
@@ -247,9 +248,33 @@ func build(h addon.Host) (addon.Parts, error) {
 		AdminRoutes:  handler.Admin(routes),
 		PublicRoutes: handler.Public(routes),
 		AccountData:  accountData(f),
+		News:         news(f),
 		Start:        func(ctx context.Context) error { return errors.Join(c.Start(ctx), f.Start(ctx)) },
 		Stop:         func(ctx context.Context) error { return errors.Join(c.Stop(ctx), f.Stop(ctx)) },
 	}, nil
+}
+
+// newsRoute is AgentRQ's own, by which a person turns our emails off and on. It
+// stays open to an account without a plan: those are who gets them.
+const newsRoute = "account_settings:update"
+
+// news has AgentRQ's news and the admins' emails be one choice of the person's:
+// with the admins following up, everybody gets both who has not said no.
+func news(f followup.Controller) *addon.News {
+	return &addon.News{
+		Everybody: f.Offered(),
+		Refused: func(db *gorm.DB, people []addon.User) ([]int64, error) {
+			emails := make(map[int64]string, len(people))
+			for _, p := range people {
+				emails[p.ID] = p.Email
+			}
+			ctx, r := followuprepo.In(db)
+			return f.Refused(ctx, r, emails)
+		},
+		Chose: func(ctx context.Context, p addon.User, on, byLink bool) error {
+			return f.Chose(ctx, p.ID, p.Email, on, byLink)
+		},
+	}
 }
 
 // accountData is what is kept of a person for the admins, in the export of their

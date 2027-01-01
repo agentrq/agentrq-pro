@@ -291,8 +291,18 @@ func TestCopiesAndPreference(t *testing.T) {
 		comes(t, s, ada, "Ada")
 		comes(t, s, bob, "Bob")
 		// None of it shows while nobody follows up.
-		if status, _ := s.Call(ada, "GET", "/team-emails", ""); status != 404 {
-			t.Errorf("the setting is there: %d", status)
+		switched := func(who int64) string {
+			_, body := s.Call(who, "GET", "/account/settings", "")
+			return regexp.MustCompile(`"news":"(on|off)"|"newsToAll":true`).FindAllString(body, -1)[0] + fmt.Sprint(strings.Contains(body, `"newsToAll":true`))
+		}
+		if got := switched(ada); got != `"news":"off"false` {
+			t.Errorf("the news is %s", got)
+		}
+		// Bob turns the news on, and off: a no from before there were our emails.
+		for _, news := range []string{"on", "off"} {
+			if status, body := s.Call(bob, "PUT", "/account/settings", `{"email":{"news":"`+news+`"}}`); status != 200 {
+				t.Errorf("turned %s: %d %s", news, status, body)
+			}
 		}
 		if _, body := open(s, "GET", "/api/v1/public/addons/stripe/emails", ""); body != `{"offered":false}` {
 			t.Errorf("who signs up is told of it: %s", body)
@@ -347,26 +357,56 @@ func TestCopiesAndPreference(t *testing.T) {
 		}
 
 		// Her own setting, which an admin turns off only.
-		if status, body := s.Call(ada, "GET", "/team-emails", ""); status != 200 || body != `{"offered":true,"on":true}` {
-			t.Errorf("at first %d %s", status, body)
+		if got, no := switched(ada), switched(bob); got != `"news":"on"true` || no != `"news":"off"true` {
+			t.Errorf("at first %s, and who had said no %s", got, no)
+		}
+		if _, body := s.CallAdmin("GET", "/email/mailings", ""); !strings.Contains(body, `"newsRecipients":1,"newsToAll":true`) {
+			t.Errorf("news would go to %s", body)
 		}
 		if status, body := s.CallAdmin("POST", "/addons/stripe/follow-up/unsubscribe", `{"id":"`+found.Organizations[0].ID+`"}`); status != 200 {
 			t.Errorf("an admin: %d %s", status, body)
 		}
-		if _, body := s.Call(ada, "GET", "/team-emails", ""); body != `{"offered":true,"on":false}` {
-			t.Errorf("after an admin %s", body)
+		if got := switched(ada); got != `"news":"off"true` {
+			t.Errorf("after an admin %s", got)
 		}
-		if _, body := s.Call(bob, "GET", "/team-emails", ""); body != `{"offered":true,"on":true}` {
-			t.Errorf("somebody else's %s", body)
+		if _, body := s.CallAdmin("GET", "/email/mailings", ""); !strings.Contains(body, `"newsRecipients":0,`) {
+			t.Errorf("news would go to %s", body)
 		}
 		// Without a plan nothing else works, and this does.
 		must(t, s.DB().Exec("UPDATE addon_stripe_subscriptions SET status = ?", model.StatusNone).Error)
-		if status, body := s.Call(ada, "PUT", "/team-emails", `{"on":true}`); status != 200 || body != `{"offered":true,"on":true}` {
+		if status, body := s.Call(ada, "PUT", "/account/settings", `{"email":{"news":"on"}}`); status != 200 || switched(ada) != `"news":"on"true` {
 			t.Errorf("on again %d %s", status, body)
 		}
 		_, file := accountdatatest.Export(s, ada)
 		if section := string(accountdatatest.Section(file, "stripe")); !strings.Contains(section, `"turnedOffBy":"admin"`) || !strings.Contains(section, "turnedOnAt") {
 			t.Errorf("exported %s", section)
+		}
+
+		// A news email reaches her, who never turned the news on by itself, and not
+		// Bob. Its link ends ours too.
+		had := len(box.got())
+		var tested struct{ ID string }
+		_, body = s.CallAdmin("POST", "/email/mailings/test", `{"kind":"news","subject":"What is new","body":"Something is.","to":"admin@example.com"}`)
+		if must(t, json.Unmarshal([]byte(body), &tested)); tested.ID == "" {
+			t.Fatalf("no test went out: %s", body)
+		}
+		if status, body := s.CallAdmin("POST", "/email/mailings/"+tested.ID+"/send", ""); status != 200 || !strings.Contains(body, `"recipients":1`) {
+			t.Fatalf("the news: %d %s", status, body)
+		}
+		for until := time.Now().Add(20 * time.Second); len(box.got()) < had+2 && time.Now().Before(until); {
+			time.Sleep(20 * time.Millisecond)
+		}
+		if len(box.got()) != had+2 || box.to[had+1] != strings.ToLower(email) {
+			t.Fatalf("the news went to %v", box.to[had:])
+		}
+		news, err := mail.ReadMessage(strings.NewReader(box.got()[had+1]))
+		must(t, err)
+		_, link, _ := strings.Cut(strings.Trim(news.Header.Get("List-Unsubscribe"), "<>"), "http://localhost:3000")
+		if status, _ := open(s, "POST", link, "List-Unsubscribe=One-Click"); status != 200 || switched(ada) != `"news":"off"true` {
+			t.Errorf("the link of the news: %d, %s", status, switched(ada))
+		}
+		if status, body := s.CallAdmin("GET", path+"/letter?found=1", ""); status != 200 || !strings.Contains(body, `"unsubscribed":true`) {
+			t.Errorf("after the link of the news she can be written to: %d %s", status, body)
 		}
 
 		actions := map[string]bool{}

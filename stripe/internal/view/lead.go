@@ -89,18 +89,6 @@ type LeadOff struct {
 	Email string `json:"email"`
 }
 
-// Preference is whether a person gets the admins' emails, where there is anything
-// to choose.
-type Preference struct {
-	Offered bool `json:"offered"`
-	On      bool `json:"on"`
-}
-
-// PreferenceChange is what they chose.
-type PreferenceChange struct {
-	On *bool `json:"on"`
-}
-
 // Offered is whether whoever signs up may get such emails.
 type Offered struct {
 	Offered bool `json:"offered"`

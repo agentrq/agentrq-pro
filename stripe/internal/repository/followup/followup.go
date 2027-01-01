@@ -59,6 +59,8 @@ type (
 		// looked for is in lower case.
 		ListPeopleOf(ctx context.Context, emails []string) ([]int64, error)
 		FindPeople(ctx context.Context, texts []string, most int) ([]int64, error)
+		// ListAddresses is everybody's address, by who it is.
+		ListAddresses(ctx context.Context) (map[int64]string, error)
 		FindOrganizations(ctx context.Context, texts []string, most int) ([]int64, error)
 
 		// BeginPeople stores a row of everybody who has none. ListPeople are those of
@@ -217,6 +219,16 @@ func (r *repository) ListFounded(ctx context.Context, userIDs []int64) (out []mo
 
 func (r *repository) ListPeopleOf(ctx context.Context, emails []string) ([]int64, error) {
 	return find(authn.People(r.conn(ctx)).Where("LOWER(email) IN ?", emails), -1)
+}
+
+func (r *repository) ListAddresses(ctx context.Context) (map[int64]string, error) {
+	var people []model.Address
+	err := authn.People(r.conn(ctx)).Scan(&people).Error
+	out := make(map[int64]string, len(people))
+	for _, p := range people {
+		out[p.ID] = p.Email
+	}
+	return out, err
 }
 
 func (r *repository) FindPeople(ctx context.Context, texts []string, most int) ([]int64, error) {

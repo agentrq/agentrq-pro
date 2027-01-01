@@ -80,7 +80,7 @@ func (c *controller) round(ctx context.Context) {
 	defer recovered.Log("[stripe] looking for who is new without a subscription")
 	err := c.Repository.DeleteGone(ctx)
 	if err == nil && c.Offered() {
-		err = c.Repository.BeginPeople(ctx, c.Now())
+		err = errors.Join(c.Repository.BeginPeople(ctx, c.Now()), c.carry(ctx))
 	}
 	if err == nil && c.alerts() {
 		err = c.alert(ctx)

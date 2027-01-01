@@ -93,7 +93,15 @@ const (
 	ByLink     Unsubscribing = 0
 	BySettings Unsubscribing = 1
 	ByAdmin    Unsubscribing = 2
+	// ByNews is that they had turned the news off in AgentRQ itself.
+	ByNews Unsubscribing = 3
 )
+
+// Address is somebody's.
+type Address struct {
+	ID    int64
+	Email string
+}
 
 // MailPerson is what is kept of a person whom the admins can write to, and goes
 // with their account. It is not where it says that they are unsubscribed: that is

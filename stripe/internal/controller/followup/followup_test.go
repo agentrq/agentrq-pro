@@ -213,6 +213,13 @@ func (b broken) ListUnsubscribed(ctx context.Context, hashes []string) (map[stri
 	return b.Repository.ListUnsubscribed(ctx, hashes)
 }
 
+func (b broken) ListAddresses(ctx context.Context) (map[int64]string, error) {
+	if err := b.fails("ListAddresses"); err != nil {
+		return nil, err
+	}
+	return b.Repository.ListAddresses(ctx)
+}
+
 func (b broken) CreateUnsubscribe(ctx context.Context, u model.Unsubscribe) (bool, error) {
 	if err := b.fails("CreateUnsubscribe"); err != nil {
 		return false, err
@@ -317,6 +324,9 @@ type world struct {
 	// unknown has nobody be able to say who people are, and sealed is the
 	// server's key being another.
 	unknown, sealed error
+	// noNews are who turned AgentRQ's news off, and newsDown that nobody can say.
+	noNews   []int64
+	newsDown error
 }
 
 func start(t *testing.T) *world {
@@ -376,6 +386,13 @@ func start(t *testing.T) *world {
 				}
 			}
 			return out, w.unknown
+		},
+		NewsRefused: func(context.Context) ([]int64, error) { return w.noNews, w.newsDown },
+		RefuseNews: func(_ context.Context, id int64) error {
+			if w.newsDown == nil {
+				w.noNews = append(w.noNews, id)
+			}
+			return w.newsDown
 		},
 		Called: authn.Called,
 		Seal:   func(s string) (string, error) { return "sealed:" + s, w.sealed },

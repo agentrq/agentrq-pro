@@ -13,11 +13,16 @@ import (
 
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
+	"github.com/agentrq/agentrq-pro/stripe/internal/view"
 )
 
 // unsubscribePath is where the link in an admin's email leads. AgentRQ leaves
 // this one open while the server's license is locked.
 const unsubscribePath = "/unsubscribe"
+
+// offeredPath is whether whoever signs up may get the admins' emails, which the
+// page to sign up says.
+const offeredPath = "/emails"
 
 // askUnsubscribe only asks, as mail scanners open every link.
 func (p Params) askUnsubscribe(c fiber.Ctx) error {
@@ -51,4 +56,9 @@ func unsubscribePage(c fiber.Ctx, state entity.UnsubscribeState, err error) erro
 		c.Set(name, value)
 	}
 	return c.Status(status).Send(mapper.UnsubscribeStateToPage(state))
+}
+
+// offered says it to anybody: it is not about them.
+func (p Params) offered(c fiber.Ctx) error {
+	return c.JSON(view.Offered{Offered: p.FollowUp.Offered()})
 }

@@ -345,28 +345,42 @@ func TestTakeOff(t *testing.T) {
 	}
 }
 
-func TestPreference(t *testing.T) {
+// gets is whether the person gets the news, as AgentRQ asks it.
+func (w *world) gets(t *testing.T, id int64) bool {
+	t.Helper()
+	no, err := w.Refused(ctx, w.Repository, map[int64]string{id: w.people[id].Email, 999: "else@example.com"})
+	if must(t, err); len(no) > 1 || len(no) == 1 && no[0] != id {
+		t.Fatalf("refused are %v", no)
+	}
+	return len(no) == 0
+}
+
+// The news and our emails are one choice, whichever way it is made.
+func TestOneChoice(t *testing.T) {
 	w := start(t)
 	w.organization(t, 10, 110, model.Subscription{Status: model.StatusNone})
+	email := w.people[110].Email
 	is := func(when string, on bool) {
 		t.Helper()
-		if got, err := w.Preference(ctx, 110); err != nil || got != (entity.Preference{Offered: true, On: on}) {
-			t.Errorf("%s: %+v, %v", when, got, err)
+		if got := w.gets(t, 110); got != on {
+			t.Errorf("%s: gets the news: %v", when, got)
 		}
 	}
-	save := func(on bool) {
+	chose := func(on, byLink bool) {
 		t.Helper()
-		if got, err := w.SavePreference(ctx, 110, on); err != nil || got != (entity.Preference{Offered: true, On: on}) {
-			t.Errorf("saved %+v, %v", got, err)
-		}
+		must(t, w.Chose(ctx, 110, email, on, byLink))
 	}
 	is("at first", true)
-	save(true)
+	chose(true, false)
 	_, err := w.Send(ctx, hello)
 	must(t, err, w.Unsubscribe(ctx, w.token(t)))
-	is("after the link", false)
-	w.at = now.Add(time.Hour)
-	save(true)
+	is("after our link", false)
+	if !slices.Equal(w.noNews, []int64{110}) {
+		t.Errorf("the news is off for %v", w.noNews)
+	}
+	// On again, which AgentRQ writes down itself after this.
+	w.at, w.noNews = now.Add(time.Hour), nil
+	chose(true, false)
 	is("on again", true)
 	got, err := w.Export(ctx, 110)
 	if p := got.Person; err != nil || !got.UnsubscribedAt.IsZero() || !p.OffAt.Equal(now) || p.OffHow != entity.ByLink || !p.OnAt.Equal(w.at) {
@@ -377,24 +391,32 @@ func TestPreference(t *testing.T) {
 	if _, err := w.Send(ctx, again); err != nil {
 		t.Errorf("written to again: %v", err)
 	}
-	save(false)
-	save(false)
-	is("off", false)
-	again.ContactedAt = w.at
-	if _, err := w.Send(ctx, again); !errors.Is(err, entity.ErrUnsubscribed) {
-		t.Errorf("written to all the same: %v", err)
+	for byLink, how := range map[bool]entity.Unsubscribing{false: entity.BySettings, true: entity.ByLink} {
+		chose(false, byLink)
+		chose(false, byLink)
+		is("off", false)
+		again.ContactedAt = w.at
+		if _, err := w.Send(ctx, again); !errors.Is(err, entity.ErrUnsubscribed) {
+			t.Errorf("written to all the same: %v", err)
+		}
+		if got, err := w.Export(ctx, 110); err != nil || got.UnsubscribedHow != how || !got.UnsubscribedAt.Equal(w.at) {
+			t.Errorf("kept %+v, %v", got, err)
+		}
+		chose(true, false)
 	}
-	if got, err := w.Export(ctx, 110); err != nil || got.UnsubscribedHow != entity.BySettings || !got.UnsubscribedAt.Equal(w.at) {
-		t.Errorf("kept %+v, %v", got, err)
-	}
+	chose(false, false)
 
 	for _, call := range []string{"ListUnsubscribed", "DeleteUnsubscribe", "SaveOn"} {
 		w.fails = call
-		if _, err := w.SavePreference(ctx, 110, true); !errors.Is(err, down) {
+		if err := w.Chose(ctx, 110, email, true, false); !errors.Is(err, down) {
 			t.Errorf("%s: %v", call, err)
 		}
 		w.fails = ""
 		is("after "+call, false)
+	}
+	w.fails = "ListUnsubscribed"
+	if _, err := w.Refused(ctx, w.Repository, w.addresses()); !errors.Is(err, down) {
+		t.Errorf("not known to be unsubscribed: %v", err)
 	}
 	w.fails = "ListPeople"
 	if _, err := w.Export(ctx, 110); !errors.Is(err, down) {
@@ -402,25 +424,89 @@ func TestPreference(t *testing.T) {
 	}
 	w.restart()
 	w.fails = "GetKey"
-	if _, err := w.SavePreference(ctx, 110, true); !errors.Is(err, down) {
+	if err := w.Chose(ctx, 110, email, true, false); !errors.Is(err, down) {
 		t.Errorf("without the key: %v", err)
 	}
+	if _, err := w.Refused(ctx, w.Repository, w.addresses()); !errors.Is(err, down) {
+		t.Errorf("asked without the key: %v", err)
+	}
 
-	// Where nobody can be written to there is nothing to choose, nor for nobody.
+	// Nobody is written to: a no keeps nothing here, and a yes still counts.
+	w.fails, w.On = "", false
+	chose(true, false)
+	is("turned on while off", true)
+	chose(false, false)
+	is("nothing is kept", true)
+	must(t, w.Chose(ctx, 110, "", true, false))
+	if w.Offered() {
+		t.Error("who signs up is told of it")
+	}
+}
+
+func (w *world) addresses() map[int64]string {
+	out := map[int64]string{}
+	for id, p := range w.people {
+		out[id] = p.Email
+	}
+	return out
+}
+
+// Whoever had turned the news off before anybody followed up is never written to.
+func TestWhoHadSaidNo(t *testing.T) {
+	w := start(t)
+	w.organization(t, 10, 110, model.Subscription{Status: model.StatusNone})
+	w.account(t, 111)
+	w.account(t, 112)
+	// 112 is another account of 111's address, and gets the news.
+	must(t, w.db.Exec("UPDATE addon_authn_users SET email = ? WHERE id = 112", strings.ToUpper(w.people[111].Email)).Error)
+	w.noNews = []int64{110, 111, 999}
+	if _, err := w.Send(ctx, hello); !errors.Is(err, entity.ErrUnsubscribed) || len(w.mails) != 0 {
+		t.Errorf("written to: %v", err)
+	}
+	if w.gets(t, 110) || !w.gets(t, 111) {
+		t.Error("taken over for the wrong one")
+	}
+	w.at = now.Add(time.Hour)
+	w.round(ctx)
+	if got, err := w.Export(ctx, 110); err != nil || got.UnsubscribedHow != entity.ByNews || !got.UnsubscribedAt.Equal(now) {
+		t.Errorf("kept %+v, %v", got, err)
+	}
+	// Every fault leaves them out.
+	for _, call := range []string{"ListAddresses", "ListUnsubscribed", "GetKey"} {
+		w.restart()
+		w.fails = call
+		if err := w.carry(ctx); !errors.Is(err, down) {
+			t.Errorf("%s: %v", call, err)
+		}
+	}
 	w.fails = ""
-	for name, off := range map[string]func(){
-		"nobody": func() { w.people[110] = entity.Contact{} }, "no mail": func() { w.noMail = true }, "off": func() { w.On = false },
-	} {
-		off()
-		if got, err := w.Preference(ctx, 110); err != nil || got.Offered {
-			t.Errorf("%s: %+v, %v", name, got, err)
-		}
-		if got, err := w.SavePreference(ctx, 110, false); err != nil || got.Offered {
-			t.Errorf("%s saved: %+v, %v", name, got, err)
-		}
-		if name != "nobody" && w.Offered() {
-			t.Errorf("%s: who signs up is told of it", name)
-		}
+	must(t, w.db.Exec("DELETE FROM addon_stripe_unsubscribes").Error)
+	w.fails = "CreateUnsubscribe"
+	if err := w.carry(ctx); !errors.Is(err, down) {
+		t.Errorf("not written down: %v", err)
+	}
+	w.fails, w.newsDown = "", down
+	if _, err := w.Send(ctx, hello); !errors.Is(err, down) || len(w.mails) != 0 {
+		t.Errorf("written to without knowing: %v", err)
+	}
+}
+
+// An admin's and the link's hold for the news too, or are said to have failed.
+func TestNoNewsAfterTakeOff(t *testing.T) {
+	w := start(t)
+	w.account(t, 110)
+	off := entity.LeadOff{Email: strings.ToUpper(w.people[110].Email)}
+	w.newsDown = down
+	if err := w.TakeOff(ctx, off); !errors.Is(err, down) {
+		t.Errorf("the news stayed on: %v", err)
+	}
+	w.newsDown, w.fails = nil, "ListAddresses"
+	if err := w.TakeOff(ctx, off); !errors.Is(err, down) {
+		t.Errorf("nobody knows whose it is: %v", err)
+	}
+	w.fails = ""
+	if must(t, w.TakeOff(ctx, off)); !slices.Equal(w.noNews, []int64{110}) {
+		t.Errorf("off for %v", w.noNews)
 	}
 }
 

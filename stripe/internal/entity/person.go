@@ -14,16 +14,14 @@ type Unsubscribing uint8
 
 const (
 	// ByLink is with the link in an email, BySettings in the person's own
-	// settings, and ByAdmin by an admin, as when somebody asked for it.
+	// settings, and ByAdmin by an admin, as when somebody asked for it. ByNews is
+	// that they had turned AgentRQ's news off, which is the same choice: when that
+	// was is not known, only when it was found.
 	ByLink Unsubscribing = iota
 	BySettings
 	ByAdmin
+	ByNews
 )
-
-// Preference is whether a person gets the admins' emails, as their settings show
-// it. Offered is whether there is anything to show: there is not while nobody can
-// be written to.
-type Preference struct{ Offered, On bool }
 
 // MailPerson is what is kept of a person beside that they are unsubscribed.
 // BeganAt is from when on they could be written to. OffAt is when the emails were
