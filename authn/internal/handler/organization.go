@@ -25,6 +25,7 @@ type OrganizationParams struct {
 	Organizations controller.Organizations
 	Deletions     controller.Deletions
 	Members       controller.Members
+	Workspaces    controller.Workspaces
 	// PersonID is the signed-in person's id, and AccountID that of the
 	// account they work on, which the server has asked WorksOn about.
 	PersonID  func(c fiber.Ctx) string
@@ -86,7 +87,8 @@ func NoAccount(orgs controller.Organizations) *addon.NoAccount {
 
 // OrganizationRoutes registers the routes of a signed-in person's
 // organizations. None takes an organization's id: each answers those of the
-// session.
+// session. Moving a workspace takes the person's account in another, which it
+// checks.
 func OrganizationRoutes(p OrganizationParams) func(r fiber.Router) {
 	return func(r fiber.Router) {
 		r.Get("/organization", p.get).Name(OrganizationRead)
@@ -103,6 +105,8 @@ func OrganizationRoutes(p OrganizationParams) func(r fiber.Router) {
 		// Leaving has a route of its own: it is every member's, and removing
 		// somebody is an admin's.
 		r.Delete("/organization/membership", p.leave).Name(membershipDelete)
+
+		r.Post("/organization/workspaces/:id/move", p.ownPage, p.moveWorkspace).Name("organization_workspace:move")
 
 		r.Get("/organization-invitations", p.invitedTo).Name(invitedList)
 		r.Post("/organization-invitations/open", p.openInvitation).Name(invitedOpen)
@@ -272,6 +276,20 @@ func (p OrganizationParams) leave(c fiber.Ctx) error {
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
+func (p OrganizationParams) moveWorkspace(c fiber.Ctx) error {
+	var rq view.MoveWorkspaceRequest
+	if json.Unmarshal(c.Body(), &rq) != nil {
+		return invalid(c)
+	}
+	ctx, cancel := p.Request(c)
+	defer cancel()
+	id, to := monoflake.IDFromBase62(c.Params("id")).Int64(), monoflake.IDFromBase62(rq.AccountID).Int64()
+	if err := p.Workspaces.Move(ctx, p.acting(c), id, to); err != nil {
+		return failed(c, err, "a workspace could not be moved to another organization")
+	}
+	return c.SendStatus(fiber.StatusNoContent)
+}
+
 func invalid(c fiber.Ctx) error {
 	return refused(c, view.Error{Message: "invalid payload", Code: fiber.StatusUnprocessableEntity})
 }
@@ -315,17 +333,23 @@ var answers = []struct {
 	{controller.ErrNotAlone, fiber.StatusConflict, "notAlone", ""},
 	{controller.ErrNameNotTyped, fiber.StatusUnprocessableEntity, "nameNotTyped", ""},
 	{controller.ErrDeleting, fiber.StatusConflict, "stillDeleting", ""},
+	{controller.ErrSameOrganization, fiber.StatusConflict, "sameOrganization", ""},
+	{controller.ErrClosedOrganization, fiber.StatusConflict, "closedOrganization", ""},
 }
 
 // failed answers a request that ended with err, which the log has as what
 // when it is no answer to the person.
 func failed(c fiber.Ctx, err error, what string) error {
-	if errors.Is(err, controller.ErrNoAccount) {
+	if errors.Is(err, controller.ErrNoAccount) || errors.Is(err, addon.ErrNotFound) {
 		return refused(c, view.Error{Message: "not found", Code: fiber.StatusNotFound})
 	}
 	var without controller.Unsubscribed
 	if errors.As(err, &without) {
 		return refused(c, view.Error{Message: without.Error(), Code: fiber.StatusConflict, Reason: "unsubscribed", URL: plansPage})
+	}
+	var refusal *addon.Refusal
+	if errors.As(err, &refusal) {
+		return refused(c, view.Error{Message: refusal.Message, Code: refusal.Status})
 	}
 	for _, a := range answers {
 		if errors.Is(err, a.is) {

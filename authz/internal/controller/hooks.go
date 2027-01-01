@@ -43,6 +43,19 @@ func ObjectDeleted(ctx context.Context, r repository.Repository, t entity.Object
 	})
 }
 
+// WorkspaceMoved gives a workspace moved to another account the organization
+// of that one.
+func WorkspaceMoved(ctx context.Context, r repository.Repository, id int64) error {
+	stored := mapper.ObjectTypeToModel(entity.ObjectWorkspace)
+	return unlessRefused(ctx, r, func(tx repository.Repository) error {
+		if err := tx.DeleteRelation(ctx, stored, id); err != nil {
+			return err
+		}
+		_, err := tx.CreateRelation(ctx, stored, id, Batch)
+		return err
+	})
+}
+
 // WorkspaceIDReset moves a workspace's relation to its new id.
 func WorkspaceIDReset(ctx context.Context, r repository.Repository, oldID, newID int64) error {
 	return unlessRefused(ctx, r, func(tx repository.Repository) error {

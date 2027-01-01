@@ -253,6 +253,33 @@ func TestAWebhookSavedDuringAResetFollowsIt(t *testing.T) {
 	}
 }
 
+// A webhook saved as its workspace is moved to another account, after the move's
+// hook ran, is that account's.
+func TestAWebhookSavedDuringAMoveIsOfTheNewAccount(t *testing.T) {
+	for name, save := range map[string]error{"followed": nil, "the save failing": errDown} {
+		f, ctx := setup(t), context.Background()
+		f.repo.failOn("SaveWorkspaceOwner", save)
+		f.host.set(func(h *host) {
+			h.next = func(h *host) {
+				ws := h.workspaces[wsID]
+				ws.UserID = stranger
+				h.workspaces[wsID] = ws
+			}
+		})
+		w, err := f.c.Create(ctx, owner, wsID, entity.WebhookRequest{URL: ptr("https://a.io"), Events: &[]string{"*"}})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		want := stranger
+		if save != nil {
+			want = owner
+		}
+		if got, err := f.repo.GetWebhook(ctx, w.ID, wsID); err != nil || got.UserID != want {
+			t.Errorf("%s: it is account %d's, %v, want %d's", name, got.UserID, err, want)
+		}
+	}
+}
+
 // Two instances' clocks differ, so the second of two resets is listed first:
 // an event and a message still reach the id the workspace has now.
 func TestResetsListedOutOfOrderAreFollowed(t *testing.T) {

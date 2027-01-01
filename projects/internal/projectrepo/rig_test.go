@@ -214,6 +214,16 @@ func (c fakeCore) ArchiveWorkspace(ctx context.Context, w coremodel.Workspace) (
 	})
 }
 
+// MoveWorkspace gives the workspace to another account.
+func (c fakeCore) MoveWorkspace(ctx context.Context, workspaceID, from, to int64) error {
+	return c.change(ctx, func(tx *gorm.DB) error {
+		if err := tx.Model(&coremodel.Workspace{}).Where("id = ? OR fork_of_id = ?", workspaceID, workspaceID).UpdateColumn("user_id", to).Error; err != nil {
+			return err
+		}
+		return c.hooks.WorkspaceMoved(tx, workspaceID, from, to)
+	})
+}
+
 func (c fakeCore) DeleteWorkspace(ctx context.Context, workspaceID, userID int64) error {
 	return c.change(ctx, func(tx *gorm.DB) error { return c.deleteWorkspace(tx, workspaceID, userID) })
 }

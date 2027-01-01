@@ -24,9 +24,11 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/mustafaturan/monoflake"
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq-pro/authn/internal/controller"
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -157,6 +159,73 @@ func TestAMemberWorksOnTheirOwnAccount(t *testing.T) {
 			}
 		})
 	})
+}
+
+// A member takes a workspace of their own to an organization they are in, with
+// its tasks, and back. Nobody takes another's, or one to where they are not,
+// and an agent there has to end first.
+func TestAWorkspaceGoesToAnotherOrganization(t *testing.T) {
+	onEachDatabase(t, func(st *starts) {
+		st.start("on", true, func(t *testing.T, s *site) {
+			const founder, member, there = 7, 8, 3
+			for id, name := range map[int64]string{founder: "Ada", member: "Bob"} {
+				s.AddUser(id, name)
+				s.organization(id)
+			}
+			s.join(there, member, founder, 2)
+			s.AddWorkspace(700, founder, "Engine")
+			s.AddWorkspace(800, member, "Loom")
+			s.want(member, member, http.MethodPost, "/workspaces/"+b62(800)+"/tasks", `{"task":{"title":"Weave","createdBy":"human","assignee":"human"}}`, http.StatusCreated, "Weave")
+			move := func(person, account, workspace, to int64, status int, holds string) {
+				t.Helper()
+				s.want(person, account, http.MethodPost, "/organization/workspaces/"+b62(workspace)+"/move", `{"accountId":"`+b62(to)+`"}`, status, holds)
+			}
+			has := func(account int64, want bool) {
+				t.Helper()
+				if _, body := s.callOn(member, account, http.MethodGet, "/workspaces", ""); strings.Contains(body, "Loom") != want {
+					t.Errorf("the member's account %d: %s, want the workspace %v", account, body, want)
+				}
+				if _, body := s.callOn(member, account, http.MethodGet, "/workspaces/"+b62(800)+"/tasks", ""); strings.Contains(body, "Weave") != want {
+					t.Errorf("the member's account %d: %s, want the task %v", account, body, want)
+				}
+			}
+
+			move(member, member, 800, member, http.StatusConflict, "sameOrganization")
+			move(member, member, 800, founder, http.StatusNotFound, "not found") // somebody else's account
+			move(member, member, 800, 999, http.StatusNotFound, "not found")
+			move(member, member, 700, there, http.StatusNotFound, "not found") // somebody else's workspace
+			move(founder, founder, 700, there, http.StatusNotFound, "not found")
+			has(member, true)
+
+			move(member, member, 800, there, http.StatusNoContent, "")
+			has(there, true)
+			has(member, false)
+			if _, body := s.Call(founder, http.MethodGet, "/workspaces", ""); strings.Contains(body, "Loom") {
+				t.Errorf("the founder sees the member's: %s", body)
+			}
+			move(member, member, 800, there, http.StatusNotFound, "not found") // no more in that account
+			move(member, there, 800, member, http.StatusNoContent, "")
+			has(member, true)
+
+			// Who was removed has no account there any more.
+			s.want(founder, founder, http.MethodDelete, membersPath(member), "", http.StatusNoContent, "")
+			move(member, member, 800, there, http.StatusNotFound, "not found")
+			has(member, true)
+		})
+	})
+}
+
+// A move that waits too long for who holds an organization, or is ended for
+// another's sake, says that it can be tried again.
+func TestAMoveThatIsLockedOut(t *testing.T) {
+	for code, busy := range map[string]bool{"55P03": true, "40P01": true, "40001": true, "23505": false} {
+		move := moveWorkspace(func(context.Context, int64, int64, int64, func(*gorm.DB) error) error {
+			return &pgconn.PgError{Code: code}
+		})
+		if err := move(t.Context(), 1, 2, 3, nil); err == nil || errors.Is(err, controller.ErrBusy) != busy {
+			t.Errorf("%s: %v", code, err)
+		}
+	}
 }
 
 // stream opens the event stream of person's page of account's, and answers a

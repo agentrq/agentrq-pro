@@ -119,6 +119,40 @@ test.describe('sign-in', () => {
     expect(await me(context)).toBe(401)
   })
 
+  test('a workspace moves to another organization, which only who is in two is offered', async ({ context }) => {
+    const headers = { 'X-Requested-With': 'fetch' }
+    const page = await context.newPage()
+    await signIn(page)
+    const post = async (path, data) => {
+      const res = await context.request.post(`${server.url}${API}${path}`, { headers, data })
+      expect(res.ok(), await res.text()).toBe(true)
+      return res.json()
+    }
+    const { workspace } = await post('/workspaces', { workspace: { name: 'Loom', description: 'Weaves' } })
+    await post(`/workspaces/${workspace.id}/tasks`, { task: { title: 'Weave a scarf', body: 'In blue', createdBy: 'human', assignee: 'human' } })
+    const settings = `${server.url}/workspaces/${workspace.id}/settings`
+    const tab = page.getByRole('link', { name: 'Organization', exact: true }).or(page.getByRole('button', { name: 'Organization', exact: true })).or(page.getByRole('tab', { name: 'Organization', exact: true }))
+    await page.goto(settings)
+    await expect(page.getByText('Danger Zone').first()).toBeVisible()
+    await expect(tab, 'in one organization').toHaveCount(0)
+
+    await admin(context)
+    await save(context, 'authn', { invitePeople: true })
+    await server.start()
+    await post('/organization', { name: 'Weavers' })
+    await page.goto(settings)
+    await tab.click()
+    await page.getByLabel('Move to another organization').selectOption('Weavers')
+    await page.getByTestId('move-workspace').click()
+    await expect(page.getByTestId('move-target')).toHaveText('Weavers')
+    await page.getByRole('dialog').getByRole('button', { name: 'Move workspace' }).click()
+
+    await expect(page).toHaveURL(new RegExp(`/workspaces/${workspace.id}\\?moved=${workspace.id}$`))
+    await expect(page.getByText('Weave a scarf').first()).toBeVisible()
+    await page.goto(`${server.url}/settings?tab=addon-authn-organization`)
+    await expect(page.getByTestId('organization-name'), 'the page is in the other organization now').toHaveValue('Weavers')
+  })
+
   test('a provider that is down signs nobody in, and does again once it is back', async ({ context }) => {
     provider.down = true
     const page = await context.newPage()

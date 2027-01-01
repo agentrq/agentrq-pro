@@ -88,3 +88,24 @@ func TestTransaction(t *testing.T) {
 		}
 	})
 }
+
+// A workspace's webhooks become its new account's, and no other's do.
+func TestSaveWorkspaceOwner(t *testing.T) {
+	db, r := webhookRepo(t)
+	for id, workspace := range map[int64]int64{1: 100, 2: 200} {
+		w := testWebhook(id, workspace)
+		w.UserID = 7
+		if err := db.Create(&w).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.SaveWorkspaceOwner(t.Context(), 100, 8); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[int64]int64{1: 8, 2: 7} {
+		var w model.Webhook
+		if err := db.First(&w, id).Error; err != nil || w.UserID != want {
+			t.Errorf("webhook %d is %d's (%v), want %d's", id, w.UserID, err, want)
+		}
+	}
+}

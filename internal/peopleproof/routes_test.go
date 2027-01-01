@@ -79,6 +79,8 @@ var routes = map[string]route{
 	// The organization's end, which the founder alone brings about; the name
 	// asked for here is not its own, so that nothing is deleted.
 	"DELETE /api/v1/organization": {of: ofOrganization, body: `{"name":"not its name"}`, member: "only the founder's"},
+	// To where it is already, so that the walk's workspace stays.
+	moveRoute: {ids: ws, body: `{"accountId":"{account}"}`, same: "it is in that organization already", blind: ws},
 	// Who a task's history names.
 	"GET /api/v1/workspaces/:id/tasks/:taskID/people": ids(wt),
 	// The machine of an account somebody left is let back in by its holder.

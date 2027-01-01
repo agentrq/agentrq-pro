@@ -320,6 +320,17 @@ func (c *controller) Create(ctx context.Context, userID, workspaceID int64, req 
 	if err != nil {
 		zlog.Error().Err(err).Int64("webhookID", w.ID).Msg("[webhook] failed to follow a workspace's new id")
 	}
+	// Or the workspace moved to another account, whose webhook it then is: it
+	// would go with the one it left.
+	ws, err := c.host.Workspace(ctx, wsID)
+	if err == nil && ws.UserID != userID {
+		if err = c.repo.SaveWorkspaceOwner(ctx, wsID, ws.UserID); err == nil {
+			w.UserID = ws.UserID
+		}
+	}
+	if err != nil {
+		zlog.Error().Err(err).Int64("webhookID", w.ID).Msg("[webhook] failed to follow a workspace's new account")
+	}
 	// Checked again once stored: two creates at once both passed the count
 	// above. Ids grow, so the webhooks past the cap are the newest, and
 	// each takes only itself back.

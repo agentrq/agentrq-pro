@@ -928,8 +928,11 @@ func TestHooks(t *testing.T) {
 		all := []string{"1:100:70", "2:100:70", "3:100:70", "4:100:70", "5:100:70", "6:100:70", "7:100:70", "8:100:70"}
 		wantRelations(t, db, all...)
 
-		must(t, hooks.WorkspaceIDReset(db, ada, 100, 150))
-		all[0] = "1:150:70"
+		must(t, db.Table(kinds[0].table).Where("id = ?", 100).Update("user_id", bob).Error, hooks.WorkspaceMoved(db, 100, ada, bob))
+		all[0] = "1:100:80"
+		wantRelations(t, db, all...)
+		must(t, hooks.WorkspaceIDReset(db, bob, 100, 150))
+		all[0] = "1:150:80"
 		wantRelations(t, db, all...)
 		must(t, hooks.WorkspaceDeleted(db, 150), hooks.PanoDocDeleted(db, 100))
 		wantRelations(t, db, "2:100:70", "4:100:70", "5:100:70", "6:100:70", "7:100:70", "8:100:70")

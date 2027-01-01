@@ -63,7 +63,7 @@ const (
 )
 
 // Telemetry are the actions the add-on counts.
-var Telemetry = []addon.TelemetryAction{{Name: ActionOrganizationCreate}, {Name: ActionInvitationCreate}, {Name: ActionInvitationAccept}, {Name: ActionMemberRemove}, {Name: ActionRename}, {Name: ActionOrganizationDelete}}
+var Telemetry = []addon.TelemetryAction{{Name: ActionOrganizationCreate}, {Name: ActionInvitationCreate}, {Name: ActionInvitationAccept}, {Name: ActionMemberRemove}, {Name: ActionRename}, {Name: ActionOrganizationDelete}, {Name: ActionWorkspaceMove}}
 
 type (
 	// Organizations knows which organization a person works in.

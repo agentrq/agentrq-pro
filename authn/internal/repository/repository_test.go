@@ -315,6 +315,14 @@ func TestWhereAPersonWorks(t *testing.T) {
 		may(7, 3, false) // and a member's is the member's
 		may(8, 5, false) // no such account
 		may(5, 7, false)
+		if id, err := s.GetMembershipPlace(ctx, 8, 3); id != p.Organization.ID || err != nil {
+			t.Errorf("the organization of 3: %d, %v", id, err)
+		}
+		for _, no := range [][2]int64{{8, 7}, {7, 3}, {8, 5}} {
+			if id, err := s.GetMembershipPlace(ctx, no[0], no[1]); id != 0 || !errors.Is(err, ErrNotFound) {
+				t.Errorf("the organization of %d for %d: %d, %v", no[1], no[0], id, err)
+			}
+		}
 		joined, err := s.ListJoined(ctx, 8)
 		want := []model.Joined{
 			{AccountID: 8, OwnerID: 8, Name: "Personal", Role: model.RoleAdmin},
@@ -333,6 +341,10 @@ func TestWhereAPersonWorks(t *testing.T) {
 		s.fail("query", 1)
 		s.fail("row", 1)
 		if got, err := s.HasMember(ctx, 8, 4); got || !errors.Is(err, errDown) {
+			t.Errorf("not read: %v, %v", got, err)
+		}
+		s.fail("query", 1)
+		if got, err := s.GetMembershipPlace(ctx, 8, 4); got != 0 || !errors.Is(err, errDown) {
 			t.Errorf("not read: %v, %v", got, err)
 		}
 		if got, err := s.ListJoined(ctx, 8); len(got) != 0 || !errors.Is(err, errDown) {

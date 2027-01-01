@@ -165,6 +165,16 @@ func TestAnAccountsWebhooksFollowItsNewID(t *testing.T) {
 	if !slices.Equal(accounts, []int64{9, 2}) {
 		t.Errorf("accounts = %v, want 9 and 2", accounts)
 	}
+	var w model.Webhook
+	if err := db.Where("user_id = 9").First(&w).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Transaction(func(tx *gorm.DB) error { return AddOn.Hooks.WorkspaceMoved(tx, w.WorkspaceID, 9, 4) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.First(&w, w.ID).Error; err != nil || w.UserID != 4 {
+		t.Errorf("moved = account %d, %v", w.UserID, err)
+	}
 }
 
 func TestCheck(t *testing.T) {

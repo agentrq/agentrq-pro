@@ -27,6 +27,9 @@ var hooks = addon.Hooks{
 	PanoDocDeleted: func(tx *gorm.DB, id int64) error {
 		return controller.ObjectDeleted(repository.ContextOf(tx), repository.Within(tx), entity.ObjectPano, id)
 	},
+	WorkspaceMoved: func(tx *gorm.DB, id, _, _ int64) error {
+		return controller.WorkspaceMoved(repository.ContextOf(tx), repository.Within(tx), id)
+	},
 	WorkspaceIDReset: func(tx *gorm.DB, _, oldID, newID int64) error {
 		return controller.WorkspaceIDReset(repository.ContextOf(tx), repository.Within(tx), oldID, newID)
 	},

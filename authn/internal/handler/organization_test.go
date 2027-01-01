@@ -21,6 +21,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/authn/internal/controller"
 	"github.com/agentrq/agentrq-pro/authn/internal/entity"
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // fakeOrganizations lists everyone's own.
@@ -135,6 +136,17 @@ func (f fakeMembers) SetRole(_ context.Context, by entity.Acting, userID int64, 
 
 func (f fakeMembers) Remove(_ context.Context, by entity.Acting, userID int64) error {
 	f.ask("remove", by, userID)
+	return f.err
+}
+
+// fakeWorkspaces answers err to a move, and keeps what was asked.
+type fakeWorkspaces struct {
+	err   error
+	asked *[]string
+}
+
+func (f fakeWorkspaces) Move(_ context.Context, by entity.Acting, workspaceID, to int64) error {
+	*f.asked = append(*f.asked, fmt.Sprint("move ", by, " ", workspaceID, " to ", to))
 	return f.err
 }
 
@@ -297,6 +309,7 @@ func answered(t *testing.T, err error, method, path, payload string) (status int
 		Organizations: fakeOrganizations{err: err},
 		Members:       fakeMembers{err: err, asked: &asked},
 		Deletions:     fakeDeletions{err: err, asked: &asked},
+		Workspaces:    fakeWorkspaces{err: err, asked: &asked},
 		PersonID:      func(fiber.Ctx) string { return monoflake.ID(8).String() },
 		AccountID:     func(fiber.Ctx) string { return monoflake.ID(7).String() },
 		Request:       func(fiber.Ctx) (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) },
@@ -405,6 +418,32 @@ func TestDeleteRoute(t *testing.T) {
 	} {
 		code, part, _ := strings.Cut(want, " ")
 		if status, body, _ := answered(t, err, http.MethodDelete, "/organization", `{"name":"x"}`); fmt.Sprint(status) != code || !strings.Contains(body, part) || strings.Contains(body, "EOF") {
+			t.Errorf("%v: %d %s", err, status, body)
+		}
+	}
+}
+
+// A move takes the person's account in another organization. What the server
+// refuses is told as it says it.
+func TestMoveWorkspaceRoute(t *testing.T) {
+	const path, to = "/organization/workspaces/00000000005/move", `{"accountId":"00000000009"}`
+	status, body, asked := answered(t, nil, http.MethodPost, path, to)
+	if status != http.StatusNoContent || body != "" || !slices.Equal(asked, []string{"move {8 7} 5 to 9"}) {
+		t.Errorf("%d %s, asked %q", status, body, asked)
+	}
+	if status, _, asked := answered(t, nil, http.MethodPost, path, "{"); status != http.StatusUnprocessableEntity || asked != nil {
+		t.Errorf("no JSON: %d, asked %q", status, asked)
+	}
+	for err, want := range map[error]string{
+		controller.ErrSameOrganization:                            `409 "reason":"sameOrganization"`,
+		controller.ErrClosedOrganization:                          `409 "reason":"closedOrganization"`,
+		controller.ErrNoAccount:                                   `404 "message":"not found"`,
+		addon.ErrNotFound:                                         `404 "message":"not found"`,
+		&addon.Refusal{Status: 409, Message: "an agent is there"}: `409 "message":"an agent is there","code":409`,
+		io.ErrUnexpectedEOF:                                       `500 "message":"internal server error"`,
+	} {
+		code, part, _ := strings.Cut(want, " ")
+		if status, body, _ := answered(t, err, http.MethodPost, path, to); fmt.Sprint(status) != code || !strings.Contains(body, part) || strings.Contains(body, "EOF") {
 			t.Errorf("%v: %d %s", err, status, body)
 		}
 	}

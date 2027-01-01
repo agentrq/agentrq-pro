@@ -434,6 +434,10 @@ func TestAnOutsiderIsAnsweredAsAboutNothing(t *testing.T) {
 // on whichever account they work: the list of theirs, and their own one.
 var thePersons = map[string]bool{"GET /api/v1/organizations": true, "POST /api/v1/organization": true}
 
+// moveRoute takes a workspace from one organization of a person's to another:
+// the one route where naming the other, alone, is to work.
+const moveRoute = "POST /api/v1/organization/workspaces/:id/move"
+
 // walkOutside has outsider, whose things are tagged tag, ask for each thing of
 // founder's, whose are tagged founders. colleagues is that the two are of one
 // organization, about which its own routes then are. meanwhile is what happens
@@ -541,6 +545,9 @@ func (s *site) walkOutside(founder, outsider *person, founders, tag string, coll
 					if mask&(1<<i) != 0 {
 						real[i], fake[i] = theirs, none
 					}
+				}
+				if onePerson && key == moveRoute && mask == 1<<slices.Index(kinds, "account") {
+					continue
 				}
 				there, gone := drawn(kinds, real), drawn(kinds, fake)
 				rq, err := r.request(key, there, real[0])

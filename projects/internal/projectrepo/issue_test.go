@@ -730,6 +730,9 @@ func TestIssueCleanUps(t *testing.T) {
 			_, err := g.r.ArchiveWorkspace(ctx, ws)
 			return err
 		}, false},
+		"the workspace moved to another account": {func(t *testing.T, g issueRig, task coremodel.Task) error {
+			return g.r.MoveWorkspace(ctx, pjBackend, pjAlice, 999)
+		}, false},
 		"the share ended": {func(t *testing.T, g issueRig, task coremodel.Task) error {
 			err := g.r.DeleteWorkspaceShare(ctx, pjBackend, 1, pjAlice)
 			return err
