@@ -21,6 +21,7 @@ import (
 	"github.com/agentrq/agentrq-pro/limits/internal/entity"
 	"github.com/agentrq/agentrq-pro/limits/internal/mapper"
 	"github.com/agentrq/agentrq-pro/limits/internal/model"
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 var (
@@ -223,13 +224,23 @@ func TestImpact(t *testing.T) {
 		t.Errorf("14 agents, 15 by the system: %+v, %v", got, err)
 	}
 	// Who waits too long is told what was counted by then.
+	var why error
 	p.Count = func(ctx context.Context, _ string, _ int64) (int64, error) {
 		<-ctx.Done()
+		why = context.Cause(ctx)
 		return 0, errors.New("canceling statement due to user request")
 	}
-	if got, err := New(p).Impact(ctx, 2, map[string]entity.Value{"machines": 1}); err != nil || got.All || got.Organizations != 1 {
-		t.Errorf("slow: %+v, %v", got, err)
+	if got, err := New(p).Impact(ctx, 2, map[string]entity.Value{"machines": 1}); err != nil || got.All || got.Organizations != 1 || !errors.Is(why, planned()) {
+		t.Errorf("slow: %+v, %v, stopped by %v", got, err, why)
 	}
+}
+
+// planned is why a context ends whose limit was planned, so that the query it
+// stops is not reported as a fault.
+func planned() error {
+	ctx, cancel := addon.Budget(ctx, 0)
+	defer cancel()
+	return context.Cause(ctx)
 }
 
 // Until a number deletes, the admin is told from when.

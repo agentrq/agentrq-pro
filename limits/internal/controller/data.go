@@ -378,7 +378,7 @@ func (d *Data) Preview(ctx context.Context, plan int16, kind string, v entity.Va
 	} else if away {
 		return entity.Preview{Shorter: true, Days: days, PlansAway: true}, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, d.Patience)
+	ctx, cancel := addon.Budget(ctx, d.Patience)
 	defer cancel()
 	n, all, err := d.count(ctx, func(ctx context.Context, id int64) (int64, error) {
 		has, err := d.PlanOf(ctx, id)
