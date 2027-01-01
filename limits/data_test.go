@@ -53,6 +53,14 @@ func looked(t *testing.T, s *servertest.Server, since int64) {
 	}
 }
 
+// idle runs do on the database while no server does the job. One that is up may
+// have looked at the job but not yet read the numbers: it would find what do
+// writes due, take the job for ten minutes and stop.
+func idle(t *testing.T, name string, config map[string]string, do func(t *testing.T, s *servertest.Server)) {
+	t.Helper()
+	t.Run(name, func(t *testing.T) { do(t, start(t, config, false)) })
+}
+
 // Once a number of days is a day old, the finished tasks that nobody touched
 // for longer go, each organization's, with their messages. Every other row of
 // every other table stays as it is. Until a number is set, nothing goes.
@@ -103,10 +111,12 @@ func TestOnlyOldFinishedTasksGo(t *testing.T) {
 			if done > 0 {
 				t.Error("the job ran without a number")
 			}
+		})
+		// As if an admin had set it a week ago, and no server had looked
+		// since, as with the add-on off.
+		idle(t, "set a week ago", config, func(t *testing.T, s *servertest.Server) {
 			before = rows(t, s)
-			// As if an admin had set it a week ago, and no server had looked
-			// since, as with the add-on off.
-			week := now.Add(-7 * 24 * time.Hour)
+			week := time.Now().Add(-7 * 24 * time.Hour)
 			must(t, s.DB().Model(&model.Job{}).Where("name = 'data'").UpdateColumn("seen_at", week.Unix()).Error,
 				s.DB().Create(&model.Limit{ID: 1, CreatedAt: week, UpdatedAt: week, Kind: "data", Value: 30}).Error)
 		})
@@ -121,7 +131,9 @@ func TestOnlyOldFinishedTasksGo(t *testing.T) {
 			if time.Since(row.UpdatedAt) > time.Hour || left != int64(len(before["tasks"])) {
 				t.Errorf("set %s, %d tasks left of %d", row.UpdatedAt, left, len(before["tasks"]))
 			}
-			// A day later, with a server up all along.
+		})
+		// A day later, with a server up all along.
+		idle(t, "a day later", config, func(t *testing.T, s *servertest.Server) {
 			must(t, s.DB().Model(&model.Limit{}).Where("kind = 'data'").UpdateColumn("updated_at", time.Now().Add(-48*time.Hour)).Error)
 		})
 		t.Run("set", func(t *testing.T) {
@@ -209,6 +221,9 @@ func TestEveryAccountIsKeptAsItsOrganizationIs(t *testing.T) {
 			}
 			// The job has been looked at, so its row is there.
 			looked(t, s, 0)
+		})
+		idle(t, "set", config, func(t *testing.T, s *servertest.Server) {
+			now := time.Now()
 			week := now.Add(-7 * 24 * time.Hour)
 			must(t, s.DB().Create(&[]model.Limit{
 				{ID: 1, CreatedAt: week, UpdatedAt: week, Plan: 2, Kind: "data", Value: 30},
