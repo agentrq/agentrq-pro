@@ -17,6 +17,7 @@ import (
 	"net/mail"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -397,6 +398,12 @@ func TestCopiesAndPreference(t *testing.T) {
 
 		// A news email reaches her, who never turned the news on by itself, and not
 		// Bob. Its link ends ours too.
+		about := func(mail, subject string) bool { return strings.Contains(mail, "\nSubject: "+subject+"\r\n") }
+		// The server tells her of the export by an email of its own, in its time.
+		eventually(t, "she is told of the export", func() bool {
+			mails := box.got()
+			return about(mails[len(mails)-1], "Your AgentRQ data was downloaded")
+		})
 		had := len(box.got())
 		var tested struct{ ID string }
 		_, body = s.CallAdmin("POST", "/email/mailings/test", `{"kind":"news","subject":"What is new","body":"Something is.","to":"admin@example.com"}`)
@@ -409,8 +416,9 @@ func TestCopiesAndPreference(t *testing.T) {
 		for until := time.Now().Add(20 * time.Second); len(box.got()) < had+2 && time.Now().Before(until); {
 			time.Sleep(20 * time.Millisecond)
 		}
-		if len(box.got()) != had+2 || box.to[had+1] != strings.ToLower(email) {
-			t.Fatalf("the news went to %v", box.to[had:])
+		// The test goes out before the news can be started.
+		if mails := box.got()[had:]; len(mails) != 2 || box.to[had] != "admin@example.com" || box.to[had+1] != strings.ToLower(email) || !about(mails[0], "What is new") || !about(mails[1], "What is new") {
+			t.Fatalf("the news went to %v: %q", box.to[had:], mails)
 		}
 		news, err := mail.ReadMessage(strings.NewReader(box.got()[had+1]))
 		must(t, err)
@@ -423,6 +431,9 @@ func TestCopiesAndPreference(t *testing.T) {
 		}
 		if status, body := s.CallAdmin("GET", path+"/letter?found=1", ""); status != 200 || !strings.Contains(body, `"unsubscribed":true`) {
 			t.Errorf("after the link of the news she can be written to: %d %s", status, body)
+		}
+		if len(box.got()) != had+2 || slices.Contains(box.to, "bob@example.com") {
+			t.Errorf("who had said no got an email: %v", box.to)
 		}
 
 		actions := map[string]bool{}
