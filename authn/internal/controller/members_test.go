@@ -790,7 +790,7 @@ func TestBeforeDelete(t *testing.T) {
 func (m *memory) ListJoined(_ context.Context, userID int64) (out []model.Joined, err error) {
 	for _, id := range slices.Sorted(maps.Keys(m.members)) {
 		if row := m.members[id]; row.UserID == userID {
-			out = append(out, model.Joined{AccountID: id, OwnerID: row.OrganizationID - 1000, Role: row.Role})
+			out = append(out, model.Joined{AccountID: id, OwnerID: row.OrganizationID - 1000, Name: m.organizations[row.OrganizationID].Name, Role: row.Role})
 		}
 	}
 	return out, m.call("ListJoined")

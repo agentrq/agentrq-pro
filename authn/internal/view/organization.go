@@ -70,6 +70,62 @@ type CreateRequest struct {
 	Name string `json:"name"`
 }
 
+// MoveAccountRequest asks for everything of the account worked on to go to
+// another organization: AccountID is the person's account there, and Name that
+// organization's name, typed to confirm it. Merges are those of the preview,
+// as it gave them: if they are others by then, nothing moves.
+type MoveAccountRequest struct {
+	AccountID string  `json:"accountId"`
+	Name      string  `json:"name"`
+	Merges    []Merge `json:"merges"`
+}
+
+// MovePreviewResponse is what such a move would be like.
+type MovePreviewResponse struct {
+	Name     string    `json:"name"`
+	Refusals []string  `json:"refusals"`
+	Staying  []Staying `json:"staying"`
+	// LosesGitLab is whether the GitLab connection here is removed, as the other
+	// account has one.
+	LosesGitLab bool    `json:"losesGitLab"`
+	Merges      []Merge `json:"merges"`
+	Apart       []Kept  `json:"apart"`
+}
+
+// Merge is two workspaces of one name that become one: WorkspaceID moves and
+// takes in OtherID. ForkOfID is the WorkspaceID of the merge they are forks in,
+// and Says what else comes of it.
+type Merge struct {
+	WorkspaceID string   `json:"workspaceId"`
+	OtherID     string   `json:"otherId"`
+	Name        string   `json:"name"`
+	ForkOfID    string   `json:"forkOfId,omitempty"`
+	AllowsAll   bool     `json:"allowsAll"`
+	Says        []string `json:"says"`
+}
+
+// Kept is a workspace that stays beside one of the same name, and why.
+// OtherName is what the one there is called then, if that changes.
+type Kept struct {
+	Name      string `json:"name"`
+	Why       string `json:"why"`
+	OtherName string `json:"otherName,omitempty"`
+}
+
+// Staying is one list of what stays with the organization that is left.
+type Staying struct {
+	Title string   `json:"title"`
+	Names []string `json:"names"`
+}
+
+// MoveStatusResponse is how far the latest one is: State is "", "stopping",
+// "moved" or "failed".
+type MoveStatusResponse struct {
+	State     string `json:"state"`
+	AccountID string `json:"accountId,omitempty"`
+	Why       string `json:"why,omitempty"`
+}
+
 // MoveWorkspaceRequest asks for a workspace to go to another organization:
 // AccountID is the person's account there.
 type MoveWorkspaceRequest struct {

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/agentrq/agentrq-pro/authn/authntest"
 	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
+	"github.com/agentrq/agentrq-pro/internal/accountmove"
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addon/servertest"
@@ -88,6 +90,10 @@ func TestALimitOnTheServer(t *testing.T) {
 			admin(s, "DELETE", "/defaults/machines", "", `"defaults":[]`)
 			wantStatus(s, ada, "second, with no limit", http.StatusCreated)
 			admin(s, "PUT", "/defaults/machines", `{"value":"1"}`, `"value":"1"`)
+			// Ada's two would be there beside Bob's own.
+			if why, err := accountmove.Refuses(context.Background(), ada, bob); err != nil || !slices.Equal(why, []string{"You would have 2 machines too many there. Remove 2 machines first."}) {
+				t.Errorf("everything of Ada's to Bob's organization: %q, %v", why, err)
+			}
 			saved := 0
 			for _, line := range s.Log() {
 				if line["action"] == "admin.limit.save" && line["actor"] == "sys_superadmin" && line["limit"] == "machines" {

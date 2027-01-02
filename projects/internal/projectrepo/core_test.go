@@ -7,6 +7,7 @@ package projectrepo
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -211,6 +212,17 @@ func TestCoreHooksTellAfterCommit(t *testing.T) {
 		if n != 1 {
 			t.Errorf("%d places moved", n)
 		}
+		// Merged into a workspace that is on the same projects, its place goes.
+		if err := errors.Join(
+			g.db.Model(&projectmodel.ProjectWorkspace{}).Where("workspace_id = ?", pjBackend).Delete(nil).Error,
+			g.db.Create(&projectmodel.ProjectWorkspace{ID: 900, TeamID: 1, ProjectID: g.p.ID, WorkspaceID: pjBackend, UserID: pjAlice}).Error,
+			g.r.change(ctx, func(tx *gorm.DB) error { return g.r.hooks.WorkspaceMerged(tx, pjAlice, pjBackend, 777) }),
+		); err != nil {
+			t.Fatal(err)
+		}
+		if got := g.places(t); got != fmt.Sprintf("[900: %d on %d]", pjBackend, g.p.ID) {
+			t.Errorf("merged, its places are %s", got)
+		}
 	})
 }
 
@@ -295,6 +307,9 @@ func TestCoreHookFailures(t *testing.T) {
 		}},
 		"a workspace's id reset": {"update", "addon_projects_projects", func(g issueRig, task coremodel.Task) error {
 			return g.r.change(ctx, func(tx *gorm.DB) error { return g.r.hooks.WorkspaceIDReset(tx, pjAlice, pjBackend, 777) })
+		}},
+		"a workspace merged": {"delete", "addon_projects_project_workspaces", func(g issueRig, task coremodel.Task) error {
+			return g.r.change(ctx, func(tx *gorm.DB) error { return g.r.hooks.WorkspaceMerged(tx, pjAlice, 777, pjBackend) })
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {

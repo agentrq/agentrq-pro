@@ -58,6 +58,10 @@ A workspace's **webhooks** are sent its events (`task.created`, `workspace.merge
   endpoint would get those events twice. Never deleted: that could not be
   undone. What waited on it is still sent, as the newer one was not there for
   it. Its owner may turn it on again, and it stays on.
+- **Merged with another workspace, its webhooks come off only if the one that
+  stays sends their every event there** (`WorkspaceMerged`), newer or not: one
+  that sends more than that stays on, as a lost event is worse than one sent
+  twice.
 - **A delivery row is kept 3 days**: its status is the last HTTP code, 0
   before an attempt, -1 for no answer, -2 skipped. A crash between a send and
   its status write can send twice: receivers drop a `webhook-id` they have

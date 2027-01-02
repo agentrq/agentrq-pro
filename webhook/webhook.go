@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq-pro/internal/accountid"
+	"github.com/agentrq/agentrq-pro/internal/accountmove"
 	webhookctrl "github.com/agentrq/agentrq-pro/webhook/internal/controller"
 	"github.com/agentrq/agentrq-pro/webhook/internal/handler"
 	"github.com/agentrq/agentrq-pro/webhook/internal/license"
@@ -51,7 +52,7 @@ var AddOn = addon.AddOn{
 		{Model: &model.Webhook{}, Column: "secret"},
 		{Model: &model.Webhook{}, Column: "prev_secret"},
 	}},
-	Hooks:      addon.Hooks{AccountDeleted: accountCleared, AccountEmptied: accountCleared, AccountIDReset: accountIDReset, WorkspaceIDReset: workspaceIDReset, WorkspaceMoved: workspaceMoved},
+	Hooks:      addon.Hooks{AccountDeleted: accountCleared, AccountEmptied: accountCleared, AccountIDReset: accountIDReset, WorkspaceIDReset: workspaceIDReset, WorkspaceMoved: workspaceMoved, WorkspaceMerged: workspaceMerged, AccountMoved: accountMoved},
 	Check:      check,
 	Build:      build,
 	Telemetry:  webhookctrl.Telemetry,
@@ -65,7 +66,10 @@ var AddOn = addon.AddOn{
 	LicensedBy:   licensedBy,
 }
 
-func init() { addon.Register(AddOn) }
+func init() {
+	addon.Register(AddOn)
+	accountmove.Have("webhook", accountmove.Part{Uses: usesWorkspace, Merging: webhooksMerging})
+}
 
 // The server calls these in a transaction of its own.
 
@@ -89,6 +93,28 @@ func workspaceIDReset(tx *gorm.DB, _, oldID, newID int64) error {
 func workspaceMoved(tx *gorm.DB, workspaceID, _, to int64) error {
 	ctx, r := repository.In(tx)
 	return webhookctrl.WorkspaceMoved(ctx, r, workspaceID, to)
+}
+
+func workspaceMerged(tx *gorm.DB, _, workspaceID, otherID int64) error {
+	ctx, r := repository.In(tx)
+	return webhookctrl.WorkspaceMerged(ctx, r, workspaceID, otherID, time.Now())
+}
+
+func webhooksMerging(tx *gorm.DB, merges []addon.WorkspaceMerge) ([]accountmove.Word, error) {
+	ctx, r := repository.In(tx)
+	return webhookctrl.Merging(ctx, r, merges)
+}
+
+// usesWorkspace is whether the workspace has a webhook.
+func usesWorkspace(tx *gorm.DB, workspaceID int64) (bool, error) {
+	ctx, r := repository.In(tx)
+	n, err := r.CountWebhooks(ctx, workspaceID)
+	return n > 0, err
+}
+
+func accountMoved(tx *gorm.DB, from, to int64) error {
+	ctx, r := repository.In(tx)
+	return webhookctrl.AccountMoved(ctx, r, from, to)
 }
 
 // config is the add-on's block.

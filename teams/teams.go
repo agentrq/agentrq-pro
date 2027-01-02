@@ -16,6 +16,7 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 
 	"github.com/agentrq/agentrq-pro/internal/accountid"
+	"github.com/agentrq/agentrq-pro/internal/accountmove"
 	"github.com/agentrq/agentrq-pro/internal/frozen"
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/teams/team"
@@ -60,6 +61,7 @@ func init() {
 	addon.Register(AddOn)
 	limit.Register(teamrepo.Teams)
 	frozen.On(accountFrozen)
+	accountmove.Have("teams", accountmove.Part{Stays: teamrepo.Staying, Uses: teamrepo.UsesWorkspace, Apart: teamrepo.SharedApart})
 }
 
 // build makes the team code on the host, once the license covers it: the team rows' store, the

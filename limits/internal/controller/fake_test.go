@@ -157,7 +157,7 @@ func each[T any](accounts []int64, of func(int64) (T, error)) (map[int64]T, erro
 }
 
 func (f *fake) CountMachines(_ context.Context, account int64) (int64, error) {
-	return 2 * account, nil
+	return 2 * account, f.fail["machines"]
 }
 
 func (f *fake) ListAccounts(_ context.Context, after int64, _ int) ([]int64, error) {

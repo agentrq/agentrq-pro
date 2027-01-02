@@ -135,7 +135,7 @@ const OrganizationCreate = handler.OrganizationCreate
 
 // RemovalRoutes are the names of the routes by which people go from an
 // organization. A closed account needs them: it cannot be deleted while others
-// are in it.
+// are in it, and what its person has can go to one that is open.
 func RemovalRoutes() []string { return handler.RemovalRoutes() }
 
 // AnswerRoutes are the names of the routes by which a person answers the

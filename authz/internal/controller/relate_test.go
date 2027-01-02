@@ -200,6 +200,23 @@ func TestHooks(t *testing.T) {
 	}
 }
 
+// Everything of an account that moved is the other organization's, in as many
+// statements as it takes.
+func TestAccountMoved(t *testing.T) {
+	batch := Batch
+	Batch = 1
+	t.Cleanup(func() { Batch = batch })
+	m := three()
+	for _, k := range []key{ws, doc} {
+		m.owners[k] = 8
+		m.relations[k] = 70
+	}
+	if err := AccountMoved(ctx, m, 8); err != nil {
+		t.Fatal(err)
+	}
+	m.want(t, map[key]int64{ws: 80, doc: 80, other: 80})
+}
+
 func TestHooksWhenTheDatabaseRefuses(t *testing.T) {
 	hooks := map[string]func(m *memory) error{
 		"CreateRelation":                     func(m *memory) error { return ObjectCreated(ctx, m, entity.ObjectPano, 100) },
@@ -231,6 +248,14 @@ func TestHooksWhenTheDatabaseRefuses(t *testing.T) {
 	m.fail["DeleteRelation"] = down
 	if err := WorkspaceMoved(ctx, m, 100); err != nil || m.asked() != strings.Replace(rolledBack, "%s", "DeleteRelation", 1) {
 		t.Errorf("moved: %v, having asked %q", err, m.asked())
+	}
+
+	for _, method := range []string{"DeleteStrayRelationsOfOwner", "CreateRelationsOfOwner"} {
+		m := three()
+		m.fail[method] = down
+		if err := AccountMoved(ctx, m, 8); err != nil || !strings.HasSuffix(m.asked(), method+" RollbackToSavepoint ReleaseSavepoint") {
+			t.Errorf("all moved, %s: %v, having asked %q", method, err, m.asked())
+		}
 	}
 
 	lost := errors.New("lost")

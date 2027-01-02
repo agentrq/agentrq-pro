@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq-pro/internal/accountid"
+	"github.com/agentrq/agentrq-pro/internal/accountmove"
 	"github.com/agentrq/agentrq-pro/internal/again"
 	"github.com/agentrq/agentrq-pro/internal/limit"
 	"github.com/agentrq/agentrq-pro/projects/internal/issue"
@@ -68,6 +69,7 @@ func init() {
 	hooks.TeamData, hooks.ImportTeamData = teamData, importTeamData
 	teams.AddHooks(hooks)
 	limit.Register(projectrepo.Projects)
+	accountmove.Have("projects", accountmove.Part{Stays: projectrepo.Staying})
 }
 
 // now is the clock license keys are checked by, checkLicense the check a

@@ -62,7 +62,7 @@ func (w *workspaces) Move(ctx context.Context, by entity.Acting, workspaceID, to
 	if to == by.AccountID {
 		return ErrSameOrganization
 	}
-	places, err := w.places(ctx, w.Repository, by.PersonID, by.AccountID, to)
+	places, err := placesOf(ctx, w.Repository, by.PersonID, by.AccountID, to)
 	if err != nil {
 		return err
 	}
@@ -74,21 +74,7 @@ func (w *workspaces) Move(ctx context.Context, by entity.Acting, workspaceID, to
 		return ErrClosedOrganization
 	}
 	err = w.MoveWorkspace(ctx, workspaceID, by.AccountID, to, func(tx repository.Repository) error {
-		// Nobody leaves either, and neither is deleted, until it has moved. Each
-		// move holds them in the same order.
-		ids := slices.Clone(places)
-		slices.Sort(ids)
-		for _, id := range ids {
-			there, err := tx.HoldOrganization(ctx, id)
-			if err != nil {
-				return err
-			}
-			if !there {
-				return ErrNoAccount
-			}
-		}
-		_, err := w.places(ctx, tx, by.PersonID, by.AccountID, to)
-		return err
+		return holdPlaces(ctx, tx, places, by.PersonID, by.AccountID, to)
 	})
 	if err != nil {
 		return err
@@ -99,9 +85,28 @@ func (w *workspaces) Move(ctx context.Context, by entity.Acting, workspaceID, to
 	return nil
 }
 
-// places are the organizations of the accounts, each of which has to be the
+// holdPlaces holds the organizations ids until tx ends, each of whose accounts
+// still has to be the person's: nobody leaves one, and none is deleted, until
+// what moves has moved. Each move holds them in the same order.
+func holdPlaces(ctx context.Context, tx repository.Repository, ids []int64, personID int64, accounts ...int64) error {
+	ids = slices.Clone(ids)
+	slices.Sort(ids)
+	for _, id := range ids {
+		there, err := tx.HoldOrganization(ctx, id)
+		if err != nil {
+			return err
+		}
+		if !there {
+			return ErrNoAccount
+		}
+	}
+	_, err := placesOf(ctx, tx, personID, accounts...)
+	return err
+}
+
+// placesOf are the organizations of the accounts, each of which has to be the
 // person's.
-func (w *workspaces) places(ctx context.Context, r repository.Repository, personID int64, accounts ...int64) ([]int64, error) {
+func placesOf(ctx context.Context, r repository.Repository, personID int64, accounts ...int64) ([]int64, error) {
 	out := make([]int64, len(accounts))
 	for i, account := range accounts {
 		id, err := r.GetMembershipPlace(ctx, personID, account)

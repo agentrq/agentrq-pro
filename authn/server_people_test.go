@@ -29,7 +29,13 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq-pro/authn/internal/controller"
+	"github.com/agentrq/agentrq-pro/authn/internal/entity"
+	"github.com/agentrq/agentrq-pro/internal/accountmove"
 	"github.com/agentrq/agentrq-pro/internal/limit"
+	"github.com/agentrq/agentrq-pro/teams"
+	"github.com/agentrq/agentrq-pro/teams/teammodel"
+	"github.com/agentrq/agentrq-pro/teams/teamrepo"
+	"github.com/agentrq/agentrq-pro/webhook"
 	"github.com/agentrq/agentrq/backend/addon"
 )
 
@@ -225,7 +231,164 @@ func TestAMoveThatIsLockedOut(t *testing.T) {
 		if err := move(t.Context(), 1, 2, 3, nil); err == nil || errors.Is(err, controller.ErrBusy) != busy {
 			t.Errorf("%s: %v", code, err)
 		}
+		all := moveAccount(func(context.Context, addon.AccountMove, func(*gorm.DB) error) error {
+			return &pgconn.PgError{Code: code}
+		})
+		if err := all(t.Context(), entity.AccountMove{From: 1, To: 2, Supervisor: "Supervisor (Acme)"}, nil); err == nil || errors.Is(err, controller.ErrBusy) != busy {
+			t.Errorf("everything, %s: %v", code, err)
+		}
 	}
+}
+
+// Everything a member has goes from their own organization to another, the
+// supervisor that came being that account's from then on, and the answers to
+// the page say how far it is. Nobody moves another's.
+func TestEverythingGoesToAnotherOrganization(t *testing.T) {
+	onEachDatabase(t, func(st *starts) {
+		st.start("on", true, func(t *testing.T, s *site) {
+			const founder, member, there = 7, 8, 3
+			for id, name := range map[int64]string{founder: "Ada", member: "Bob"} {
+				s.AddUser(id, name)
+				s.organization(id)
+			}
+			s.join(there, member, founder, 2)
+			s.AddWorkspace(700, founder, "Engine")
+			s.AddWorkspace(800, member, "Loom")
+			s.want(member, member, http.MethodPost, "/workspaces/"+b62(800)+"/tasks", `{"task":{"title":"Weave","createdBy":"human","assignee":"human"}}`, http.StatusCreated, "Weave")
+			const path = "/organization/move"
+			merges := "[]"
+			start := func(person, account, to int64, name string, status int, holds string) {
+				t.Helper()
+				s.want(person, account, http.MethodPost, path, `{"accountId":"`+b62(to)+`","name":"`+name+`","merges":`+merges+`}`, status, holds)
+			}
+			s.want(member, member, http.MethodGet, path, "", http.StatusOK, `"state":""`)
+			s.want(member, member, http.MethodGet, path+"/"+b62(there), "", http.StatusOK, `"name":"Ada","refusals":[]`)
+			s.want(member, member, http.MethodGet, path+"/"+b62(founder), "", http.StatusNotFound, "not found")
+			start(member, member, member, "Personal", http.StatusConflict, "sameOrganization")
+			start(member, member, founder, "Ada", http.StatusNotFound, "not found")
+			start(member, member, there, "Personal", http.StatusUnprocessableEntity, "nameNotTyped")
+			start(founder, founder, there, "Ada", http.StatusNotFound, "not found")
+
+			// The one of the same name there is taken in, which the person has to
+			// have seen.
+			s.AddWorkspace(801, there, "Loom")
+			_, body := s.callOn(member, member, http.MethodGet, path+"/"+b62(there), "")
+			var preview struct{ Merges json.RawMessage }
+			if err := json.Unmarshal([]byte(body), &preview); err != nil || !strings.Contains(string(preview.Merges), `{"workspaceId":"`+b62(800)+`","otherId":"`+b62(801)+`","name":"Loom","allowsAll":false,"says":[]}`) {
+				t.Errorf("the merges are in %s, %v", body, err)
+			}
+			start(member, member, there, "Ada", http.StatusConflict, "have changed since you looked")
+			merges = string(preview.Merges)
+			start(member, member, there, "Ada", http.StatusAccepted, `"state":"stopping"`)
+			s.allMoved(member)
+			for account, want := range map[int64]bool{there: true, member: false} {
+				if _, body := s.callOn(member, account, http.MethodGet, "/workspaces", ""); strings.Contains(body, "Loom") != want {
+					t.Errorf("the member's account %d: %s, want the workspace %v", account, body, want)
+				}
+			}
+			s.want(member, there, http.MethodGet, "/workspaces/"+b62(800)+"/tasks", "", http.StatusOK, "Weave")
+			if _, body := s.Call(founder, http.MethodGet, "/workspaces", ""); strings.Contains(body, "Loom") || !strings.Contains(body, "Engine") {
+				t.Errorf("the founder sees %s", body)
+			}
+			// They are a member of both still.
+			s.want(member, member, http.MethodGet, "/organizations", "", http.StatusOK, b62(there))
+		})
+	})
+}
+
+// allMoved waits until all of the person's own account has gone to another.
+func (s *site) allMoved(person int64) {
+	s.t.Helper()
+	for until := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		_, body := s.callOn(person, person, http.MethodGet, "/organization/move", "")
+		if strings.Contains(body, `"state":"moved"`) || strings.Contains(body, `"state":""`) {
+			return
+		}
+		if time.Now().After(until) || strings.Contains(body, "failed") {
+			s.t.Fatalf("the move is at %s", body)
+		}
+	}
+}
+
+// Of two workspaces of one name one is left, with the tasks and the webhooks of
+// both, unless the one that was there is shared with a team. That holds while
+// Teams and Webhooks are off too: their rows move all the same.
+func TestAMoveMergesWorkspacesOfOneName(t *testing.T) {
+	// TestMain silences Teams for the servers without it.
+	accountmove.Have("teams", accountmove.Part{Stays: teamrepo.Staying, Uses: teamrepo.UsesWorkspace, Apart: teamrepo.SharedApart})
+	t.Cleanup(func() { accountmove.Have("teams", accountmove.Part{}) })
+	onEachDatabase(t, func(st *starts) {
+		t := st.t
+		const there, team = 900, 11
+		blocks := maps.Clone(st.config)
+		blocks["authn"] = "{enabled: true}"
+		// The real Webhooks would check the key that stands in for a license.
+		blocks["webhooks"], blocks["projects"] = "enabled: false", "{enabled: false, licenseKey: a-key}"
+		s := serve(t, blocks, nil, teams.AddOn, webhook.AddOn)
+		for id, name := range map[int64]string{fay: "Fay", pat: "Pat"} {
+			s.AddUser(id, name)
+			s.organization(id)
+		}
+		s.join(there, pat, fay, 2)
+		for id, w := range map[int64]struct {
+			account int64
+			name    string
+		}{700: {pat, "api"}, 701: {there, "api"}, 710: {pat, "web"}, 711: {there, "web"}} {
+			s.AddWorkspace(id, w.account, w.name)
+			s.want(pat, w.account, http.MethodPost, "/workspaces/"+b62(id)+"/tasks", fmt.Sprintf(`{"task":{"title":"Task %d","createdBy":"human","assignee":"human"}}`, id), http.StatusCreated, "Task")
+			must(t, s.DB().Table("addon_webhook_webhooks").Create(map[string]any{"id": id, "workspace_id": id, "user_id": w.account, "url": "https://example.com", "description": "", "events": "[]",
+				"secret": "", "prev_secret": "", "enabled": false, "disabled_reason": "", "last_status": 0}).Error)
+		}
+		// Only the share of the one that is there counts.
+		for _, row := range []any{
+			&teammodel.Team{ID: team, Name: "core", Version: 1},
+			&teammodel.TeamMember{ID: 1, TeamID: team, UserID: pat}, &teammodel.TeamMember{ID: 2, TeamID: team, UserID: there}, &teammodel.TeamMember{ID: 3, TeamID: team, UserID: fay},
+			&teammodel.WorkspaceShare{ID: 1, TeamID: team, WorkspaceID: 700, UserID: pat},
+			&teammodel.WorkspaceShare{ID: 2, TeamID: team, WorkspaceID: 711, UserID: there},
+		} {
+			must(t, s.DB().Create(row).Error)
+		}
+
+		_, body := s.callOn(pat, pat, http.MethodGet, "/organization/move/"+b62(there), "")
+		var preview struct {
+			Merges json.RawMessage
+			Apart  json.RawMessage
+		}
+		must(t, json.Unmarshal([]byte(body), &preview))
+		if want := `[{"workspaceId":"` + b62(700) + `","otherId":"` + b62(701) + `","name":"api","allowsAll":false,"says":["Its webhooks then send the events of both to their addresses."]}]`; string(preview.Merges) != want {
+			t.Errorf("merges %s, want %s", preview.Merges, want)
+		}
+		if want := `[{"name":"web","why":"The one there is shared with a team, which would see your tasks."}]`; string(preview.Apart) != want {
+			t.Errorf("apart %s, want %s", preview.Apart, want)
+		}
+		s.want(pat, pat, http.MethodPost, "/organization/move", `{"accountId":"`+b62(there)+`","name":"Fay","merges":`+string(preview.Merges)+`}`, http.StatusAccepted, "stopping")
+		s.allMoved(pat)
+
+		for id, want := range map[int64][]string{700: {"Task 700", "Task 701"}, 710: {"Task 710"}, 711: {"Task 711"}} {
+			_, body := s.callOn(pat, there, http.MethodGet, "/workspaces/"+b62(id)+"/tasks", "")
+			if got := strings.Count(body, `"title":"Task `); got != len(want) {
+				t.Errorf("workspace %d has %d tasks: %s", id, got, body)
+			}
+			for _, title := range want {
+				if !strings.Contains(body, title) {
+					t.Errorf("workspace %d lacks %s: %s", id, title, body)
+				}
+			}
+		}
+		// What an add-on saved under its id in that very moment is found by this.
+		resets, err := s.Host("authn").WorkspaceIDResets(t.Context(), time.Time{})
+		if err != nil || len(resets) != 1 || resets[0].OldID != 701 || resets[0].NewID != 700 || resets[0].UserID != there {
+			t.Errorf("the id resets are %+v, %v", resets, err)
+		}
+		// The address of the one that was taken in leads to the one that is left.
+		s.want(pat, there, http.MethodGet, "/workspaces/"+b62(701), "", http.StatusOK, `"id":"`+b62(700)+`"`)
+		var hooks, shared []string
+		must(t, s.DB().Raw("SELECT id || ' of ' || workspace_id || ' by ' || user_id FROM addon_webhook_webhooks ORDER BY id").Scan(&hooks).Error)
+		must(t, s.DB().Raw("SELECT workspace_id || ' by ' || user_id FROM addon_teams_workspace_shares ORDER BY id").Scan(&shared).Error)
+		if got, want := fmt.Sprint(hooks, shared), "[700 of 700 by 900 701 of 700 by 900 710 of 710 by 900 711 of 711 by 900] [711 by 900]"; got != want {
+			t.Errorf("webhooks and shares are %s, want %s", got, want)
+		}
+	})
 }
 
 // stream opens the event stream of person's page of account's, and answers a

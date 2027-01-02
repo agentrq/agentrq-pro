@@ -24,6 +24,9 @@ export const personName = (p) => p.name || p.email
 /** The answer to a yes that lets nobody in, whatever the reason: controller.ErrNotNow. */
 export const NOT_NOW = 'You can’t join right now: ask the person who invited you whether there is a free seat. Your invitation stays open.'
 
+/** How many of a thing, as "1 agent" and "3 agents". */
+export const amount = (n, one) => count(n, one, `${one}s`)
+
 const count = (n, one, many) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`
 
 /**

@@ -196,6 +196,19 @@
   team's too: its invitation would seem to be from us, or to the invited's own.
 - **Deleting the founder's account is refused in `AccountDeleting`, not
   later**: the rows go with the organization, and others are still in it.
+- **The move of an account knows no other add-on**: what stays, what has no
+  place and what uses a supervisor it asks of `internal/accountmove`, which
+  each sets in its `Build`. Limits are asked before anything stops and not
+  again: a machine added there meanwhile can make one too many.
+- **Whether two workspaces are merged is also an add-on's word there**
+  (`Part.Apart`), from its `init` on: a team's share is there while Teams is
+  off, and the server asks again as the move ends.
+- **The page sends back the merges it showed**, never ones read anew: the
+  server compares them, and a fresh list would agree to what nobody saw.
+- **What was merged is told from the tab's own storage** (`merged.js`), to the
+  account it went to alone: the page is loaded anew on the way there.
+- **Its check runs again as the move ends**, long after the request: with the
+  request's context it is cancelled, and every move fails.
 - **A deleted organization keeps its row and its founder's membership**, or
   the next start makes the person a new one. It is marked, not removed, and
   whatever lists or joins organizations leaves marked ones out.

@@ -205,6 +205,7 @@ func serverHooks() addon.Hooks {
 		})
 		return nil
 	}
+	h.AccountMoved = func(tx *gorm.DB, from, _ int64) error { return store.MoveAccount(tx, from) }
 	h.AccountEmptied = func(tx *gorm.DB, userID int64, at time.Time) error {
 		teams, err := store.EmptyAccount(tx, userID, at)
 		if err != nil {

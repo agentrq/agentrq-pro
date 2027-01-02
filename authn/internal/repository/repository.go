@@ -59,6 +59,8 @@ type (
 		// GetMembershipPlace is the organization of the membership of userID's
 		// whose account is accountID; ErrNotFound when they have none such.
 		GetMembershipPlace(ctx context.Context, userID, accountID int64) (int64, error)
+		// HaveGitLab is whether each of the accounts is connected to GitLab.
+		HaveGitLab(ctx context.Context, accounts ...int64) (bool, error)
 		// ListJoined are a person's memberships, their Personal organization
 		// first and then the first they joined or made.
 		ListJoined(ctx context.Context, userID int64) ([]model.Joined, error)
@@ -365,6 +367,12 @@ func (r *repository) GetMembershipPlace(ctx context.Context, userID, accountID i
 		return 0, ErrNotFound
 	}
 	return ids[0], nil
+}
+
+func (r *repository) HaveGitLab(ctx context.Context, accounts ...int64) (bool, error) {
+	var n int64
+	err := r.conn(ctx).Table("gitlab_connections").Where("user_id IN ?", accounts).Distinct("user_id").Count(&n).Error
+	return err == nil && n == int64(len(accounts)), err
 }
 
 func (r *repository) ListJoined(ctx context.Context, userID int64) (joined []model.Joined, err error) {

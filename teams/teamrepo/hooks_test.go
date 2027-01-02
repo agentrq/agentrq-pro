@@ -294,6 +294,16 @@ func TestHooksWorkspaceIDResetMovesItsTeamRows(t *testing.T) {
 		if got := targets(); got != fmt.Sprint(nextID, " ", otherID) {
 			t.Errorf("after a second reset the team log targets %s", got)
 		}
+		// Merged into another that has its own of each: those stay.
+		if err := db.Transaction(func(tx *gorm.DB) error { return Hooks().WorkspaceMerged(tx, 10, otherID, nextID) }); err != nil {
+			t.Fatal(err)
+		}
+		if got := fmt.Sprint(hookRowsOf(db, nextID)); got != "[0 0 0 0]" {
+			t.Errorf("rows left under the one that was taken in: %s", got)
+		}
+		if got := targets(); got != fmt.Sprint(otherID, " ", otherID) {
+			t.Errorf("after a merge the team log targets %s", got)
+		}
 	})
 	for _, m := range append(append([]any{}, WorkspaceRows...), &teammodel.TeamManagementActivity{}) {
 		t.Run(fmt.Sprintf("%T unmovable", m), func(t *testing.T) {

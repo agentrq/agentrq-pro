@@ -26,6 +26,7 @@ type OrganizationParams struct {
 	Deletions     controller.Deletions
 	Members       controller.Members
 	Workspaces    controller.Workspaces
+	AccountMoves  controller.AccountMoves
 	// PersonID is the signed-in person's id, and AccountID that of the
 	// account they work on, which the server has asked WorksOn about.
 	PersonID  func(c fiber.Ctx) string
@@ -52,6 +53,11 @@ const (
 	memberDelete     = "organization_member:delete"
 	membershipDelete = "organization_membership:delete"
 
+	// Those of moving everything to another organization.
+	moveRead    = "organization_move:read"
+	movePreview = "organization_move:preview"
+	moveCreate  = "organization_move:create"
+
 	// Those of the invitations to the person.
 	invitedList    = "invited:list"
 	invitedOpen    = "invited:open"
@@ -67,9 +73,10 @@ func AnswerRoutes() []string {
 }
 
 // RemovalRoutes are the names of the routes by which people go: to leave, to
-// be removed, and to see and take back who is invited.
+// be removed, to see and take back who is invited, and to take all they have to
+// another organization.
 func RemovalRoutes() []string {
-	return []string{memberDelete, membershipDelete, invitationList, invitationDelete}
+	return []string{memberDelete, membershipDelete, invitationList, invitationDelete, moveRead, movePreview, moveCreate}
 }
 
 // noOrganizationPage is the web app's page for somebody in no organization.
@@ -87,8 +94,8 @@ func NoAccount(orgs controller.Organizations) *addon.NoAccount {
 
 // OrganizationRoutes registers the routes of a signed-in person's
 // organizations. None takes an organization's id: each answers those of the
-// session. Moving a workspace takes the person's account in another, which it
-// checks.
+// session. Moving a workspace, or everything, takes the person's account in
+// another, which it checks.
 func OrganizationRoutes(p OrganizationParams) func(r fiber.Router) {
 	return func(r fiber.Router) {
 		r.Get("/organization", p.get).Name(OrganizationRead)
@@ -107,6 +114,9 @@ func OrganizationRoutes(p OrganizationParams) func(r fiber.Router) {
 		r.Delete("/organization/membership", p.leave).Name(membershipDelete)
 
 		r.Post("/organization/workspaces/:id/move", p.ownPage, p.moveWorkspace).Name("organization_workspace:move")
+		r.Get("/organization/move", p.moveStatus).Name(moveRead)
+		r.Get("/organization/move/:accountId", p.movePreview).Name(movePreview)
+		r.Post("/organization/move", p.ownPage, p.moveAccount).Name(moveCreate)
 
 		r.Get("/organization-invitations", p.invitedTo).Name(invitedList)
 		r.Post("/organization-invitations/open", p.openInvitation).Name(invitedOpen)
@@ -290,6 +300,41 @@ func (p OrganizationParams) moveWorkspace(c fiber.Ctx) error {
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
+func (p OrganizationParams) movePreview(c fiber.Ctx) error {
+	ctx, cancel := p.Request(c)
+	defer cancel()
+	preview, err := p.AccountMoves.Preview(ctx, p.acting(c), monoflake.IDFromBase62(c.Params("accountId")).Int64())
+	if err != nil {
+		return failed(c, err, "what a move to another organization would leave could not be read")
+	}
+	return c.JSON(mapper.MovePreviewToView(preview))
+}
+
+// moveAccount answers that the move began: the server goes on with it.
+func (p OrganizationParams) moveAccount(c fiber.Ctx) error {
+	var rq view.MoveAccountRequest
+	if json.Unmarshal(c.Body(), &rq) != nil {
+		return invalid(c)
+	}
+	ctx, cancel := p.Request(c)
+	defer cancel()
+	to := monoflake.IDFromBase62(rq.AccountID).Int64()
+	if err := p.AccountMoves.Start(ctx, p.acting(c), to, rq.Name, mapper.MergesFromView(rq.Merges)); err != nil {
+		return failed(c, err, "an account could not be moved to another organization")
+	}
+	return c.Status(fiber.StatusAccepted).JSON(mapper.MoveStatusToView(entity.MoveStatus{State: addon.AccountMoveStopping, To: to}))
+}
+
+func (p OrganizationParams) moveStatus(c fiber.Ctx) error {
+	ctx, cancel := p.Request(c)
+	defer cancel()
+	status, err := p.AccountMoves.Status(ctx, p.acting(c))
+	if err != nil {
+		return failed(c, err, "how far a move to another organization is could not be read")
+	}
+	return c.JSON(mapper.MoveStatusToView(status))
+}
+
 func invalid(c fiber.Ctx) error {
 	return refused(c, view.Error{Message: "invalid payload", Code: fiber.StatusUnprocessableEntity})
 }
@@ -334,6 +379,7 @@ var answers = []struct {
 	{controller.ErrNameNotTyped, fiber.StatusUnprocessableEntity, "nameNotTyped", ""},
 	{controller.ErrDeleting, fiber.StatusConflict, "stillDeleting", ""},
 	{controller.ErrSameOrganization, fiber.StatusConflict, "sameOrganization", ""},
+	{controller.ErrSameAccount, fiber.StatusConflict, "sameOrganization", ""},
 	{controller.ErrClosedOrganization, fiber.StatusConflict, "closedOrganization", ""},
 }
 

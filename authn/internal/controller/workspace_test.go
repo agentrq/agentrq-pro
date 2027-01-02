@@ -27,6 +27,11 @@ func (m *memory) GetMembershipPlace(_ context.Context, userID, accountID int64) 
 	return 0, repository.ErrNotFound
 }
 
+// HaveGitLab is of Bob's two accounts.
+func (m *memory) HaveGitLab(_ context.Context, accounts ...int64) (bool, error) {
+	return slices.Equal(accounts, []int64{bob, bobThere}), m.call("HaveGitLab")
+}
+
 // moves is a Workspaces over w, whose server notes what it moved in moved.
 func moves(w *town, moved *[]string) Workspaces {
 	return NewWorkspaces(WorkspacesParams{
