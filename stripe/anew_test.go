@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
+	"github.com/agentrq/agentrq-pro/stripe/internal/model"
 	"github.com/agentrq/agentrq-pro/stripe/internal/stripetest"
 	"github.com/agentrq/agentrq/backend/addon/servertest"
 )
@@ -41,6 +42,24 @@ func eventually(t *testing.T, what string, is func() bool) {
 			t.Fatalf("never: %s", what)
 		}
 	}
+}
+
+// startsAndLooks starts a server on the database of before, and waits until its
+// starting round has looked for deleted organizations. One deleted earlier
+// would be looked for twice at once, by that round and as its deletion wakes
+// the add-on, and the second time cancels what the first could not.
+func startsAndLooks(t *testing.T, before *servertest.Server, config map[string]string, pretend *stripetest.Stripe) *servertest.Server {
+	t.Helper()
+	// A round looks for them, and right after deletes the records this old.
+	old := model.Record{SubscriptionID: "sub_old", CreatedAt: time.Now().UTC(), EndedAt: time.Now().UTC().AddDate(-10, 0, 0)}
+	must(t, before.DB().Create(&old).Error)
+	s := start(t, config, true, stripetest.Key, pretend)
+	eventually(t, "the starting round looks", func() bool {
+		var n int64
+		must(t, s.DB().Model(&old).Where("subscription_id = ?", old.SubscriptionID).Count(&n).Error)
+		return n == 0
+	})
+	return s
 }
 
 // organizationOf is the id of the account's own organization.
@@ -150,7 +169,8 @@ func onEach(t *testing.T, run func(t *testing.T, config map[string]string, prete
 }
 
 // failsOnce has the first cancellation of the old subscription fail, before
-// Stripe did it or, with done, after. None asks again before the next round.
+// Stripe did it or, with done, after. None asks again before the next round,
+// once startsAndLooks is through.
 func failsOnce(done bool) func(a anew) (failed func() bool) {
 	return func(a anew) func() bool {
 		path := "/v1/subscriptions/" + a.subscription
@@ -197,7 +217,7 @@ func TestAStopBeforeStripeConfirmed(t *testing.T) {
 				var a anew
 				var stays func(t *testing.T, s *servertest.Server)
 				t.Run("deleted", func(t *testing.T) {
-					s := start(t, config, true, stripetest.Key, pretend)
+					s := startsAndLooks(t, start(t, config, false, stripetest.Key), config, pretend)
 					a = deletesAndMakes(t, s, pretend, failsOnce(done))
 					stays = a.buys(t, s)
 					if n := len(pretend.Canceled()); n > 0 != done || a.rows(t, s, "addon_stripe_subscriptions") != 1 {
@@ -219,8 +239,8 @@ func TestAStopBeforeStripeConfirmed(t *testing.T) {
 func TestTwoServersCancelBesideANewOrganization(t *testing.T) {
 	everyRound(t, time.Hour)
 	onEach(t, func(t *testing.T, config map[string]string, pretend *stripetest.Stripe) {
-		s := start(t, config, true, stripetest.Key, pretend)
-		start(t, config, true, stripetest.Key, pretend)
+		s := startsAndLooks(t, start(t, config, false, stripetest.Key), config, pretend)
+		startsAndLooks(t, s, config, pretend)
 		a := deletesAndMakes(t, s, pretend, failsOnce(false))
 		stays := a.buys(t, s)
 		// No round beside this one asks Stripe anything meanwhile: that for the
