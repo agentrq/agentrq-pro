@@ -66,7 +66,9 @@ test('a Pano doc shared with a team is read, read-only, by its members until uns
   // Bea finds it on the team's Pano, from the team sidebar.
   await bea.goto(`/teams/${team.id}/tasks/active`)
   await openSidebar(bea)
-  await bea.getByRole('link', { name: 'Pano' }).click()
+  // By its address: until the page's own files have loaded the sidebar is Bea's
+  // own, with a Pano link too.
+  await bea.locator(`a[href="/teams/${team.id}/pano"]`).click()
   await expect(bea).toHaveURL(new RegExp(`/teams/${team.id}/pano$`))
   const card = bea.getByTestId('team-pano-card').filter({ hasText: title })
   await expect(card).toBeVisible()
