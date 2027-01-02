@@ -39,26 +39,28 @@
       </div>
 
       <!-- On a phone the breadcrumb shares the top line with the actions and
-           the title takes the whole width under them; wider, the actions sit
-           beside the title. -->
-      <div class="group/title w-full px-4 py-2 mb-6 shrink-0 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4" data-test="issue-header">
-        <nav class="col-start-1 row-start-1 self-center @min-[40rem]:self-start flex items-center gap-1.5 text-xs text-gray-500 dark:text-zinc-400 @min-[40rem]:mb-1 min-w-0" aria-label="Breadcrumb">
+           the title takes the whole width under them; wider, the three are one
+           row, on the line of the sidebar's arrow. Ends and not spans for the
+           places: a span would drop the start. -->
+      <div class="group/title w-full px-4 py-2 mb-6 shrink-0 grid grid-cols-[minmax(0,1fr)_auto] @min-[40rem]:grid-cols-[fit-content(40%)_minmax(0,1fr)_auto] items-start gap-x-4 @min-[40rem]:gap-x-2" data-test="issue-header">
+        <nav class="col-start-1 row-start-1 self-center @min-[40rem]:self-start @min-[40rem]:h-[30px] flex items-center gap-1.5 text-xs text-gray-500 dark:text-zinc-400 min-w-0" aria-label="Breadcrumb">
           <router-link :to="projectLink" class="inline-flex items-center gap-1.5 min-w-0 hover:text-gray-900 dark:hover:text-zinc-100" data-test="issue-project-crumb">
             <ProjectIcon :icon="project?.icon" :color="project?.color" />
             <span class="truncate [text-box:trim-both_cap_alphabetic] py-1 -my-1">{{ issue.projectName }}</span>
           </router-link>
           <span class="text-gray-300 dark:text-zinc-600" aria-hidden="true">/</span>
           <span class="shrink-0 font-medium tabular-nums [text-box:trim-both_cap_alphabetic]" data-test="issue-ident">{{ issue.identifier }}</span>
+          <span class="hidden @min-[40rem]:inline text-gray-300 dark:text-zinc-600" aria-hidden="true">/</span>
         </nav>
-        <h1 class="col-span-2 @min-[40rem]:col-span-1 mt-2 @min-[40rem]:mt-0 text-lg @min-[48rem]:text-2xl font-black text-gray-800 dark:text-zinc-200 leading-tight break-words" data-test="issue-heading">{{ issue.title }}</h1>
+        <h1 class="col-span-2 @min-[40rem]:col-start-2 @min-[40rem]:col-end-3 @min-[40rem]:row-start-1 mt-2 @min-[40rem]:mt-[3.75px] @min-[48rem]:mt-0 text-lg @min-[48rem]:text-2xl font-black text-gray-800 dark:text-zinc-200 leading-tight break-words" data-test="issue-heading">{{ issue.title }}</h1>
         <!-- While anything it waits on is open; its status stays its own. -->
-        <p v-if="waitingOn.length" class="col-span-2 @min-[40rem]:col-span-1 mt-1.5 flex items-center gap-1.5 min-w-0 text-xs text-gray-500 dark:text-zinc-400" data-test="issue-waiting">
+        <p v-if="waitingOn.length" class="col-span-2 mt-1.5 flex items-center gap-1.5 min-w-0 text-xs text-gray-500 dark:text-zinc-400" data-test="issue-waiting">
           <BlockedMark :label="waitingTip" decorative />
           <span class="min-w-0 truncate [text-box:trim-both_cap_alphabetic] py-1 -my-1">Waiting on <router-link :to="issueLink(waitingOn[0])" class="font-medium tabular-nums text-gray-800 dark:text-zinc-200 hover:underline" data-test="issue-waiting-first">{{ waitingOn[0].identifier }}</router-link><template v-if="waitingOn.length > 1"> and <button type="button" class="font-medium text-gray-800 dark:text-zinc-200 hover:underline outline-none focus-visible:underline" data-test="issue-waiting-more" :aria-label="`and ${waitingOn.length - 1} more: ${waitingTip}`" @click="showBlockers">{{ waitingOn.length - 1 }} more</button></template></span>
         </p>
         <!-- The edit and delete icons show on hover, keeping their space, so the
              primary action beside them, always shown, never moves. -->
-        <div class="col-start-2 row-start-1 @min-[40rem]:row-end-4 flex items-center gap-2">
+        <div class="col-start-2 @min-[40rem]:col-start-3 row-start-1 @min-[40rem]:row-end-4 @min-[40rem]:ml-2 flex items-center gap-2">
           <div class="shrink-0" :class="TITLE_ACTIONS" data-test="issue-actions">
             <button type="button" :class="ICON_BUTTON" aria-label="Edit issue" data-test="issue-edit" @mouseenter="tip($event, 'Edit title and description')" @mouseleave="tooltip.hide()" @click="edit('title')">
               <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="PENCIL" /></svg>
@@ -70,8 +72,9 @@
           </div>
           <PageActionButton data-test="work-open" aria-label="Work on it in my workspace" aria-keyshortcuts="S"
                             @mouseenter="tip($event, 'Work on it in my workspace · S')" @mouseleave="tooltip.hide()" @click="workOnIt">
-            <span class="hidden @min-[48rem]:inline">Work on it in my workspace</span>
-            <span class="@min-[48rem]:hidden">Work on it</span>
+            <!-- The long label only where it leaves the title its room. -->
+            <span class="hidden @min-[64rem]:inline">Work on it in my workspace</span>
+            <span class="@min-[64rem]:hidden">Work on it</span>
           </PageActionButton>
         </div>
       </div>
