@@ -248,8 +248,16 @@ func TestStart(t *testing.T) {
 		}
 	}
 	until(1)
-	// The next one is due, and a later look finds somebody new.
-	must(t, w.db.Exec("UPDATE addon_stripe_lead_alerts SET next_at = 0").Error, w.db.Exec("DELETE FROM addon_stripe_lead_tolds").Error)
+	// That the admin was told is written down after the email went. Once it is,
+	// the next one is due, and a later look finds somebody new.
+	for deadline, told := time.Now().Add(10*time.Second), int64(0); told == 0; time.Sleep(time.Millisecond) {
+		res := w.db.Exec("DELETE FROM addon_stripe_lead_tolds")
+		must(t, res.Error)
+		if told = res.RowsAffected; time.Now().After(deadline) {
+			t.Fatal("nothing says that the admin was told")
+		}
+	}
+	must(t, w.db.Exec("UPDATE addon_stripe_lead_alerts SET next_at = 0").Error)
 	until(2)
 	w.Grace = time.Millisecond
 	if err := w.Stop(ctx); !errors.Is(err, context.DeadlineExceeded) {
