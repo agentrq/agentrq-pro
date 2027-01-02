@@ -419,13 +419,18 @@ export function useTeamMode() {
    */
   function leaveTeam(name = team.value?.name) {
     const id = teamId.value;
+    if (!id) return undefined; // a page's read that failed after the way back
     // A page's reads fail together (its tasks and the team's workspaces):
     // one notice, one way back.
     if (leaving?.id === id) return leaving.done;
     notifyInfo(name ? `You're no longer in ${name}` : "You're no longer in that team");
     store.drop(id);
     rememberTeam('');
-    const done = Promise.resolve(router.replace('/')).finally(() => { leaving = null; });
+    // The sidebar reads the team before the first page is open. Going home then
+    // would count as arriving, which leads an account with no machine to Machines.
+    const back = () => router.replace('/');
+    const opening = router.currentRoute?.value.matched?.length === 0;
+    const done = Promise.resolve(opening ? router.isReady().then(back, back) : back()).finally(() => { leaving = null; });
     leaving = { id, done };
     return done;
   }
