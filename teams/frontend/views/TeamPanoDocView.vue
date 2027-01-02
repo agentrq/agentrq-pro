@@ -9,7 +9,8 @@
      stay the owner's. -->
 <template>
   <div class="@container flex flex-col h-full w-full overflow-y-auto custom-scrollbar">
-    <div class="w-full px-4 py-2 mb-4 shrink-0 flex flex-row items-center justify-between gap-4">
+    <!-- As tall without the button as with it, as your own doc's. -->
+    <div class="w-full px-4 py-2 md:pt-1.5 md:min-h-[50px] mb-4 shrink-0 flex flex-row items-center justify-between gap-4">
       <router-link :to="link('/pano')" data-test="team-pano-back" class="text-[10px] font-black uppercase tracking-widest text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-100">← Pano</router-link>
       <!-- As on your own doc: only where the side column is beside it. -->
       <button v-if="doc" type="button" data-test="team-pano-enlarge" :title="enlargeLabel" :aria-label="enlargeLabel" :aria-pressed="enlarged"
