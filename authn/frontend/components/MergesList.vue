@@ -46,6 +46,6 @@ const props = defineProps({ merges: { type: Array, required: true }, apart: { ty
 const whole = computed(() => props.merges.filter((m) => !m.forkOfId))
 const forksOf = (m) => props.merges.filter((f) => f.forkOfId === m.workspaceId)
 
-const ALLOWS_ALL = 'Its agent runs every command without asking, from then on also for the tasks of the one there.'
+const ALLOWS_ALL = 'Its agent runs commands without asking that the one there asks for. From then on it does so for the tasks of both.'
 const wordsOn = (m) => [...(m.allowsAll ? [ALLOWS_ALL] : []), ...m.says]
 </script>

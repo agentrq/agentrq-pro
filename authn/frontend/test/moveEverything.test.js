@@ -149,7 +149,7 @@ describe('moving everything to another organization', () => {
     expect(said('move-everything-merges')).toContain('2 workspaces are merged with the one of the same name there.')
     expect(said('move-everything-merges')).toContain('with the settings of yours from here. If both have a Slack channel or Git Sync, that of the one there ends. This can’t be undone.')
     const [first, second] = [...document.querySelectorAll('[data-test="move-everything-merge"]')].map((li) => li.textContent.replace(/\s+/g, ' ').trim())
-    expect(first).toBe('apiIts agent runs every command without asking, from then on also for the tasks of the one there.Its webhooks send both. Fork fixIt has a webhook.')
+    expect(first).toBe('apiIts agent runs commands without asking that the one there asks for. From then on it does so for the tasks of both.Its webhooks send both. Fork fixIt has a webhook.')
     expect(second).toBe('web')
     expect(said('move-everything-apart')).toBe('Not merged, so you have both there:docs: It is shared.supervisor: It is shared. The one there becomes an ordinary workspace called Supervisor (Acme).')
     expect(one('move-everything-changed')).toBeNull()

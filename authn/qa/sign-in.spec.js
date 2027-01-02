@@ -199,7 +199,7 @@ test.describe('sign-in', () => {
     await expect(dialog.getByTestId('move-everything-goes')).toContainText('move to Spinners')
     await expect(dialog.getByTestId('move-everything-machines')).toContainText('build-box')
     const merges = dialog.getByTestId('move-everything-merge')
-    await expect(merges.filter({ hasText: 'Yarn' })).toContainText('runs every command without asking')
+    await expect(merges.filter({ hasText: 'Yarn' })).toContainText('runs commands without asking')
     await expect(merges.filter({ hasText: 'Dye' })).toHaveCount(0)
     const narrow = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 'nothing is wider than the phone').toBe(0)
     await narrow()

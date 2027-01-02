@@ -36,8 +36,8 @@ type (
 		// ForkOfID is the WorkspaceID of the merge the two are forks in, 0 for
 		// none.
 		ForkOfID int64
-		// AllowsAll is whether the agent of the one that stays runs every command
-		// without asking, which the other's did not.
+		// AllowsAll is whether the agent of the one that stays runs commands
+		// without asking which the other's asks for.
 		AllowsAll bool
 		// Says are sentences on what else comes of it.
 		Says []string

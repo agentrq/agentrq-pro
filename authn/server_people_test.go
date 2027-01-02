@@ -375,6 +375,11 @@ func TestAMoveMergesWorkspacesOfOneName(t *testing.T) {
 				}
 			}
 		}
+		// What an add-on saved under its id in that very moment is found by this.
+		resets, err := s.Host("authn").WorkspaceIDResets(t.Context(), time.Time{})
+		if err != nil || len(resets) != 1 || resets[0].OldID != 701 || resets[0].NewID != 700 || resets[0].UserID != there {
+			t.Errorf("the id resets are %+v, %v", resets, err)
+		}
 		// The address of the one that was taken in leads to the one that is left.
 		s.want(pat, there, http.MethodGet, "/workspaces/"+b62(701), "", http.StatusOK, `"id":"`+b62(700)+`"`)
 		var hooks, shared []string
