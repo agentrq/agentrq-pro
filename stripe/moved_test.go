@@ -18,6 +18,7 @@ import (
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq-pro/internal/accountid/accountidtest"
+	"github.com/agentrq/agentrq-pro/internal/accountmove"
 	"github.com/agentrq/agentrq-pro/stripe/internal/stripetest"
 	"github.com/agentrq/agentrq/backend/addon/servertest"
 )
@@ -44,6 +45,8 @@ func callIn(t *testing.T, s *servertest.Server, person, account int64, method, p
 // stays with the organization they founded, once each, and says nothing of Bob's.
 func TestAMoveKeepsTheEmailChoiceAndTheLeads(t *testing.T) {
 	t.Cleanup(func() { following = "" })
+	// Limits of an earlier test would be asked with its server's database.
+	accountmove.Have("limits", accountmove.Part{})
 	accountidtest.OnEachDatabase(t, func(t *testing.T, config map[string]string) {
 		const cid, adas, cids = 303, 900, 901 // accounts in Bob's organization
 		pretend := stripetest.New(t)
