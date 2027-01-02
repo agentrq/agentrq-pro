@@ -42,10 +42,15 @@
 
       <div class="group/title w-full px-4 py-2 mb-6 shrink-0 flex flex-row items-start justify-between gap-4" data-test="project-header">
         <div class="flex flex-col min-w-0 flex-1">
-          <router-link :to="link('/projects')" class="self-start text-xs text-gray-500 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-zinc-100 mb-1" data-test="project-back">Projects</router-link>
-          <div class="flex items-center gap-2.5 min-w-0">
-            <ProjectIcon :icon="project.icon" :color="project.color" size="md" class="@min-[48rem]:w-5 @min-[48rem]:h-5" />
-            <h1 class="text-lg @min-[48rem]:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight" data-test="project-title">{{ project.name }}</h1>
+          <!-- The way back stands beside the name on a wide window, on the line
+               of the sidebar's arrow; on a phone above it. -->
+          <div class="flex flex-col md:flex-row md:items-center md:gap-2 md:h-[30px] min-w-0">
+            <router-link :to="link('/projects')" class="self-start md:self-auto md:shrink-0 text-xs text-gray-500 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-zinc-100 mb-1 md:mb-0" data-test="project-back">Projects</router-link>
+            <span class="hidden md:inline text-xs text-gray-300 dark:text-zinc-600" aria-hidden="true">/</span>
+            <div class="flex items-center gap-2.5 min-w-0">
+              <ProjectIcon :icon="project.icon" :color="project.color" size="md" class="@min-[48rem]:w-5 @min-[48rem]:h-5" />
+              <h1 class="text-lg @min-[48rem]:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight" data-test="project-title">{{ project.name }}</h1>
+            </div>
           </div>
           <!-- Its facts, each a control that saves it. -->
           <div class="mt-2 flex flex-wrap items-center gap-x-3 @min-[48rem]:gap-x-4 gap-y-1 min-w-0" data-test="project-props">
@@ -66,7 +71,9 @@
             </span>
           </div>
         </div>
-        <div class="shrink-0 flex items-center gap-1">
+        <!-- The tabs are 39px tall, so the row is 3.5px higher to be centred
+             beside the title. -->
+        <div class="shrink-0 flex items-center gap-1 @min-[48rem]:relative @min-[48rem]:-top-[3.5px]">
           <div :class="TITLE_ACTIONS" data-test="project-actions">
             <button type="button" :class="ICON_BUTTON" aria-label="Edit project" data-test="project-edit" @mouseenter="tip($event, 'Edit name, description, icon')" @mouseleave="tooltip.hide()" @click="editing = true">
               <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="PENCIL" /></svg>

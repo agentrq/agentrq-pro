@@ -13,7 +13,7 @@
   <div class="@container flex-1 min-w-0 flex flex-col h-full overflow-y-auto custom-scrollbar" data-test="team-projects">
     <div class="w-full px-4 py-2 mb-6 shrink-0 flex flex-row items-start justify-between gap-4">
       <div class="flex flex-col min-w-0 flex-1">
-        <h1 class="text-lg @min-[48rem]:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight">Projects</h1>
+        <h1 class="text-lg @min-[48rem]:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight md:@max-[48rem]:mt-[3.75px]">Projects</h1>
         <p class="text-xs text-gray-500 dark:text-zinc-400 mt-0.5 truncate">What the team is building, and how far each has come.</p>
       </div>
       <PageActionButton data-test="new-project" aria-label="New project" aria-keyshortcuts="c" class="@max-[40rem]:w-8 @max-[40rem]:px-0 @max-[40rem]:justify-center"
