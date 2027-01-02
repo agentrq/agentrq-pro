@@ -138,6 +138,30 @@ With `AGENTRQ_STRIPE_DELETE_CANCELED_DATA=true` in the environment of every serv
 - **What goes**: the workspaces, tasks, files, docs, agents and everything else in the account, as if the person had deleted it. It cannot be undone, so keep backups for as long as you want to be able to help somebody.
 - **What stays**: the person, how they sign in, their other organizations, and the billing records. With a new plan they start anew.
 
+## Following up on who has no subscription
+
+Off by default. With it on, **Plans → Follow up** shows the server's admins who has no subscription, and lets them write to one person at a time. Set these in the add-on's block, under **Config**, and restart the server:
+
+| Setting | What it is |
+|---|---|
+| `followUp` | Turns it on. |
+| `followUpReplyTo` | Where the answers go: one address that somebody reads. |
+| `followUpCompany`, `followUpAddress` | The company that sends the emails and its postal address, at the end of each. Without these three and email, **Write** is off and the page says what is missing. |
+| `followUpBcc` | Who gets a copy of each of these emails: up to 5 addresses, with commas between them. Empty for none. |
+| `followUpAlerts`, `followUpAlertsTo` | Sends an email to that address when somebody new is on the list: at most one an hour, several organizations together. It has no email address in it. |
+
+- **Who is on the list**: organizations that signed up and have no plan, also once a subscription or the plan that an admin gave has ended; that opened the payment page and did not finish; whose trial ends within 3 days; and in a trial to which no agent has ever connected, nor to another organization of whoever founded it, as far as the server's statistics say. Whoever subscribes leaves by themselves, and the note stays.
+- **Who is not**: those on the plan that an admin gives, until it ends (their number is below the list), deleted ones, those without a decision, and people who were only invited.
+- **For each** there is a note in plain text, when and by which admin they were contacted, and **Done**, which ends once a new reason comes.
+- **Find people** looks for email addresses, names, and ids of accounts or organizations, up to 100 at once, among all accounts. Whoever it finds that is not on the list is shown with where they stand, such as "has a subscription", and can be written to by the same rules.
+- **`{{name}}`** in the subject or the text becomes the person's first name. Without one that can be used, "Hi {{name}}," becomes "Hi,". Anything else in `{{ }}` is refused before the email is sent.
+- **A copy** goes out after the person's email, to the addresses of `followUpBcc` or those that the admin writes for this one email. The person does not see it, and it has no link to unsubscribe. When it fails the person's email still counts as sent, and the admin is told.
+- **Nothing is sent by itself.** One click on **Send email** is one email to one person. Who was contacted in the last 14 days is said before, and of two admins who write at once only one sends.
+- **Every such email has a link to unsubscribe**, which works without signing in. Opening it only asks; the button, or that of a mail program (RFC 8058), unsubscribes. It counts for the address, in every organization and after a new sign-up. Emails that an account needs still come.
+- **One choice for these emails and AgentRQ's own news**, in each person's settings under **Notifications → Emails from our team**: on until they unsubscribe or turn it off. So with `followUp` on and set up, a news email that an admin sends under **Email** in the config goes to everybody who has not said no, where it otherwise goes only to who turned it on. Whoever had turned the news off before, there or with the link in one, stays out of both, and either link ends both. News ends with the same company and postal address, and while one of these settings is missing none can be sent. An admin can turn it off for somebody who asks, also for an address without an account, and only the person, signed in, can turn it on again. Whoever signs up reads in one line that they may get such emails. Nothing of this shows while `followUp` is off.
+- **What is kept**: the note, when they were contacted and when it was done go with the organization, and are in the person's own export of their data, the note too. So is since when they have the choice, and when and how they last turned it off or on; this goes with their account. That an address unsubscribed is kept with no end, also after the account is deleted, as otherwise a new sign-up would be written to again. It is kept as a hash made with a key of the server's, not as the address.
+- **The audit log** has every look at the list, search, change, preview, email and copy, and every time that somebody is unsubscribed or turns the emails on again, without the text and without the address.
+
 ## Plans
 
 The plans are the add-on's own: it starts with **Free**, which only an admin gives, and **Pro**, a draft that nobody can buy yet.

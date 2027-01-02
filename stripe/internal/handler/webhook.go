@@ -14,6 +14,7 @@ import (
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq-pro/stripe/internal/controller"
+	"github.com/agentrq/agentrq-pro/stripe/internal/controller/followup"
 	"github.com/agentrq/agentrq-pro/stripe/internal/entity"
 	"github.com/agentrq/agentrq-pro/stripe/internal/mapper"
 	"github.com/agentrq/agentrq/backend/addon"
@@ -37,12 +38,24 @@ type Params struct {
 	Identity func(c fiber.Ctx) addon.Identity
 	// AccountID is that of the account they work on, as addon.Host has it.
 	AccountID func(c fiber.Ctx) string
+	// PersonID is the admin's id on an admin route, as addon.Host has it.
+	PersonID func(c fiber.Ctx) string
+	// FollowUp has the admins follow up on those without a subscription, and On
+	// is whether they do.
+	FollowUp   followup.Controller
+	FollowUpOn bool
 }
 
 // Public registers the routes that nobody signs in for. A webhook proves by
-// its signature that it is Stripe's.
+// its signature that it is Stripe's, and who unsubscribes by the link they have,
+// which works also once the admins do not follow up any more.
 func Public(p Params) func(fiber.Router) {
-	return func(r fiber.Router) { r.Post(webhookPath, p.webhook) }
+	return func(r fiber.Router) {
+		r.Post(webhookPath, p.webhook)
+		r.Get(unsubscribePath, p.askUnsubscribe)
+		r.Post(unsubscribePath, p.unsubscribe)
+		r.Get(offeredPath, p.offered)
+	}
 }
 
 func (p Params) webhook(c fiber.Ctx) error {

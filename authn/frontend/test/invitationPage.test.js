@@ -5,7 +5,7 @@
 /** The page behind an invitation: nobody joins without having said yes. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createApp, nextTick } from 'vue'
+import { createApp, h, nextTick } from 'vue'
 import { forgetUser } from '../../../agentrq/frontend/src/api'
 import addOn from '../index.js'
 import InvitationPage from '../components/InvitationPage.vue'
@@ -13,6 +13,8 @@ import { goToAccount } from '../account.js'
 import { acceptInvitation, askLater, declineInvitation } from '../api.js'
 import { NOT_NOW } from '../words.js'
 
+// The line of another add-on on what signing up means.
+vi.mock('../../../agentrq/frontend/src/addons', () => ({ signUpNotes: () => [{ render: () => h('p', { 'data-test': 'note' }, 'We may write.') }] }))
 vi.mock('../account.js', () => ({ goToAccount: vi.fn(async () => {}) }))
 
 const settled = async () => {

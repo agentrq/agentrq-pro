@@ -279,3 +279,6 @@ func HoldPerson(tx *gorm.DB, personID int64) error {
 	}
 	return err
 }
+
+// People selects the id, name and address of every account that is not deleted.
+func People(db *gorm.DB) *gorm.DB { return active(db).Select("id", "name", "email") }

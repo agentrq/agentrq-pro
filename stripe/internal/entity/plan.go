@@ -130,6 +130,8 @@ type Plans struct {
 	// FreeEndsForAll is whether that is the date of all that have it, as both
 	// were counted at once.
 	FreeEndsForAll bool
+	// FollowUp is whether the admins follow up on those without a subscription.
+	FollowUp bool
 }
 
 // PlanInUse is a plan with how many organizations are on it.

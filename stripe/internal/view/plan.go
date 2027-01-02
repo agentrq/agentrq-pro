@@ -60,6 +60,8 @@ type (
 		FreeEndsAt     *time.Time `json:"freeEndsAt,omitempty"`
 		FreeEnding     int64      `json:"freeEnding,omitempty"`
 		FreeEndsForAll bool       `json:"freeEndsForAll,omitempty"`
+		// FollowUp is whether the admins follow up on those without a subscription.
+		FollowUp bool `json:"followUp,omitempty"`
 	}
 
 	// DecideResponse is the plans after a decision, and how many organizations

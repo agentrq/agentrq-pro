@@ -575,3 +575,39 @@
 - **One that ends only after another payment counts as running** (`PaysAgain`):
   cancelling moves its end to the paid day. Tried in the sandbox with Managed
   Payments, as was cancelling twice and taking it back.
+- **The list to follow up on is made at each look, from the subscriptions**
+  (`LeadFacts.Reasons`): only what an admin wrote is stored. That a payment page
+  is over is known by `CheckoutPlanID` being 0, which a webhook or the look at
+  Stripe every few minutes sets. Do not go by `PayableUntil` alone: it may have
+  been paid, with the webhook missed.
+- **An admin's id in `addon_stripe_leads` is called `...AdminID`**, not `...By`:
+  an admin is no account, and would move with an account's id reset.
+- **Who is written to is written down before the email goes** (`claim`), with the
+  person held: after it two clicks would send two. Only a mail server that
+  certainly did not take it puts that back (`ErrMaybeSent` does not), and not in
+  the time the email had: that may be over.
+- **Without the key of `addon_stripe_mail_keys` nobody is written to**: who
+  unsubscribed is known only by a hash made with it. Never make a new one while
+  there is a row, nor take an error for "nobody unsubscribed".
+- **The page to unsubscribe is there also with `followUp` off**: links that are
+  out have to work. Its GET changes nothing, as mail scanners open links.
+- **A copy is an email of its own, after the person's** (`copies`), never a Bcc
+  of theirs: an address that the mail server refuses would fail both, and the
+  copy would carry the person's link to unsubscribe. It never puts `claim` back.
+- **Whoever is on no list is written to only with `found`**: without it a page
+  left open would offer a plan to somebody who has subscribed since.
+- **The unsubscribe and AgentRQ's news setting are one choice** (`addon.News`):
+  a no here is written there too (`noNews`), and one from there here (`carry`,
+  each round and before an email goes). Both are kept: the setting goes with the
+  account, the hash stays, and holds for addresses without one.
+- **AgentRQ asks here before it saves that somebody turned the emails on**, so
+  `carry` may still read the old no: for a while (`justNow`) their word counts,
+  asked while the person is held. A no counts for the address, unless another
+  account with it turned the emails on by itself.
+- **The search compares in Go, not with `LOWER`**: SQLite's leaves letters beyond
+  ASCII, and so does Postgres in some locales.
+- **The unsubscribe decides, not `addon_stripe_mail_people`**: that one holds
+  only when and how, and goes with the account. What a search was for is in no
+  URL and no log line.
+- **The first look of the emails to the admin sends none**, nor one after a day
+  without: all who are on the list then are taken as told (`begin`).

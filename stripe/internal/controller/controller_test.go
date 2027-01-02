@@ -573,7 +573,7 @@ func startOn(t *testing.T, d gorm.Dialector) *world {
 	conns, err := db.DB()
 	must(t, err)
 	t.Cleanup(func() { _ = conns.Close() })
-	must(t, db.AutoMigrate(authn.AddOn.Models...), db.AutoMigrate(&model.Subscription{}, &model.Plan{}, &model.Product{}, &model.Price{}, &model.Record{}, &model.Trial{}, &model.Consent{}, &model.Notice{}),
+	must(t, db.AutoMigrate(authn.AddOn.Models...), db.AutoMigrate(&model.Subscription{}, &model.Plan{}, &model.Product{}, &model.Price{}, &model.Record{}, &model.Trial{}, &model.Consent{}, &model.Notice{}, &model.MailPerson{}, &model.Lead{}),
 		db.Create(&[]model.Price{
 			{ID: stripetest.SeatPrice, PlanID: entity.PlanPro, Item: model.ItemSeat}, {ID: stripetest.AgentPrice, PlanID: entity.PlanPro, Item: model.ItemAgent},
 		}).Error)

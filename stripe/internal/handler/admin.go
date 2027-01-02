@@ -35,6 +35,9 @@ func Admin(p Params) func(fiber.Router) {
 		r.Put("/free/keep", p.keepFree)
 		r.Get("/canceled", p.canceled)
 		r.Get("/canceled/:id/contents", p.canceledContents)
+		if p.FollowUpOn {
+			p.followUp(r)
+		}
 	}
 }
 
@@ -109,6 +112,7 @@ func (p Params) answerAs(c fiber.Ctx, do func(ctx context.Context) error, toView
 	if err != nil {
 		return failed(c, err)
 	}
+	plans.FollowUp = p.FollowUpOn
 	return c.JSON(toView(plans))
 }
 

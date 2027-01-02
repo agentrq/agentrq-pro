@@ -546,7 +546,7 @@ func (r *repository) ForgetPerson(ctx context.Context, userID int64) error {
 }
 
 func (r *repository) SaveAccountID(ctx context.Context, oldID, newID int64) error {
-	return accountid.Move(r.conn(ctx), oldID, newID, accountid.Columns(&model.Subscription{}, &model.Trial{}, &model.Consent{}))
+	return accountid.Move(r.conn(ctx), oldID, newID, accountid.Columns(&model.Subscription{}, &model.Trial{}, &model.Consent{}, &model.Lead{}, &model.MailPerson{}))
 }
 
 func (r *repository) GetByOrganization(ctx context.Context, id int64) (model.Subscription, error) {
