@@ -61,6 +61,7 @@ import {
 } from '../useTeamMode';
 import { useWorkspaceStore } from '../../../agentrq/frontend/src/stores/workspaceStore';
 import { useToasts } from '../../../agentrq/frontend/src/composables/useToasts';
+import { ShellPart, useAddressRoute } from '../../../agentrq/frontend/src/composables/useAddressRoute';
 import shell from '../shell';
 import { routes, createAgentRQApp } from '../../../agentrq/frontend/src/app';
 
@@ -771,6 +772,47 @@ describe('useTeamMode', () => {
     await mode.leaveTeam();
 
     expect(toasts.value.at(-1).message).toBe("You're no longer in that team");
+    app.unmount();
+  });
+
+  it('goes back once the first page is open, as going home before would count as arriving', async () => {
+    let open;
+    const page = new Promise((resolve) => { open = () => resolve({ render: () => null }); });
+    const history = createMemoryHistory();
+    history.replace('/teams/tm1/tasks/active');
+    const router = createRouter({ history, routes: [{ path: '/:p(.*)*', component: () => page }] });
+    const visits = [];
+    router.beforeEach((to, from) => { visits.push({ to: to.path, arriving: from.matched.length === 0 }); });
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    let mode;
+    const Sidebar = { setup() { mode = useTeamMode(); return () => null; } };
+    const app = createApp({ setup() { useAddressRoute(); return () => h(ShellPart, { is: Sidebar }); } });
+    app.use(router).use(pinia).mount(document.createElement('div'));
+    expect(mode.teamId.value).toBe('tm1');
+
+    const left = mode.leaveTeam();
+    await vi.waitFor(() => expect(visits).toHaveLength(1));
+    open();
+    await left;
+
+    expect(visits).toEqual([
+      { to: '/teams/tm1/tasks/active', arriving: true },
+      { to: '/', arriving: false },
+    ]);
+    expect(router.currentRoute.value.fullPath).toBe('/');
+    app.unmount();
+  });
+
+  it('does and says nothing when it is back at Me already', async () => {
+    const { mode, router, app } = await mountAt('/tasks/active');
+    const { toasts } = useToasts();
+    const said = toasts.value.length;
+
+    await mode.leaveTeam();
+
+    expect(toasts.value).toHaveLength(said);
+    expect(router.currentRoute.value.fullPath).toBe('/tasks/active');
     app.unmount();
   });
 

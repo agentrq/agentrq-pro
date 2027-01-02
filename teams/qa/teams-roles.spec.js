@@ -170,7 +170,7 @@ test('a stranger gets nothing; any member can invite, rename, remove, leave and 
   await expect(owner.getByText(/You're no longer in/)).toBeVisible()
   // Me opens on their own tasks: the one they had shared is theirs still, in
   // their own workspace. Of the team's, nothing is left on the page.
-  await expect(owner).toHaveURL(/\/tasks\/active$/)
+  await expect(owner).toHaveURL((url) => url.pathname === '/tasks/active')
   const kept = owner.getByRole('heading', { name: title })
   await expect(kept).toHaveCount(1)
   await expect(kept.locator('xpath=preceding::*[@data-test="section-workspace"][1]'), 'the workspace it is under').toHaveText(workspace.name)
