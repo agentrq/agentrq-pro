@@ -44,7 +44,9 @@ type (
 	}
 
 	// Kept is a workspace that stays beside one of the same name, and why.
-	Kept struct{ Name, Why string }
+	// OtherName is what the one there is called from then on, if it is a
+	// supervisor: an account has one. "" keeps its name.
+	Kept struct{ Name, Why, OtherName string }
 
 	// AccountMove is everything of the account From on its way to the account To.
 	AccountMove struct {

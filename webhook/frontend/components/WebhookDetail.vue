@@ -84,9 +84,9 @@
       <div v-else-if="state === 'replaced'" data-test="webhook-replaced-banner" :class="[BANNER, 'bg-amber-50 dark:bg-amber-500/10 border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-200']">
         <svg class="w-4 h-4 shrink-0 mt-px" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495ZM10 5a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 10 5Zm0 9a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z" clip-rule="evenodd" /></svg>
         <span>
-          <strong>Turned off: a newer webhook sends to this address.</strong>
-          It was added while this one was out of the list, after the workspace got a new id. With both on, your endpoint would get events twice.
-          To use this one instead, turn the newer one off first.
+          <strong>Turned off: another webhook sends to this address.</strong>
+          The two came together when the workspace got a new id or was merged with another one. With both on, your endpoint would get events twice.
+          To use this one instead, turn the other one off first.
         </span>
       </div>
 

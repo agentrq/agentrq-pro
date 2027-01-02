@@ -42,6 +42,7 @@ describe('moving everything to another organization', () => {
       if (url.includes('/workspaces')) return res(200, state.workspaces)
       if (url.endsWith('/organization')) return res(200, { organization })
       if (init?.method === 'POST') {
+        if (state.lost) { state.lost(); throw new TypeError('Failed to fetch') }
         state.asked.push([url.replace(/.*\/api\/v1/, ''), new Headers(init.headers).get('X-Requested-With'), JSON.parse(init.body)])
         if (state.refused) return res(409, { error: { message: state.refused } })
         state.move = { state: 'stopping', accountId: '8' }
@@ -142,15 +143,15 @@ describe('moving everything to another organization', () => {
 
   it('lists what is merged and what is not, agrees to just that, and says it once all is there', async () => {
     state.preview.merges = [api, fix, web]
-    state.preview.apart = [{ name: 'docs', why: 'It is shared.' }]
+    state.preview.apart = [{ name: 'docs', why: 'It is shared.' }, { name: 'supervisor', why: 'It is shared.', otherName: 'Supervisor (Acme)' }]
     await open()
     await look()
     expect(said('move-everything-merges')).toContain('2 workspaces are merged with the one of the same name there.')
-    expect(said('move-everything-merges')).toContain('with the settings of yours from here. This can’t be undone.')
+    expect(said('move-everything-merges')).toContain('with the settings of yours from here. If both have a Slack channel or Git Sync, that of the one there ends. This can’t be undone.')
     const [first, second] = [...document.querySelectorAll('[data-test="move-everything-merge"]')].map((li) => li.textContent.replace(/\s+/g, ' ').trim())
     expect(first).toBe('apiIts agent runs every command without asking, from then on also for the tasks of the one there.Its webhooks send both. Fork fixIt has a webhook.')
     expect(second).toBe('web')
-    expect(said('move-everything-apart')).toBe('Not merged, so you have two of the same name there:docs: It is shared.')
+    expect(said('move-everything-apart')).toBe('Not merged, so you have both there:docs: It is shared.supervisor: It is shared. The one there becomes an ordinary workspace called Supervisor (Acme).')
     expect(one('move-everything-changed')).toBeNull()
 
     await agree()
@@ -200,7 +201,7 @@ describe('moving everything to another organization', () => {
     state.refused = 'the list has changed'
     state.preview = { ...state.preview, merges: [web, api] }
     await agree()
-    expect(said('move-everything-changed')).toContain('so nothing was moved')
+    expect(said('move-everything-changed')).toBe('Nothing was moved. The list has changed. This is what would be merged now.')
     expect(document.querySelectorAll('[data-test="move-everything-merge"]')).toHaveLength(2)
     expect(one('move-everything-refused')).toBeNull()
     // The name has to be typed again.
@@ -213,8 +214,36 @@ describe('moving everything to another organization', () => {
     state.move = { state: 'failed', accountId: '8', why: 'the list has changed' }
     state.preview = { ...state.preview, merges: [api] }
     await later()
-    expect(said('move-everything-changed')).toContain('so nothing was moved')
+    expect(said('move-everything-changed')).toBe('Nothing was moved. The list has changed. This is what would be merged now.')
     expect(sessionStorage.getItem(MERGED_KEY)).toBeNull()
+  })
+
+  it('follows a move whose beginning it was not told of, and claims nothing where it cannot know', async () => {
+    state.preview.merges = [web]
+    await open()
+    await look()
+    state.lost = () => { state.move = { state: 'stopping', accountId: '8' } }
+    await agree()
+    expect(said('move-everything-progress')).toContain('moves to Acme')
+    expect(JSON.parse(sessionStorage.getItem(MERGED_KEY)).names).toEqual(['web'])
+    app.unmount()
+    page.remove()
+
+    // Over by the time it asks, or not to be read: all may be there, and the
+    // list, which is empty then, is no reason to say that nothing was moved.
+    for (const move of [{ state: 'moved', accountId: '8' }, null]) {
+      state.move = { state: '' }
+      state.preview.merges = [web]
+      await open()
+      await look()
+      state.lost = () => { state.move = move; state.preview = { ...state.preview, merges: [] } }
+      await agree()
+      expect(said('move-everything-refused')).toBe('Failed to fetch. Everything may have moved all the same: look at your workspaces in both organizations before you try again.')
+      expect(one('move-everything-changed')).toBeNull()
+      expect(one('move-everything-look').disabled).toBe(false)
+      app.unmount()
+      page.remove()
+    }
   })
 
   it('says why it failed when the list is the same, or cannot be read', async () => {

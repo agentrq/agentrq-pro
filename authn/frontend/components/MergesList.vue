@@ -11,6 +11,7 @@
     <p>
       <span class="text-black dark:text-white font-semibold">{{ amount(whole.length, 'workspace') }} {{ whole.length === 1 ? 'is' : 'are' }} merged</span>
       with the one of the same name there. What both have, such as tasks, memories and skills, is then in one workspace, with the settings of yours from here.
+      If both have a Slack channel or Git Sync, that of the one there ends.
       <span class="text-black dark:text-white font-semibold">This can’t be undone.</span>
     </p>
     <ul class="mt-1 list-disc pl-5 max-h-48 overflow-y-auto space-y-1" tabindex="0" aria-label="Workspaces that are merged">
@@ -27,9 +28,9 @@
     </ul>
   </div>
   <div v-if="apart.length" data-test="move-everything-apart">
-    <p>Not merged, so you have two of the same name there:</p>
+    <p>Not merged, so you have both there:</p>
     <ul class="mt-1 list-disc pl-5 max-h-40 overflow-y-auto" tabindex="0" aria-label="Workspaces that are not merged">
-      <li v-for="(k, i) in apart" :key="i" class="break-words"><span class="font-semibold text-black dark:text-white">{{ k.name }}</span>: {{ k.why }}</li>
+      <li v-for="(k, i) in apart" :key="i" class="break-words"><span class="font-semibold text-black dark:text-white">{{ k.name }}</span>: {{ k.why }}<template v-if="k.otherName"> The one there becomes an ordinary workspace called <span class="font-semibold text-black dark:text-white">{{ k.otherName }}</span>.</template></li>
     </ul>
   </div>
 </template>
@@ -39,7 +40,7 @@ import { computed } from 'vue'
 import { amount } from '../words'
 
 // As the server lists them: [{ workspaceId, name, forkOfId?, allowsAll, says }]
-// and [{ name, why }].
+// and [{ name, why, otherName? }].
 const props = defineProps({ merges: { type: Array, required: true }, apart: { type: Array, required: true } })
 
 const whole = computed(() => props.merges.filter((m) => !m.forkOfId))

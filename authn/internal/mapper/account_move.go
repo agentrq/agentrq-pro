@@ -30,7 +30,7 @@ func MergesToEntity(m accountmove.Merges) ([]entity.Merge, []entity.Kept) {
 		merges[i] = entity.Merge{WorkspaceID: one.WorkspaceID, OtherID: one.OtherID, Name: one.Name, ForkOfID: one.ForkOfID, AllowsAll: one.AllowsAll, Says: one.Says}
 	}
 	for i, k := range m.Apart {
-		apart[i] = entity.Kept(k)
+		apart[i] = entity.Kept{Name: k.Name, Why: k.Why}
 	}
 	return merges, apart
 }

@@ -46,7 +46,7 @@ func accountMovesOf(w *town, moved *[]string, why ...string) AccountMoves {
 			return []entity.Staying{{Title: "Teams", Names: []string{fmt.Sprint(from)}}}, w.call("Stays")
 		},
 		Merges: func(_ context.Context, from, to int64) ([]entity.Merge, []entity.Kept, error) {
-			return []entity.Merge{{WorkspaceID: from, OtherID: to, Name: "api"}}, []entity.Kept{{Name: "web", Why: "Shared."}}, w.call("Merges")
+			return []entity.Merge{{WorkspaceID: from, OtherID: to, Name: "api"}}, []entity.Kept{{Name: "web", Why: "Shared."}, {Name: "supervisor", Why: "Shared."}}, w.call("Merges")
 		},
 		Refuses: func(context.Context, int64, int64) ([]string, error) { return why, w.call("Refuses") },
 	})
@@ -66,7 +66,7 @@ func TestEverythingIsMovedToAnotherOrganization(t *testing.T) {
 		t.Fatalf("previewed %+v, %v", preview, err)
 	}
 	merges := fmt.Sprintf("[{%d %d api 0 false []}]", bob, bobThere)
-	if fmt.Sprint(preview.Merges, preview.Apart) != merges+" [{web Shared.}]" {
+	if fmt.Sprint(preview.Merges, preview.Apart) != merges+" [{web Shared. } {supervisor Shared. Supervisor (Acme)}]" {
 		t.Errorf("would merge %+v, and not %+v", preview.Merges, preview.Apart)
 	}
 	if err := m.Start(ctx, by, bobThere, preview.Name+"x", preview.Merges); !errors.Is(err, ErrNameNotTyped) || len(moved) != 0 {

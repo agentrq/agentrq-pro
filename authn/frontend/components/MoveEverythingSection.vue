@@ -33,7 +33,7 @@
     <DeleteModal :show="!!plan" title="Move everything?" :confirm-text="plan?.name" confirm-label="Move everything" @close="plan = null" @confirm="start">
       <template #icon><svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 8l4 4m0 0l-4 4m4-4H3" /></svg></template>
       <template v-if="plan">
-        <p v-if="plan.changed" data-test="move-everything-changed" role="alert" class="text-black dark:text-white font-semibold">What would be merged has changed since you looked, so nothing was moved. This is how it is now.</p>
+        <p v-if="plan.failed" data-test="move-everything-changed" role="alert" class="text-black dark:text-white font-semibold">Nothing was moved. {{ plan.failed }} This is what would be merged now.</p>
         <p data-test="move-everything-goes">{{ plan.workspaces }}, archived ones and forks too, and all else that is yours here move to <span class="text-black dark:text-white font-semibold break-words">{{ plan.name }}</span>. Your supervisor becomes the one there.</p>
         <MergesList :merges="plan.merges" :apart="plan.apart" />
         <div data-test="move-everything-machines">
@@ -91,9 +91,9 @@ let agreed = null
 // What the add-ons say of them is not what the server compares.
 const compared = (merges) => JSON.stringify(merges.map(({ says, ...m }) => m))
 
-// Shows what would happen. why is what the server said as it did not move: if
-// other workspaces would be merged by now that is why, and the person is asked
-// again, with the new list.
+// Shows what would happen. why is what the server said as it did not move, which
+// the person reads. If other workspaces would be merged by now, they are asked
+// again with the new list.
 async function ask(why = '') {
   busy.value = true
   refusals.value = []
@@ -104,7 +104,7 @@ async function ask(why = '') {
     const changed = !!why && compared(preview.merges) !== compared(agreed.merges)
     if (preview.refusals.length) refusals.value = preview.refusals.map(sentence)
     else if (why && !changed) refusals.value = [sentence(why)]
-    else plan.value = { ...preview, changed, closed, machines: machines || [], workspaces: closed ? 'All your workspaces' : amount((workspaces || []).length, 'workspace') }
+    else plan.value = { ...preview, failed: why && sentence(why), closed, machines: machines || [], workspaces: closed ? 'All your workspaces' : amount((workspaces || []).length, 'workspace') }
   } catch (err) {
     refusals.value = [sentence(why || err.message)]
   }
@@ -122,7 +122,14 @@ async function start() {
   try {
     await moveEverything(to.value, name, merges)
   } catch (err) {
-    return ask(err.message)
+    // A server that refuses it says so. Without that it may have begun, and all
+    // may be there by now.
+    if (err.status < 500) return ask(err.message)
+    if ((await fetchMove().catch(() => null))?.state !== 'stopping') {
+      refusals.value = [`${sentence(err.message)} Everything may have moved all the same: look at your workspaces in both organizations before you try again.`]
+      busy.value = false
+      return
+    }
   }
   keepMerged(to.value, merges.map((m) => m.name))
   busy.value = false

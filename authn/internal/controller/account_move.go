@@ -95,6 +95,11 @@ func (a *accountMoves) Preview(ctx context.Context, by entity.Acting, to int64) 
 	if out.Merges, out.Apart, err = a.Merges(ctx, by.AccountID, to); err != nil {
 		return entity.MovePreview{}, err
 	}
+	for i := range out.Apart {
+		if out.Apart[i].Name == supervisorName {
+			out.Apart[i].OtherName = supervisorOf(place.Name)
+		}
+	}
 	return out, nil
 }
 
@@ -163,6 +168,10 @@ func (a *accountMoves) Start(ctx context.Context, by entity.Acting, to int64, na
 		Str("user_id", monoflake.ID(by.PersonID).String()).Int("merges", len(merges)).Msg("the move of everything of an account to another organization began")
 	return nil
 }
+
+// supervisorName is the name by which AgentRQ knows an account's supervisor
+// workspace.
+const supervisorName = "supervisor"
 
 // supervisorOf is what the supervisor that was in the organization called name
 // is called beside the one that comes.

@@ -215,7 +215,7 @@ test.describe('sign-in', () => {
     // again, and nothing has moved.
     await there('/workspaces', { workspace: { name: 'Dye', description: 'Green' } })
     await agree()
-    await expect(dialog.getByTestId('move-everything-changed')).toContainText('nothing was moved')
+    await expect(dialog.getByTestId('move-everything-changed')).toContainText('Nothing was moved')
     await expect(merges.filter({ hasText: 'Dye' })).toHaveCount(1)
     await narrow()
     await agree()

@@ -129,7 +129,7 @@ describe('a webhook\'s page', () => {
     api.getWebhook.mockResolvedValue({ webhook: hook({ enabled: false, disabledReason: 'replaced' }) })
     const { el } = await mountDetail()
     expect(text(q(el, 'webhook-state'))).toBe('Off: replaced')
-    expect(text(q(el, 'webhook-replaced-banner'))).toContain('turn the newer one off first')
+    expect(text(q(el, 'webhook-replaced-banner'))).toContain('turn the other one off first')
   })
 
   it('turns it off, then on again after its endpoint passes the check', async () => {

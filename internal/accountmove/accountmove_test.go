@@ -12,6 +12,8 @@ import (
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/utils/tests"
+
+	"github.com/agentrq/agentrq-pro/internal/columns/columnstest"
 )
 
 // What each add-on says is told together, Teams' before Projects', and a list
@@ -19,7 +21,7 @@ import (
 func TestWhatTheAddOnsSay(t *testing.T) {
 	t.Cleanup(func() { parts = map[string]Part{} })
 	ctx, down := context.Background(), errors.New("down")
-	db, err := gorm.Open(tests.DummyDialector{})
+	db, err := columnstest.Open(tests.DummyDialector{})
 	if err != nil {
 		t.Fatal(err)
 	}

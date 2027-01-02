@@ -107,7 +107,7 @@ export function moveWorkspace(workspaceId, accountId) {
   return post(`/organization/workspaces/${enc(workspaceId)}/move`, 'Failed to move the workspace', { accountId })
 }
 
-/** What moving everything to that account would leave, and why it cannot: `{ name, refusals, staying: [{ title, names }], merges: [{ workspaceId, otherId, name, forkOfId?, allowsAll, says }], apart: [{ name, why }] }`. */
+/** What moving everything to that account would leave, and why it cannot: `{ name, refusals, staying: [{ title, names }], merges: [{ workspaceId, otherId, name, forkOfId?, allowsAll, says }], apart: [{ name, why, otherName? }] }`. */
 export function previewMove(accountId) {
   return apiCall(`/organization/move/${enc(accountId)}`, 'Failed to look up what would move')
 }

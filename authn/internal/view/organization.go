@@ -105,9 +105,11 @@ type Merge struct {
 }
 
 // Kept is a workspace that stays beside one of the same name, and why.
+// OtherName is what the one there is called then, if that changes.
 type Kept struct {
-	Name string `json:"name"`
-	Why  string `json:"why"`
+	Name      string `json:"name"`
+	Why       string `json:"why"`
+	OtherName string `json:"otherName,omitempty"`
 }
 
 // Staying is one list of what stays with the organization that is left.

@@ -35,10 +35,11 @@ func TestMergesComeBackAsTheyWere(t *testing.T) {
 		Merged: []accountmove.Merge{{WorkspaceMerge: said[0], Says: []string{"Sends."}}, {WorkspaceMerge: said[1]}},
 		Apart:  []accountmove.Kept{{Name: "web", Why: "Shared."}},
 	})
+	apart = append(apart, entity.Kept{Name: "supervisor", Why: "Shared.", OtherName: "Supervisor (Acme)"})
 	page := MovePreviewToView(entity.MovePreview{Merges: merges, Apart: apart})
 	got, err := json.Marshal(page)
 	want := `{"name":"","refusals":[],"staying":[],"losesGitLab":false,"merges":[{"workspaceId":"00000000005","otherId":"00000000006","name":"api","allowsAll":true,"says":["Sends."]},` +
-		`{"workspaceId":"00000000007","otherId":"00000000008","name":"fix","forkOfId":"00000000005","allowsAll":false,"says":[]}],"apart":[{"name":"web","why":"Shared."}]}`
+		`{"workspaceId":"00000000007","otherId":"00000000008","name":"fix","forkOfId":"00000000005","allowsAll":false,"says":[]}],"apart":[{"name":"web","why":"Shared."},{"name":"supervisor","why":"Shared.","otherName":"Supervisor (Acme)"}]}`
 	if err != nil || string(got) != want {
 		t.Errorf("%s, %v, want %s", got, err, want)
 	}

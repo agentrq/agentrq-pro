@@ -97,7 +97,7 @@ func workspaceMoved(tx *gorm.DB, workspaceID, _, to int64) error {
 
 func workspaceMerged(tx *gorm.DB, _, workspaceID, otherID int64) error {
 	ctx, r := repository.In(tx)
-	return webhookctrl.WorkspaceMerged(ctx, r, workspaceID, otherID)
+	return webhookctrl.WorkspaceMerged(ctx, r, workspaceID, otherID, time.Now())
 }
 
 func webhooksMerging(tx *gorm.DB, merges []addon.WorkspaceMerge) ([]accountmove.Word, error) {
