@@ -13,11 +13,11 @@
       <div class="w-full px-4 py-2 mb-6 shrink-0 flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
         <div class="min-w-0 flex-1 basis-60">
           <h1 class="text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 break-words leading-tight">
-            <template v-if="plan || canceled"><button type="button" data-test="plans-back" :disabled="saving" class="text-quiet hover:text-ink rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25" @click="open()">Plans</button><span aria-hidden="true" class="mx-1.5 text-quiet">/</span></template>{{ title }}
+            <template v-if="plan || others"><button type="button" data-test="plans-back" :disabled="saving" class="text-quiet hover:text-ink rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25" @click="open()">Plans</button><span aria-hidden="true" class="mx-1.5 text-quiet">/</span></template>{{ title }}
           </h1>
           <p class="text-xs text-gray-500 dark:text-zinc-400 mt-0.5">{{ about }}</p>
         </div>
-        <PageActionButton v-if="answer && !plan && !canceled" data-test="plan-new" @click="open('new')">New plan</PageActionButton>
+        <PageActionButton v-if="answer && !plan && !others" data-test="plan-new" @click="open('new')">New plan</PageActionButton>
         <button v-else-if="plan?.state === 'given' && !ending" type="button" data-test="plan-end-free" :disabled="saving" :class="COMPACT_SECONDARY_BUTTON" class="shrink-0" @click="router.push({ query: { plan: plan.id, ending: 1 } })">End {{ plan.name }}</button>
         <div v-else-if="plan?.id && plan.state !== 'given'" class="flex gap-2 shrink-0">
           <button v-if="!plan.organizations" type="button" data-test="plan-delete" :disabled="saving" :class="COMPACT_SECONDARY_BUTTON" @click="deleting = true">Delete</button>
@@ -37,6 +37,7 @@
           @saved="saved" @stored="answer = $event" @saving="saving = $event" @copy="copy" @close="open()" @reload="reload" @signed-out="signedOut" />
 
         <CanceledList v-else-if="canceled" @signed-out="signedOut" />
+        <LeadList v-else-if="followUp" @signed-out="signedOut" />
 
         <!-- The page itself does not scroll. -->
         <div v-else data-test="plans-list" class="flex-1 min-h-0 overflow-y-auto -mx-1 px-1 pb-1 space-y-4">
@@ -71,6 +72,12 @@
                 </button>
               </li>
             </ul>
+          </section>
+          <section v-if="answer.followUp" :class="BOX" class="px-4 sm:px-8 py-1">
+            <button type="button" data-test="plans-follow-up" class="w-full py-2 min-h-11 text-left flex items-center justify-between gap-6 outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25 rounded-sm" @click="router.push({ query: { followUp: 1 } })">
+              <span class="text-sm/6 font-semibold text-ink">Follow up</span>
+              <span class="text-xs/5 text-quiet text-right">Who has no subscription yet</span>
+            </button>
           </section>
           <section v-if="answer.canceled" :class="BOX" class="px-4 sm:px-8 py-1">
             <button type="button" data-test="plans-canceled" class="w-full py-2 min-h-11 text-left flex items-center justify-between gap-6 outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25 rounded-sm" @click="router.push({ query: { canceled: 1 } })">
@@ -122,6 +129,7 @@ import { fetchDefaults } from '../../../limits/frontend/api'
 import { decide, deletePlan, fetchPlans } from '../adminApi'
 import CanceledList from '../components/CanceledList.vue'
 import FreeEnding from '../components/FreeEnding.vue'
+import LeadList from '../components/LeadList.vue'
 import PlanForm from '../components/PlanForm.vue'
 import { plural } from '../money'
 import { copyOf, deletesFrom, freeEnds, freeKeeps, fromTomorrow, NEW, prices, STATES, toForm } from '../plans'
@@ -133,7 +141,7 @@ const route = useRoute()
 const router = useRouter()
 const { addToast, notifyError } = useToasts()
 const { read, waiting } = useServerWait()
-// { plans, lacks, undecided, reopened, waiting, unknownPrice, canceled, freeEndsAt, freeEnding, freeEndsForAll }, null until they are read.
+// { plans, lacks, undecided, reopened, waiting, unknownPrice, canceled, freeEndsAt, freeEnding, freeEndsForAll, followUp }, null until they are read.
 const answer = ref(null)
 // The Limits add-on's answer, null while it is off.
 const limits = ref(null)
@@ -158,10 +166,15 @@ const plan = computed(() => {
 const ending = computed(() => plan.value?.state === 'given' && !!route.query.ending)
 // Whether it is about those whose subscription ended.
 const canceled = computed(() => !plan.value && !!route.query.canceled)
-const title = computed(() => (canceled.value ? 'Cancelled' : plan.value ? plan.value.name || 'New plan' : 'Plans'))
+// Whether it is about those without a subscription, where the admins follow up.
+const followUp = computed(() => !plan.value && !canceled.value && !!route.query.followUp && !!answer.value?.followUp)
+// Whether it is a list of organizations, not the plans.
+const others = computed(() => canceled.value || followUp.value)
+const title = computed(() => (followUp.value ? 'Follow up' : canceled.value ? 'Cancelled' : plan.value ? plan.value.name || 'New plan' : 'Plans'))
 const about = computed(() => {
   const p = plan.value
   if (canceled.value) return 'Organizations whose subscription ended. They have no plan until they subscribe again.'
+  if (followUp.value) return 'Organizations without a subscription, the latest first. Whoever subscribes leaves by themselves.'
   if (!p) return 'What organizations can subscribe to, and how much each plan gives them.'
   if (!p.id) return 'It is stored once you create it.'
   return `${STATES[p.state]}. ${p.organizations ? `${plural(p.organizations, 'organization')} on it` : 'Nobody is on it'}.`
@@ -282,12 +295,12 @@ async function act(does, says) {
 
 watch([deciding, deleting], () => { failed.value = '' })
 // The list is read at each visit of it, as a plan may have been saved in between.
-watch(() => [route.query.plan, route.query.canceled], ([id, others]) => {
+watch(() => [route.query.plan, route.query.canceled || route.query.followUp], ([id, list]) => {
   // What was asked was of the plan that is left.
   deciding.value = ''
   deleting.value = false
   if (id !== 'new') copied.value = null
-  if (!id && !others) load()
+  if (!id && !list) load()
 }, { flush: 'post' })
 load()
 </script>

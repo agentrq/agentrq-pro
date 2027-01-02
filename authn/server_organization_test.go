@@ -544,6 +544,10 @@ func TestMembershipsAndOrganizations(t *testing.T) {
 			if must(t, OrganizationNames(s.DB()).Pluck("name", &names).Error); len(names) != 2 || names[0] == "" {
 				t.Errorf("they are called %q", names)
 			}
+			var people []struct{ Name, Email string }
+			if must(t, People(s.DB()).Scan(&people).Error); len(people) != 1 || people[0].Name != "Ada" || people[0].Email != "ada@example.com" {
+				t.Errorf("the people are %+v", people)
+			}
 			var admins []int64
 			if must(t, Admins(s.DB()).Pluck("user_id", &admins).Error); len(admins) != 2 || !slices.Contains(admins, 7) {
 				t.Errorf("the admins are %v", admins)

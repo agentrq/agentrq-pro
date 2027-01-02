@@ -143,6 +143,10 @@ func RemovalRoutes() []string { return handler.RemovalRoutes() }
 // another.
 func AnswerRoutes() []string { return handler.AnswerRoutes() }
 
+// People selects every person's id, name and email address. Root is none of them,
+// nor is a deleted account.
+func People(db *gorm.DB) *gorm.DB { return repository.People(db) }
+
 // OrganizationNames selects every organization's id and name.
 func OrganizationNames(db *gorm.DB) *gorm.DB { return repository.OrganizationNames(db) }
 

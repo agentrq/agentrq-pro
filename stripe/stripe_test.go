@@ -49,6 +49,13 @@ func must(t testing.TB, errs ...error) {
 // deletes is what the environment of the next server says of deleting.
 var deletes string
 
+// following is what the next server's block says of following up, one setting a
+// line.
+var following string
+
+// pretended are other hosts that the next server reaches, each by its name.
+var pretended map[string]http.Handler
+
 // authorizing has the next server ask the permissions add-on too.
 var authorizing bool
 
@@ -56,7 +63,10 @@ var authorizing bool
 // next, with the add-on on or not, and with key as Stripe's.
 func start(t *testing.T, config map[string]string, on bool, key string, pretend ...*stripetest.Stripe) *servertest.Server {
 	t.Helper()
-	hosts := map[string]http.Handler{}
+	hosts := maps.Clone(pretended)
+	if hosts == nil {
+		hosts = map[string]http.Handler{}
+	}
 	for _, p := range pretend {
 		hosts[strings.TrimPrefix(p.URL, "http://")] = p
 	}
@@ -73,7 +83,7 @@ func start(t *testing.T, config map[string]string, on bool, key string, pretend 
 		return AddOn.Build(h)
 	}
 	config = maps.Clone(config)
-	config["stripe"] = fmt.Sprintf("enabled: %v", on)
+	config["stripe"] = fmt.Sprintf("enabled: %v\n%s", on, following)
 	addOns := accountidtest.SigningIn(authntest.AddOn(t, time.Time{}), tested)
 	if teaming {
 		addOns, config["teamroutes"] = append(addOns, teamsRoutes), "enabled: true"
@@ -330,6 +340,10 @@ func TestWhoHasNoPlanIsClosed(t *testing.T) {
 			if status, body := s.Call(bob, "GET", path, ""); status != 200 {
 				t.Errorf("%s: %d %s", path, status, body)
 			}
+		}
+		// Nobody follows up here, so there is no choice to keep open.
+		if status, _ := s.Call(bob, "PUT", "/account/settings", `{"email":{"news":"on"}}`); status != 403 {
+			t.Errorf("the settings: %d", status)
 		}
 		if status, body := s.Call(bob, "POST", "/billing/checkout", order(1, 14)); status != 200 {
 			t.Fatalf("%d %s", status, body)
@@ -612,6 +626,9 @@ func TestBuildRefuses(t *testing.T) {
 	}
 	if err := check(blocks{block: `{"SupportEmail":"ask us"}`}); err == nil {
 		t.Error("an address that nobody can write to is accepted")
+	}
+	if err := check(blocks{block: `{"FollowUpAlerts":true}`}); err == nil || !strings.Contains(err.Error(), "followUpAlertsTo") {
+		t.Errorf("nobody to tell: %v", err)
 	}
 	if err := check(blocks{block: `{}`}); err != nil {
 		t.Errorf("a good block is refused: %v", err)
